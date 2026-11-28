@@ -6,6 +6,7 @@ pub mod book;
 pub mod curseforge;
 pub mod install;
 pub mod modrinth;
+pub mod update;
 
 use crate::download::{read_limited, MAX_JSON_BYTES};
 use crate::loaders::LoaderKind;
@@ -21,6 +22,9 @@ use std::time::Duration;
 pub enum Provider {
     Modrinth,
     CurseForge,
+    /// A file a `.mrpack` brought in from a host other than Modrinth's CDN (GitHub, GitLab): no
+    /// platform project behind it, so its book entry has empty project and version ids.
+    Pack,
 }
 
 impl fmt::Display for Provider {
@@ -28,6 +32,7 @@ impl fmt::Display for Provider {
         f.write_str(match self {
             Provider::Modrinth => "Modrinth",
             Provider::CurseForge => "CurseForge",
+            Provider::Pack => "Modpack",
         })
     }
 }

@@ -53,6 +53,40 @@ impl Modrinth {
         let body = api_get(Provider::Modrinth, &text, || self.client.get(url.clone())).await?;
         Ok(serde_json::from_slice(&body)?)
     }
+
+    /// The newest version for `game` and `loader` of the project behind each file hash (SHA-512,
+    /// lower-case hex), in one `POST /v2/version_files/update`. Keyed by the hash as sent; hashes
+    /// Modrinth does not know are missing. Without hashes no request is made.
+    pub async fn version_files_update(
+        &self,
+        hashes: &[String],
+        game: &str,
+        loader: LoaderKind,
+    ) -> Result<std::collections::HashMap<String, ContentVersion>> {
+        if hashes.is_empty() {
+            return Ok(Default::default());
+        }
+        let loaders = modrinth_loaders(loader);
+        let url = self.url("version_files/update", &[])?;
+        let text = url.to_string();
+        let body = serde_json::json!({
+            "hashes": hashes,
+            "algorithm": "sha512",
+            "loaders": loaders,
+            "game_versions": [game],
+        });
+        let answer = api_get(Provider::Modrinth, &text, || {
+            self.client.post(url.clone()).json(&body)
+        })
+        .await?;
+        let map: std::collections::HashMap<String, Version> = serde_json::from_slice(&answer)?;
+        Ok(map
+            .into_iter()
+            // Only answers for hashes that were asked about, and versions that fit.
+            .filter(|(h, v)| hashes.contains(h) && v.fits(game, loaders))
+            .filter_map(|(h, v)| Some((h, v.into_content()?)))
+            .collect())
+    }
 }
 
 #[derive(Deserialize)]

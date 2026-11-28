@@ -53,8 +53,10 @@ impl BookEntry {
         self.file_name.to_lowercase() == file_name.to_lowercase()
     }
 
+    /// An empty project id (a pack file without a platform project) is never the same project as
+    /// anything, so such entries are never taken for an older version of one another.
     pub(crate) fn same_project(&self, provider: Provider, project_id: &str) -> bool {
-        self.provider == provider && self.project_id == project_id
+        !project_id.is_empty() && self.provider == provider && self.project_id == project_id
     }
 }
 

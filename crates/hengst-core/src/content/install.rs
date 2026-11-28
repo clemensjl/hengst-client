@@ -242,7 +242,7 @@ fn refuse_duplicate_names(files: &[PlannedFile]) -> Result<()> {
     Ok(())
 }
 
-fn refuse_running(paths: &Paths, id: &str) -> Result<()> {
+pub(crate) fn refuse_running(paths: &Paths, id: &str) -> Result<()> {
     #[cfg(windows)]
     if crate::runlock::is_running(paths, id)? {
         return Err(Error::InstanceRunning { id: id.to_string() });

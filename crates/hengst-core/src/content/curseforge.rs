@@ -162,6 +162,21 @@ impl CurseForge {
         Ok(serde_json::from_slice(&answer)?)
     }
 
+    /// The newest file of a project for `game` and `loader`; `None` when there is none (also for
+    /// Legacy Fabric, which CurseForge has no loader type for).
+    pub async fn latest_for(
+        &self,
+        project_id: &str,
+        game: &str,
+        loader: LoaderKind,
+    ) -> Result<Option<ContentVersion>> {
+        match self.versions(project_id, game, loader).await {
+            Ok(list) => Ok(list.into_iter().next()),
+            Err(Error::NoCompatibleVersion { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn get_mod(&self, id: u64) -> Result<Mod> {
         let answer: Data<Mod> = self.get(self.url(&format!("mods/{id}"), &[])?).await?;
         Ok(answer.data)
