@@ -1,0 +1,125 @@
+[
+  {
+    "id": "OLDv0001",
+    "project_id": "AANobbMI",
+    "author_id": "TEZXhE2U",
+    "name": "Sodium 0.7.0 for Fabric 1.21.11",
+    "version_number": "mc1.21.11-0.7.0-fabric",
+    "game_versions": ["1.21.11"],
+    "loaders": ["fabric"],
+    "version_type": "release",
+    "status": "listed",
+    "featured": false,
+    "date_published": "2025-10-01T12:00:00.000000Z",
+    "downloads": 1000,
+    "changelog": "",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha1": "1111111111111111111111111111111111111111",
+          "sha512": "11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "url": "https://cdn.modrinth.com/data/AANobbMI/versions/OLDv0001/sodium-fabric-0.7.0+mc1.21.11.jar",
+        "filename": "sodium-fabric-0.7.0+mc1.21.11.jar",
+        "primary": true,
+        "size": 1000000,
+        "file_type": null
+      }
+    ]
+  },
+  {
+    "id": "NEWv0002",
+    "project_id": "AANobbMI",
+    "author_id": "TEZXhE2U",
+    "name": "Sodium 0.8.0 for Fabric 1.21.11",
+    "version_number": "mc1.21.11-0.8.0-fabric",
+    "game_versions": ["1.21.11"],
+    "loaders": ["fabric", "quilt"],
+    "version_type": "release",
+    "status": "listed",
+    "featured": true,
+    "date_published": "2025-11-20T12:00:00.000000Z",
+    "downloads": 5000,
+    "changelog": "",
+    "dependencies": [
+      {
+        "version_id": null,
+        "project_id": "P7dR8mSH",
+        "file_name": null,
+        "dependency_type": "required"
+      },
+      {
+        "version_id": "IRISv001",
+        "project_id": "YL57xq9U",
+        "file_name": null,
+        "dependency_type": "optional"
+      },
+      {
+        "version_id": null,
+        "project_id": "OptiFine",
+        "file_name": null,
+        "dependency_type": "incompatible"
+      },
+      {
+        "version_id": null,
+        "project_id": "EMBEDDED",
+        "file_name": "lib.jar",
+        "dependency_type": "embedded"
+      }
+    ],
+    "files": [
+      {
+        "hashes": {
+          "sha1": "2222222222222222222222222222222222222222",
+          "sha512": "22222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "url": "https://cdn.modrinth.com/data/AANobbMI/versions/NEWv0002/sodium-sources.jar",
+        "filename": "sodium-sources.jar",
+        "primary": false,
+        "size": 10,
+        "file_type": "sources-jar"
+      },
+      {
+        "hashes": {
+          "sha1": "3333333333333333333333333333333333333333",
+          "sha512": "33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "url": "https://cdn.modrinth.com/data/AANobbMI/versions/NEWv0002/sodium-fabric-0.8.0+mc1.21.11.jar",
+        "filename": "sodium-fabric-0.8.0+mc1.21.11.jar",
+        "primary": true,
+        "size": 1100000,
+        "file_type": null
+      }
+    ]
+  },
+  {
+    "id": "NEOv0003",
+    "project_id": "AANobbMI",
+    "author_id": "TEZXhE2U",
+    "name": "Sodium 0.8.0 for NeoForge 1.21.11",
+    "version_number": "mc1.21.11-0.8.0-neoforge",
+    "game_versions": ["1.21.11"],
+    "loaders": ["neoforge"],
+    "version_type": "release",
+    "status": "listed",
+    "featured": false,
+    "date_published": "2025-11-21T12:00:00.000000Z",
+    "downloads": 100,
+    "changelog": "",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha1": "4444444444444444444444444444444444444444",
+          "sha512": "44444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444"
+        },
+        "url": "https://cdn.modrinth.com/data/AANobbMI/versions/NEOv0003/sodium-neoforge-0.8.0+mc1.21.11.jar",
+        "filename": "sodium-neoforge-0.8.0+mc1.21.11.jar",
+        "primary": true,
+        "size": 1100000,
+        "file_type": null
+      }
+    ]
+  }
+]

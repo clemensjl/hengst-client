@@ -103,6 +103,20 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         }
         Error::InvalidInstanceName(_) => (ErrorCode::InvalidInstanceName, None),
         Error::Cancelled => (ErrorCode::Cancelled, None),
+        // Phase 5: no command reaches these yet; Tasks 6 and 7 give them their own codes.
+        Error::RateLimited { .. } => (ErrorCode::ServerError, Some(Retry)),
+        Error::ContentNeedsLoader
+        | Error::ContentUnavailable { .. }
+        | Error::NoCompatibleVersion { .. }
+        | Error::IncompatibleContent { .. }
+        | Error::DistributionBlocked { .. }
+        | Error::TooManyDependencies { .. }
+        | Error::ContentFileExists { .. }
+        | Error::ContentNotFound { .. } => (ErrorCode::Internal, None),
+        Error::PackInvalid(_)
+        | Error::PackHostRefused { .. }
+        | Error::PackTooLarge
+        | Error::PackUnsupportedLoader { .. } => (ErrorCode::UnsafeData, None),
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
         Error::Json(_) => (ErrorCode::Internal, None),

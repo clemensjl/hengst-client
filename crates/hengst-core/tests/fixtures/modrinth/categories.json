@@ -1,0 +1,7 @@
+[
+  { "icon": "<svg></svg>", "name": "adventure", "project_type": "mod", "header": "categories" },
+  { "icon": "<svg></svg>", "name": "optimization", "project_type": "mod", "header": "categories" },
+  { "icon": "<svg></svg>", "name": "16x", "project_type": "resourcepack", "header": "resolutions" },
+  { "icon": "<svg></svg>", "name": "adventure", "project_type": "modpack", "header": "categories" },
+  { "icon": "<svg></svg>", "name": "atmosphere", "project_type": "shader", "header": "features" }
+]

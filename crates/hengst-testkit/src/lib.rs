@@ -13,6 +13,7 @@
 //! use the reserved `.invalid` top-level domain.
 
 pub mod auth;
+pub mod modrinth;
 pub mod mojang;
 
 pub use auth::{
