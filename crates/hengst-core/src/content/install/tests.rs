@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// An in-memory provider: the versions it was given, every lookup recorded.
+/// An in-memory provider: the versions it was given, every lookup recorded. `unlisted` versions
+/// are found by id but not listed for the instance's game and loader (another game version).
 struct Fake {
     versions: Vec<ContentVersion>,
+    unlisted: Vec<ContentVersion>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -18,6 +20,7 @@ impl Fake {
     fn new(versions: Vec<ContentVersion>) -> Self {
         Self {
             versions,
+            unlisted: Vec::new(),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -61,6 +64,7 @@ impl ContentProvider for Fake {
             .push(format!("version:{version_id}"));
         self.versions
             .iter()
+            .chain(&self.unlisted)
             .find(|v| v.id == version_id)
             .cloned()
             .ok_or(Error::NoCompatibleVersion {
@@ -819,6 +823,285 @@ async fn too_new_book_is_read_only() {
     ));
     assert_eq!(s.book_bytes().unwrap(), bytes);
     assert_eq!(s.mod_names(), ["x.jar"]);
+}
+
+// Security review of tasks 1-3
+
+#[tokio::test]
+async fn wide_dependency_fan_out_stops_after_a_bounded_number_of_requests() {
+    let s = Setup::new().await;
+    let deps: Vec<Dependency> = (0..200).map(|i| req(&format!("d{i}"))).collect();
+    let versions: Vec<ContentVersion> = (0..200).map(|i| s.ver(&format!("d{i}"), vec![])).collect();
+    let fake = Fake::new(versions);
+    let err = plan_install(&s.paths, &s.id, &fake, s.ver("a", deps), "A")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(
+        fake.calls().len() <= MAX_PLAN_FILES,
+        "{} provider calls",
+        fake.calls().len()
+    );
+    // Dependencies named by version only are bounded as well.
+    let pinned: Vec<Dependency> = (0..200)
+        .map(|i| Dependency {
+            project_id: None,
+            version_id: Some(format!("d{i}-d{i}.jar")),
+            kind: DependencyKind::Required,
+        })
+        .collect();
+    let fake = Fake::new((0..200).map(|i| s.ver(&format!("d{i}"), vec![])).collect());
+    let err = plan_install(&s.paths, &s.id, &fake, s.ver("a", pinned), "A")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(
+        fake.calls().len() <= 2 * MAX_PLAN_FILES,
+        "{} provider calls",
+        fake.calls().len()
+    );
+}
+
+#[tokio::test]
+async fn a_pinned_dependency_must_fit_the_instance() {
+    let s = Setup::new().await;
+    // `b` is pinned to a version the provider does not list for this game and loader.
+    let mut off = s.ver("b", vec![]);
+    off.id = "b-for-another-game".into();
+    let fake = Fake {
+        versions: vec![s.ver("b", vec![])],
+        unlisted: vec![off.clone()],
+        calls: Mutex::new(Vec::new()),
+    };
+    let pinned = Dependency {
+        project_id: Some("b".into()),
+        version_id: Some(off.id.clone()),
+        kind: DependencyKind::Required,
+    };
+    let err = plan_install(&s.paths, &s.id, &fake, s.ver("a", vec![pinned]), "A")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::NoCompatibleVersion { .. }), "{err}");
+    // Pinned to a listed version: taken.
+    let ok = Dependency {
+        project_id: Some("b".into()),
+        version_id: Some("b-b.jar".into()),
+        kind: DependencyKind::Required,
+    };
+    let plan = plan_install(&s.paths, &s.id, &fake, s.ver("a", vec![ok]), "A")
+        .await
+        .unwrap();
+    assert_eq!(plan.files[1].version.id, "b-b.jar");
+}
+
+#[tokio::test]
+async fn names_that_differ_only_in_unicode_case_are_one_file() {
+    let s = Setup::new().await;
+    s.serve_all(&["\u{c9}.jar", "\u{e9}.jar"]).await;
+    let plan = InstallPlan {
+        instance: s.id.clone(),
+        files: ["\u{c9}.jar", "\u{e9}.jar"]
+            .iter()
+            .enumerate()
+            .map(|(i, f)| PlannedFile {
+                version: s.ver_file(&format!("p{i}"), f, vec![]),
+                title: format!("P{i}"),
+                explicit: true,
+                requires: vec![],
+            })
+            .collect(),
+    };
+    let bin = Bin::new(&s);
+    let err = install(
+        &s.paths,
+        &plan,
+        &http_client(),
+        &|p| bin.trash(p),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        0,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::ContentFileExists { .. }), "{err}");
+    assert!(s.server.received_requests().await.unwrap().is_empty());
+    let fake = Fake::new(vec![s.ver_file("b", "\u{e9}.jar", vec![])]);
+    let err = plan_install(
+        &s.paths,
+        &s.id,
+        &fake,
+        s.ver_file("a", "\u{c9}.jar", vec![req("b")]),
+        "A",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, Error::ContentFileExists { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn odd_urls_sizes_and_providers_are_refused_before_any_request() {
+    let s = Setup::new().await;
+    let refused = |v: ContentVersion| {
+        let paths = s.paths.clone();
+        let id = s.id.clone();
+        async move { plan_install(&paths, &id, &Fake::new(vec![]), v, "A").await }
+    };
+    for url in ["file:///C:/x.jar", "ftp://example.org/x.jar", "x.jar"] {
+        let mut v = s.ver("a", vec![]);
+        v.file.url = Some(url.into());
+        let err = refused(v).await.unwrap_err();
+        assert!(matches!(err, Error::UnsafePath(_)), "{url}: {err}");
+    }
+    let mut v = s.ver("a", vec![]);
+    v.file.size = MAX_FILE_BYTES as u64 + 1;
+    let err = refused(v).await.unwrap_err();
+    assert!(matches!(err, Error::TooLarge { .. }), "{err}");
+    let mut v = s.ver("a", vec![]);
+    v.provider = Provider::CurseForge;
+    let err = refused(v).await.unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert!(s.server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_download_limit_is_the_declared_size() {
+    let s = Setup::new().await;
+    // The server sends more than the metadata declares: refused while reading.
+    s.serve("a.jar", vec![b'x'; 4096], Duration::ZERO).await;
+    let mut v = s.ver("a", vec![]);
+    v.file.size = 16;
+    let bin = Bin::new(&s);
+    let err = s.put(&Fake::new(vec![]), v, &bin).await.unwrap_err();
+    assert!(matches!(err, Error::TooLarge { limit: 16, .. }), "{err}");
+    assert!(s.mod_names().is_empty());
+}
+
+#[tokio::test]
+async fn the_api_key_never_reaches_the_file_host() {
+    let s = Setup::new().await;
+    s.serve_all(&["a.jar"]).await;
+    let mut v = s.ver("a", vec![]);
+    v.provider = Provider::CurseForge;
+    let plan = InstallPlan {
+        instance: s.id.clone(),
+        files: vec![PlannedFile {
+            version: v,
+            title: "A".into(),
+            explicit: true,
+            requires: vec![],
+        }],
+    };
+    let bin = Bin::new(&s);
+    install(
+        &s.paths,
+        &plan,
+        &http_client(),
+        &|p| bin.trash(p),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        0,
+    )
+    .await
+    .unwrap();
+    for r in s.server.received_requests().await.unwrap() {
+        assert!(!r.headers.contains_key("x-api-key"), "{}", r.url);
+    }
+}
+
+/// A directory link at `link` to `target`: a junction on Windows (no rights needed), a symlink
+/// elsewhere. `false` when the system refuses it.
+fn dir_link(target: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+}
+
+/// A file symlink; `false` when the system refuses it (Windows without the right to create one).
+fn file_link(target: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+}
+
+#[tokio::test]
+async fn a_linked_mods_folder_is_refused() {
+    let s = Setup::new().await;
+    let elsewhere = s.paths.root().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    if !dir_link(&elsewhere, &s.mods()) {
+        eprintln!("skipped: the system refused to create a directory link");
+        return;
+    }
+    s.serve_all(&["a.jar"]).await;
+    let bin = Bin::new(&s);
+    let err = s
+        .put(&Fake::new(vec![]), s.ver("a", vec![]), &bin)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert!(matches!(list(&s.paths, &s.id), Err(Error::UnsafePath(_))));
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn a_linked_book_is_refused() {
+    let s = Setup::new().await;
+    let real = s.paths.root().join("real-book.json");
+    std::fs::write(&real, br#"{"format": 1, "entries": []}"#).unwrap();
+    let real_dir = s.paths.root().join("real-dir");
+    std::fs::create_dir_all(&real_dir).unwrap();
+    let link = s.dir().join(BOOK_FILE);
+    // A file symlink needs a right Windows rarely grants; a junction is a link all the same.
+    if !file_link(&real, &link) && !dir_link(&real_dir, &link) {
+        eprintln!("skipped: the system refused to create a link");
+        return;
+    }
+    assert!(matches!(
+        list(&s.paths, &s.id),
+        Err(Error::InstanceUnreadable { .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_link_in_the_mods_folder_is_neither_switched_nor_removed() {
+    let s = Setup::new().await;
+    std::fs::create_dir_all(s.mods()).unwrap();
+    let real = s.paths.root().join("real.jar");
+    std::fs::write(&real, b"r").unwrap();
+    let real_dir = s.paths.root().join("real-dir");
+    std::fs::create_dir_all(&real_dir).unwrap();
+    let link = s.mods().join("l.jar");
+    if !file_link(&real, &link) && !dir_link(&real_dir, &link) {
+        eprintln!("skipped: the system refused to create a link");
+        return;
+    }
+    let bin = Bin::new(&s);
+    assert!(matches!(
+        set_enabled(&s.paths, &s.id, "l.jar", false),
+        Err(Error::UnsafePath(_))
+    ));
+    assert!(matches!(
+        remove(&s.paths, &s.id, &["l.jar".into()], &|p| bin.trash(p)),
+        Err(Error::ContentNotFound { .. })
+    ));
+    assert_eq!(s.mod_names(), ["l.jar"]);
+    assert!(bin.names().is_empty());
+    assert_eq!(std::fs::read(&real).unwrap(), b"r");
 }
 
 #[tokio::test]

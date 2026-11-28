@@ -7,6 +7,7 @@
 //! - A file whose distribution is blocked (`downloadUrl: null`, or the mod has
 //!   `allowModDistribution: false`) gets `RemoteFile.url = None`: the launcher never fetches it.
 //! - Ids go into URL paths only as decimal numbers.
+//! - The API client follows no redirect, so the key header can never travel to another host.
 
 use super::{
     api_get, hex_hash, Category, ContentProvider, ContentVersion, Dependency, DependencyKind,
@@ -77,11 +78,26 @@ fn numeric_id(id: &str) -> Result<u64> {
     id.parse().map_err(|_| Error::UnsafePath(id.to_string()))
 }
 
+/// The client of the API calls: like `download::http_client`, but it follows no redirect at all.
+/// reqwest drops only `Authorization` and `Cookie` on a redirect to another host, so the
+/// `x-api-key` header would go along; the API itself never redirects (a 3xx is an error).
+fn api_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(crate::download::USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .expect("static reqwest configuration is valid")
+}
+
 impl CurseForge {
-    /// `base` is the API origin (`ContentEndpoints::curseforge`), without `/v1`.
-    pub fn new(client: reqwest::Client, base: impl Into<String>, key: Option<Secret>) -> Self {
+    /// `base` is the API origin (`ContentEndpoints::curseforge`), without `/v1`. The client is
+    /// its own (no redirects, see `api_client`); file downloads go through the caller's client,
+    /// which never carries the key.
+    pub fn new(base: impl Into<String>, key: Option<Secret>) -> Self {
         Self {
-            client,
+            client: api_client(),
             base: base.into().trim_end_matches('/').to_string(),
             key,
         }
@@ -421,7 +437,6 @@ impl ContentProvider for CurseForge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::download::http_client;
     use serde_json::{json, Value};
     use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -432,7 +447,7 @@ mod tests {
     const CATEGORIES: &str = include_str!("../../tests/fixtures/curseforge/categories.json");
 
     fn cf(server: &MockServer) -> CurseForge {
-        CurseForge::new(http_client(), server.uri(), Some(Secret::new(KEY)))
+        CurseForge::new(server.uri(), Some(Secret::new(KEY)))
     }
 
     fn query(loader: LoaderKind) -> SearchQuery {
@@ -497,7 +512,7 @@ mod tests {
     #[tokio::test]
     async fn no_key_means_unavailable_without_a_request() {
         let server = MockServer::start().await;
-        let c = CurseForge::new(http_client(), server.uri(), None);
+        let c = CurseForge::new(server.uri(), None);
         assert!(!c.is_available());
         let unavailable = |r: Result<()>| {
             matches!(
@@ -585,15 +600,31 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let c = CurseForge::new(
-            http_client(),
-            format!("http://127.0.0.1:{port}"),
-            Some(Secret::new(KEY)),
-        );
+        let c = CurseForge::new(format!("http://127.0.0.1:{port}"), Some(Secret::new(KEY)));
         let err = c.categories().await.unwrap_err();
         assert!(matches!(err, Error::Http { .. }), "{err}");
         assert!(!err.to_string().contains(KEY), "{err}");
         assert!(!format!("{err:?}").contains(KEY), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn the_key_does_not_follow_a_redirect() {
+        let other = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(CATEGORIES))
+            .mount(&other)
+            .await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("{}/v1/categories", other.uri())),
+            )
+            .mount(&server)
+            .await;
+        let err = cf(&server).categories().await.unwrap_err();
+        assert!(matches!(err, Error::Status { status: 302, .. }), "{err}");
+        assert!(other.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

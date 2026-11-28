@@ -24,12 +24,14 @@ use crate::paths::Paths;
 use crate::process::CancelFlag;
 use crate::progress::{Progress, ProgressSink, Transfer};
 use crate::{Error, Result};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The most files one install may bring in (the chosen project plus its dependencies).
 pub const MAX_PLAN_FILES: usize = 64;
+/// The most provider requests one plan may make (a dependency named by version only costs two).
+const MAX_PLAN_REQUESTS: usize = 2 * MAX_PLAN_FILES;
 
 /// One file an install would add.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,26 +112,39 @@ pub async fn plan_install<P: ContentProvider>(
             .find(|e| e.same_project(platform, project))
     };
 
+    let too_many = || Error::TooManyDependencies {
+        project: title.to_string(),
+        limit: MAX_PLAN_FILES,
+    };
     let mut visited: HashSet<String> = HashSet::from([version.project_id.clone()]);
+    // Dependencies named by version only: version id -> project, so each is looked up once.
+    let mut pinned: HashMap<String, String> = HashMap::new();
+    // Every provider request costs one; the walk stops before the budget is exceeded.
+    let mut requests = 0usize;
+    let spend = |requests: &mut usize| {
+        *requests += 1;
+        if *requests > MAX_PLAN_REQUESTS {
+            Err(too_many())
+        } else {
+            Ok(())
+        }
+    };
     let mut queue = VecDeque::from([(version, title.to_string(), true)]);
     let mut files: Vec<PlannedFile> = Vec::new();
     while let Some((v, name, explicit)) = queue.pop_front() {
         check_file(&v, &name)?;
         let mut requires = Vec::new();
         for dep in &v.dependencies {
-            let project = match (&dep.project_id, &dep.version_id) {
-                (Some(p), _) => p.clone(),
-                (None, Some(vid)) if dep.kind == DependencyKind::Required => {
-                    provider.version(vid).await?.project_id
-                }
-                _ => continue,
-            };
             match dep.kind {
+                DependencyKind::Optional | DependencyKind::Embedded => {}
                 DependencyKind::Incompatible => {
-                    let clash = installed(&project).map(|e| e.title.clone()).or_else(|| {
+                    let Some(project) = &dep.project_id else {
+                        continue;
+                    };
+                    let clash = installed(project).map(|e| e.title.clone()).or_else(|| {
                         files
                             .iter()
-                            .find(|f| f.version.project_id == project)
+                            .find(|f| &f.version.project_id == project)
                             .map(|f| f.title.clone())
                     });
                     if let Some(with) = clash {
@@ -140,25 +155,42 @@ pub async fn plan_install<P: ContentProvider>(
                     }
                 }
                 DependencyKind::Required => {
+                    // Bounded before every request: the current file, everything planned or
+                    // queued, and the one this dependency would add.
+                    if files.len() + queue.len() + 2 > MAX_PLAN_FILES {
+                        return Err(too_many());
+                    }
+                    let project = match (&dep.project_id, &dep.version_id) {
+                        (Some(p), _) => p.clone(),
+                        (None, Some(vid)) => match pinned.get(vid) {
+                            Some(p) => p.clone(),
+                            None => {
+                                spend(&mut requests)?;
+                                let p = provider.version(vid).await?.project_id;
+                                pinned.insert(vid.clone(), p.clone());
+                                p
+                            }
+                        },
+                        (None, None) => continue,
+                    };
                     requires.push(project.clone());
                     if installed(&project).is_some() || !visited.insert(project.clone()) {
                         continue;
                     }
+                    // Also a pinned version is taken only from the versions the provider lists
+                    // for the instance's game version and loader.
+                    spend(&mut requests)?;
+                    let fitting = provider.versions(&project, &game, loader).await?;
                     let resolved = match &dep.version_id {
-                        Some(vid) => provider.version(vid).await?,
-                        None => provider
-                            .versions(&project, &game, loader)
-                            .await?
-                            .into_iter()
-                            .next()
-                            .ok_or_else(|| Error::NoCompatibleVersion {
-                                project: project.clone(),
-                            })?,
-                    };
+                        Some(vid) => fitting.into_iter().find(|c| &c.id == vid),
+                        None => fitting.into_iter().next(),
+                    }
+                    .ok_or_else(|| Error::NoCompatibleVersion {
+                        project: project.clone(),
+                    })?;
                     let dep_title = resolved.name.clone();
                     queue.push_back((resolved, dep_title, false));
                 }
-                DependencyKind::Optional | DependencyKind::Embedded => {}
             }
         }
         files.push(PlannedFile {
@@ -168,10 +200,7 @@ pub async fn plan_install<P: ContentProvider>(
             requires,
         });
         if files.len() + queue.len() > MAX_PLAN_FILES {
-            return Err(Error::TooManyDependencies {
-                project: title.to_string(),
-                limit: MAX_PLAN_FILES,
-            });
+            return Err(too_many());
         }
     }
     // A planned file that is incompatible with a planned project found later in the walk.
@@ -191,22 +220,26 @@ pub async fn plan_install<P: ContentProvider>(
             }
         }
     }
-    for (i, f) in files.iter().enumerate() {
-        if files[..i].iter().any(|o| {
-            o.version
-                .file
-                .file_name
-                .eq_ignore_ascii_case(&f.version.file.file_name)
-        }) {
+    refuse_duplicate_names(&files)?;
+    Ok(InstallPlan {
+        instance: id.to_string(),
+        files,
+    })
+}
+
+/// Two planned files whose names NTFS would treat as one (Unicode case folding, not only ASCII):
+/// `ContentFileExists`. Checked in `plan_install` and again in `install`, as a plan's fields are
+/// public.
+fn refuse_duplicate_names(files: &[PlannedFile]) -> Result<()> {
+    let mut seen = HashSet::new();
+    for f in files {
+        if !seen.insert(f.version.file.file_name.to_lowercase()) {
             return Err(Error::ContentFileExists {
                 file: f.version.file.file_name.clone(),
             });
         }
     }
-    Ok(InstallPlan {
-        instance: id.to_string(),
-        files,
-    })
+    Ok(())
 }
 
 fn refuse_running(paths: &Paths, id: &str) -> Result<()> {
@@ -258,6 +291,19 @@ fn staging_dir(paths: &Paths, id: &str) -> Result<Staging> {
     Ok(Staging(dir))
 }
 
+fn staged_path(staging: &Staging, index: usize) -> PathBuf {
+    staging.0.join(format!("{index}.part"))
+}
+
+/// The most bytes a download may send: the size the metadata declares (the hash is of exactly
+/// that file), else `MAX_FILE_BYTES`.
+pub(crate) fn download_limit(declared: u64) -> usize {
+    match usize::try_from(declared) {
+        Ok(n) if n > 0 => n.min(MAX_FILE_BYTES),
+        _ => MAX_FILE_BYTES,
+    }
+}
+
 async fn cancelled(cancel: &CancelFlag) {
     while !cancel.is_cancelled() {
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -297,6 +343,7 @@ pub async fn install(
     let book = book::read(&dir, id)?;
     book.ensure_writable(id)?;
     let mods = book::mods_dir(&dir)?;
+    refuse_duplicate_names(&plan.files)?;
     for f in &plan.files {
         check_file(&f.version, &f.title)?;
         check_target(mods.as_deref(), &book, f.version.provider, f)?;
@@ -308,15 +355,16 @@ pub async fn install(
         what: Transfer::Content,
         count: plan.files.len(),
     });
-    for f in &plan.files {
+    for (i, f) in plan.files.iter().enumerate() {
         let file = &f.version.file;
         let url = file.url.as_deref().expect("checked by check_file");
-        let staged = staging.0.join(&file.file_name);
+        // Named by position, never by the file name: no two staged files can share a name.
+        let staged = staged_path(&staging, i);
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
         let bytes = tokio::select! {
-            bytes = dl.get_with_retries(url, MAX_FILE_BYTES) => bytes?,
+            bytes = dl.get_with_retries(url, download_limit(file.size)) => bytes?,
             () = cancelled(cancel) => return Err(Error::Cancelled),
         };
         // Verified before it is ever written, let alone moved into place.
@@ -348,7 +396,7 @@ pub async fn install(
         check_target(Some(&mods), &book, f.version.provider, f)?;
     }
     let mut added = Vec::new();
-    for f in &plan.files {
+    for (i, f) in plan.files.iter().enumerate() {
         let v = &f.version;
         let name = v.file.file_name.clone();
         let target = mods.join(&name);
@@ -375,7 +423,7 @@ pub async fn install(
         if taken(&target) || taken(&mods.join(disabled_name(&name))) {
             return Err(Error::ContentFileExists { file: name });
         }
-        crate::paths::replace_file(&staging.0.join(&name), &target)?;
+        crate::paths::replace_file(&staged_path(&staging, i), &target)?;
         let entry = BookEntry {
             provider: v.provider,
             project_id: v.project_id.clone(),

@@ -321,6 +321,8 @@ pub(crate) fn is_windows_reserved(name: &str) -> bool {
     matches!(
         stem.as_str(),
         "CON"
+            | "CONIN$"
+            | "CONOUT$"
             | "PRN"
             | "AUX"
             | "NUL"
@@ -332,7 +334,7 @@ pub(crate) fn is_windows_reserved(name: &str) -> bool {
             | "LPT\u{b3}"
     ) || (stem.len() == 4
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+        && stem.as_bytes()[3].is_ascii_digit())
 }
 
 /// Version, asset index, runtime and instance ids end up in file names: ASCII alphanumerics and
@@ -579,6 +581,10 @@ mod tests {
             "a/b/",
             "COM\u{b9}",
             "lpt\u{b3}.txt",
+            "a/COM0",
+            "a/lpt0.txt",
+            "a/CONIN$",
+            "a/conout$.log",
         ] {
             assert!(
                 matches!(join_relative(base, bad), Err(Error::UnsafePath(_))),
@@ -588,7 +594,6 @@ mod tests {
         for ok in [
             "a/console.jar",
             "a/COM10",
-            "a/COM0",
             "a/com.x",
             "a/lpt",
             "a/.hidden",

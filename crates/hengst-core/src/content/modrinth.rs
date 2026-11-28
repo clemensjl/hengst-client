@@ -244,8 +244,9 @@ impl ContentProvider for Modrinth {
             ],
         )?;
         let mut list: Vec<Version> = self.get(url).await?;
-        // The server filters already; a version that does not fit is still never offered.
-        list.retain(|v| v.fits(game, loaders));
+        // The server filters already; a version that does not fit, or belongs to another
+        // project, is still never offered.
+        list.retain(|v| v.project_id == id && v.fits(game, loaders));
         list.sort_by(|a, b| b.date_published.cmp(&a.date_published));
         Ok(list.into_iter().filter_map(Version::into_content).collect())
     }
@@ -459,6 +460,27 @@ mod tests {
                 .await,
             Err(Error::UnsafePath(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn versions_of_another_project_are_dropped() {
+        let server = MockServer::start().await;
+        let mut list: Vec<serde_json::Value> = serde_json::from_str(VERSIONS).unwrap();
+        list[0]["project_id"] = "SOMEONEX".into();
+        let first = list[0]["id"].as_str().unwrap().to_string();
+        serve(
+            &server,
+            "/v2/project/AANobbMI/version",
+            &serde_json::to_string(&list).unwrap(),
+        )
+        .await;
+        let got = client(&server)
+            .versions("AANobbMI", "1.21.11", LoaderKind::Fabric)
+            .await
+            .unwrap();
+        assert!(!got.is_empty());
+        assert!(got.iter().all(|v| v.project_id == "AANobbMI"));
+        assert!(got.iter().all(|v| v.id != first));
     }
 
     #[tokio::test]

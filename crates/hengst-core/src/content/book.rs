@@ -48,8 +48,9 @@ pub struct BookEntry {
 }
 
 impl BookEntry {
+    /// Same file for NTFS, which folds case beyond ASCII (`É.jar` is `é.jar`).
     pub(crate) fn names(&self, file_name: &str) -> bool {
-        self.file_name.eq_ignore_ascii_case(file_name)
+        self.file_name.to_lowercase() == file_name.to_lowercase()
     }
 
     pub(crate) fn same_project(&self, provider: Provider, project_id: &str) -> bool {

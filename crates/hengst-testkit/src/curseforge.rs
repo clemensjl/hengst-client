@@ -121,11 +121,7 @@ mod tests {
         let server = MockServer::builder().start().await;
         mount_curseforge(&server).await;
         let ep = content_endpoints(&server.uri());
-        let cf = CurseForge::new(
-            hengst_core::download::http_client(),
-            ep.curseforge,
-            Some(Secret::new(TEST_KEY)),
-        );
+        let cf = CurseForge::new(ep.curseforge, Some(Secret::new(TEST_KEY)));
         let v = &cf
             .versions(&MOD.to_string(), "9.9", LoaderKind::Fabric)
             .await
