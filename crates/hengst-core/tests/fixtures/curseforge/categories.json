@@ -1,0 +1,8 @@
+{
+  "data": [
+    { "id": 6, "gameId": 432, "name": "Mods", "slug": "mc-mods", "isClass": true },
+    { "id": 424, "gameId": 432, "name": "Cosmetic", "slug": "cosmetic", "classId": 6, "parentCategoryId": 6, "isClass": false },
+    { "id": 421, "gameId": 432, "name": "API and Library", "slug": "library-api", "classId": 6, "parentCategoryId": 6 },
+    { "id": 4471, "gameId": 432, "name": "Sci-Fi", "slug": "sci-fi", "classId": 4471, "parentCategoryId": 4471 }
+  ]
+}

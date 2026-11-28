@@ -2,6 +2,7 @@
 //! one interface ([`ContentProvider`]). Every request goes to an injectable base URL
 //! ([`ContentEndpoints`]); nothing here touches the disk.
 
+pub mod curseforge;
 pub mod modrinth;
 
 use crate::download::{read_limited, MAX_JSON_BYTES};

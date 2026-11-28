@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "id": 394468,
+      "gameId": 432,
+      "name": "Sodium",
+      "slug": "sodium",
+      "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/sodium" },
+      "summary": "Modern rendering engine and client-side optimization mod.",
+      "status": 4,
+      "downloadCount": 12345678.0,
+      "isFeatured": false,
+      "primaryCategoryId": 424,
+      "categories": [
+        { "id": 424, "gameId": 432, "name": "Cosmetic", "slug": "cosmetic", "classId": 6, "parentCategoryId": 6 }
+      ],
+      "classId": 6,
+      "authors": [{ "id": 1, "name": "jellysquid3_", "url": "https://www.curseforge.com/members/jellysquid3_" }],
+      "allowModDistribution": true,
+      "gamePopularityRank": 10,
+      "isAvailable": true
+    }
+  ],
+  "pagination": { "index": 20, "pageSize": 20, "resultCount": 1, "totalCount": 321 }
+}

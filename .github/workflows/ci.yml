@@ -28,7 +28,11 @@ jobs:
       # Without features: the release-only branches (no dev account listed, real services) run.
       - run: cargo test -p hengst-desktop
       # The release configuration `tauri build` compiles (the placeholder dist is enough to check it).
+      # Release builds get the CurseForge key at build time (`option_env!` in the core); test steps
+      # never do. Empty on pull requests from forks, which only makes CurseForge unavailable.
       - run: cargo check --release -p hengst-desktop --features custom-protocol
+        env:
+          HENGST_CURSEFORGE_API_KEY: ${{ secrets.HENGST_CURSEFORGE_API_KEY }}
       # The e2e feature must never compile into a release build, and it must fail for that reason.
       - shell: bash
         run: |
