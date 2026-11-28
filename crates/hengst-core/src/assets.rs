@@ -50,6 +50,7 @@ pub async fn install_assets(
         path: index_path.clone(),
         sha1: Some(index.sha1.clone()),
         sha1_from_cache: false,
+        sha512: None,
     })
     .await?;
     let parsed: AssetIndex = serde_json::from_slice(&tokio::fs::read(&index_path).await?)?;
@@ -65,6 +66,7 @@ pub async fn install_assets(
                 path: paths.asset_object(&o.hash),
                 sha1: Some(o.hash.clone()),
                 sha1_from_cache: false,
+                sha512: None,
             });
         }
     }

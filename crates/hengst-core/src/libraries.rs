@@ -118,6 +118,7 @@ pub(crate) fn resolve(libs: &[Library], env: &Env, paths: &Paths) -> Result<Reso
                         path: path.clone(),
                         sha1: None,
                         sha1_from_cache: false,
+                        sha512: None,
                     },
                 );
                 out.natives.push(NativeJar {
@@ -133,6 +134,7 @@ pub(crate) fn resolve(libs: &[Library], env: &Env, paths: &Paths) -> Result<Reso
                         path: path.clone(),
                         sha1: Some(a.sha1.clone()),
                         sha1_from_cache: false,
+                        sha512: None,
                     },
                 );
                 out.natives.push(NativeJar {
@@ -167,6 +169,7 @@ pub(crate) fn resolve(libs: &[Library], env: &Env, paths: &Paths) -> Result<Reso
                         path: path.clone(),
                         sha1,
                         sha1_from_cache: false,
+                        sha512: None,
                     },
                 );
             }

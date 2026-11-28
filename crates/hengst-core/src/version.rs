@@ -167,6 +167,7 @@ pub async fn fetch_version(
         path: path.clone(),
         sha1: Some(entry.sha1.clone()),
         sha1_from_cache: false,
+        sha512: None,
     })
     .await?;
     Ok(serde_json::from_slice(&tokio::fs::read(&path).await?)?)

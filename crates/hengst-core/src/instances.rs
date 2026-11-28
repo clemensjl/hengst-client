@@ -162,7 +162,7 @@ fn instances_root(paths: &Paths) -> PathBuf {
 }
 
 /// Symlinks, junctions and every other reparse point: never followed.
-fn is_link(meta: &std::fs::Metadata) -> bool {
+pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
     let reparse = {
         #[cfg(windows)]
         {

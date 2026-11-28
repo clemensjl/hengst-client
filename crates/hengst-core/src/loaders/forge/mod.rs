@@ -210,6 +210,7 @@ pub(crate) async fn fetch_installer(
         path: join_relative(&paths.libraries(), &rel)?,
         sha1: None,
         sha1_from_cache: false,
+        sha512: None,
     }];
     let dl = dl.clone().with_sha1_cache(paths.sha1_cache());
     if !item[0].path.exists() {

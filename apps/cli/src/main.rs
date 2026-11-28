@@ -462,6 +462,7 @@ fn progress_line(event: &Progress) -> Option<String> {
                 Transfer::GameFiles => format!("Downloading {n} game files"),
                 Transfer::Assets => format!("Downloading {n} assets"),
                 Transfer::Java => format!("Preparing the Java runtime ({n} files)"),
+                Transfer::Content => format!("Downloading {n} mod files"),
             }
         }
         Progress::Downloaded { .. } => return None,

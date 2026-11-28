@@ -808,6 +808,7 @@ fn shape(events: &[Progress]) -> Vec<String> {
         Transfer::GameFiles => "files",
         Transfer::Assets => "assets",
         Transfer::Java => "java",
+        Transfer::Content => "content",
     };
     events
         .iter()

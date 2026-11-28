@@ -259,6 +259,9 @@ impl From<Transfer> for TransferDto {
             Transfer::GameFiles => TransferDto::GameFiles,
             Transfer::Assets => TransferDto::Assets,
             Transfer::Java => TransferDto::Java,
+            // A game start never sends it (only a content install does, which has its own
+            // channel from Task 6 on); shown as game files rather than growing the play DTO.
+            Transfer::Content => TransferDto::GameFiles,
         }
     }
 }

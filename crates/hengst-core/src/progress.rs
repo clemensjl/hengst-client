@@ -16,6 +16,8 @@ pub enum Transfer {
     Assets,
     /// The managed Java runtime.
     Java,
+    /// Mods installed into an instance.
+    Content,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
