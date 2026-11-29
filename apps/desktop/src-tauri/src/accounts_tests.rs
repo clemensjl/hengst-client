@@ -1315,14 +1315,20 @@ async fn a_successful_sign_out_announces_the_change_once() {
 #[test]
 fn a_failing_file_write_after_both_deletes_is_reported_and_a_later_sign_out_completes() {
     let (_dir, paths, accounts, store) = seeded(&[PLAYER_A, PLAYER_B]);
-    // The temp file of the atomic write cannot be created: a folder sits in its place.
-    let tmp = paths.root().join("accounts.json.tmp");
-    std::fs::create_dir(&tmp).unwrap();
+    // Windows refuses to rename over a read-only file: the atomic write fails.
+    let read_only = |on: bool| {
+        let file = paths.accounts_file();
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(on);
+        std::fs::set_permissions(&file, perms).unwrap();
+    };
+    read_only(true);
     let e = accounts.remove(PLAYER_B.uuid).unwrap_err();
     assert_eq!(error_dto(&e).code, ErrorCode::FileSystem);
     assert!(!store.has(PLAYER_B.uuid, SecretKind::Refresh));
     assert!(!store.has(PLAYER_B.uuid, SecretKind::Minecraft));
-    std::fs::remove_dir(&tmp).unwrap();
+    read_only(false);
     accounts.remove(PLAYER_B.uuid).unwrap();
     let file = load_accounts_file(&paths.accounts_file()).unwrap();
     assert_eq!(file.accounts.len(), 1);
