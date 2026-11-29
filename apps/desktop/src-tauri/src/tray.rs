@@ -410,6 +410,9 @@ pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
     let (state, committing) = game_snapshot(&app.state::<AppState>());
     match on_quit(&state, committing) {
         QuitAction::Confirm => {
+            // Not quitting yet: the dialog asks first (an earlier `exit_app` may have closed the
+            // content service while it waited for a start that now runs).
+            app.state::<AppState>().content.reopen();
             show_window(app, true);
             // Waits for the page if it is reloading right now.
             app.state::<AppState>().events.request_quit();

@@ -221,8 +221,10 @@ pub fn cancel_operations_on_page_load<R: tauri::Runtime>(app: &AppHandle<R>, eve
         let state = app.state::<AppState>();
         state.events.unsubscribe();
         state.operations.cancel_all();
-        // Their channels went with the old page; they end on their own after the cancel.
+        // Their channels went with the old page; they end on their own after the cancel. The new
+        // page may start operations again.
         state.content.cancel_all();
+        state.content.reopen();
         state.log.page_reset();
     }
 }
@@ -366,6 +368,10 @@ fn create_window(
                         crate::tray::on_close_requested(&state, committing),
                         content.is_busy(),
                     );
+                    // A game started meanwhile: the window only hides and the app goes on.
+                    if action == CloseAction::HideToTray {
+                        content.reopen();
+                    }
                 }
                 match action {
                     // Never hide into a tray icon that could not be shown: the window would be lost.

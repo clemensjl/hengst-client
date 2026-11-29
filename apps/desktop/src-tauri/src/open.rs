@@ -27,25 +27,51 @@ pub fn resolve_url(target: &UrlTarget) -> Option<&'static str> {
     })
 }
 
-/// The page of a project on its platform. The slug comes from the web view: only ASCII letters,
-/// digits, `-` and `_`, 1 to 64 of them, so it stays one path segment of a fixed https address
-/// (no `/`, `?`, `#`, `%`, `..`). A pack file has no platform page.
+/// The page of a project on its platform. The slug comes from the web view and stays one path
+/// segment of a fixed https address (never `/`, `\`, `?`, `#`, `%`, whitespace or control
+/// characters). CurseForge: ASCII letters, digits, `-` and `_`, 1 to 64. Modrinth: its documented
+/// slug grammar `^[\w!@$()`.+,"\-']{3,64}$` (letters and digits of any script, `_`, and those
+/// marks), with `"`, `` ` `` and every non-ASCII character percent-encoded. A pack file has no
+/// platform page.
 pub fn project_page_url(provider: ProviderDto, slug: &str) -> Result<String, ErrorDto> {
+    let refused = || crate::content::invalid("slug");
+    match provider {
+        ProviderDto::Modrinth => {
+            let count = slug.chars().count();
+            let ok = (3..=64).contains(&count)
+                && slug
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "_!@$()`.+,\"-'".contains(c));
+            if !ok {
+                return Err(refused());
+            }
+            let mut segment = String::new();
+            for c in slug.chars() {
+                if c.is_ascii() && !matches!(c, '"' | '`') {
+                    segment.push(c);
+                } else {
+                    for b in c.to_string().bytes() {
+                        segment.push_str(&format!("%{b:02X}"));
+                    }
+                }
+            }
+            return Ok(format!("https://modrinth.com/mod/{segment}"));
+        }
+        ProviderDto::CurseForge | ProviderDto::Pack => {}
+    }
     let ok = !slug.is_empty()
         && slug.len() <= 64
         && slug
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
-    let refused = || crate::content::invalid("slug");
     if !ok {
         return Err(refused());
     }
     match provider {
-        ProviderDto::Modrinth => Ok(format!("https://modrinth.com/mod/{slug}")),
         ProviderDto::CurseForge => Ok(format!(
             "https://www.curseforge.com/minecraft/mc-mods/{slug}"
         )),
-        ProviderDto::Pack => Err(refused()),
+        _ => Err(refused()),
     }
 }
 
@@ -504,6 +530,24 @@ mod tests {
                 page(ProviderDto::Modrinth, "fabric_api-2"),
                 "https://modrinth.com/mod/fabric_api-2",
             ),
+            // Modrinth's slug grammar `^[\w!@$()`.+,"\-']{3,64}$`; the two characters a URL path
+            // may not hold as they are, and every non-ASCII one, are percent-encoded.
+            (
+                page(ProviderDto::Modrinth, "sodium-extra.v2"),
+                "https://modrinth.com/mod/sodium-extra.v2",
+            ),
+            (
+                page(ProviderDto::Modrinth, "wow!@$()+,'-mod"),
+                "https://modrinth.com/mod/wow!@$()+,'-mod",
+            ),
+            (
+                page(ProviderDto::Modrinth, "a\"b`c"),
+                "https://modrinth.com/mod/a%22b%60c",
+            ),
+            (
+                page(ProviderDto::Modrinth, "café"),
+                "https://modrinth.com/mod/caf%C3%A9",
+            ),
         ] {
             let mut seen = vec![];
             open_target(&target, |url| {
@@ -523,7 +567,13 @@ mod tests {
             page(ProviderDto::Modrinth, "a%2Fb"),
             page(ProviderDto::Modrinth, "a b"),
             page(ProviderDto::CurseForge, "é"),
+            page(ProviderDto::CurseForge, "a.b"),
             page(ProviderDto::Modrinth, &long),
+            page(ProviderDto::Modrinth, "ab"),
+            page(ProviderDto::Modrinth, "a\\bc"),
+            page(ProviderDto::Modrinth, "a\u{7}bc"),
+            page(ProviderDto::Modrinth, "a\tbc"),
+            page(ProviderDto::Modrinth, "a\u{202e}bc"),
             page(ProviderDto::Pack, "sodium"),
         ] {
             let err = open_target(&bad, |_| -> Result<(), String> {

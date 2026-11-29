@@ -21,7 +21,10 @@
 //!   its next download step and leaves `mods/` and the book as they were; once the verified files
 //!   are being moved, the cancel is no longer looked at, so `mods/` is never left half written.
 //!   A closed window or a quit cancels every content operation and waits for them to end
-//!   (`tray::exit_step`, `tray::close_with_content`).
+//!   (`tray::exit_step`, `tray::close_with_content`); until a new page loads or the app turns
+//!   out to stay open (`reopen`), no new operation, claim or pack preview is accepted (`busy`).
+//! - At most `MAX_IN_FLIGHT` requests per platform run at a time (search, categories, versions,
+//!   plans, update checks), however many the web view sends.
 //! - The CurseForge key stays inside the core's `CurseForge` client: no DTO, event or error
 //!   carries it, and `ContentService` has no `Debug` output of its fields.
 //! - Errors go through `error_dto` (user paths cut, queries and tokens removed).
@@ -118,6 +121,8 @@ struct Inner {
     claimed: HashSet<String>,
     ops: HashMap<u64, Op>,
     last_op: u64,
+    /// The window closes or the app quits (`cancel_all`) until `reopen`.
+    closing: bool,
 }
 
 /// The platform clients and the session state of the content commands. Clones of the `Arc` share
@@ -125,8 +130,15 @@ struct Inner {
 pub struct ContentService {
     modrinth: Modrinth,
     curseforge: CurseForge,
+    /// Bound the requests in flight per platform (search, categories, versions, plans, update
+    /// checks), whatever the web view sends.
+    modrinth_gate: tokio::sync::Semaphore,
+    curseforge_gate: tokio::sync::Semaphore,
     inner: Mutex<Inner>,
 }
+
+/// Requests to one platform at the same time.
+const MAX_IN_FLIGHT: usize = 4;
 
 impl std::fmt::Debug for ContentService {
     /// Names nothing inside: the CurseForge client holds the key.
@@ -166,6 +178,8 @@ impl ContentService {
         ContentService {
             modrinth: Modrinth::new(http_client(), endpoints.modrinth),
             curseforge: CurseForge::new(endpoints.curseforge, key),
+            modrinth_gate: tokio::sync::Semaphore::new(MAX_IN_FLIGHT),
+            curseforge_gate: tokio::sync::Semaphore::new(MAX_IN_FLIGHT),
             inner: Mutex::default(),
         }
     }
@@ -187,18 +201,26 @@ impl ContentService {
 
     /// `None` while another operation holds the instance.
     pub fn try_claim(self: &Arc<Self>, instance: &str) -> Option<Claim> {
-        self.lock()
-            .claimed
-            .insert(instance.to_string())
-            .then(|| Claim {
-                service: self.clone(),
-                instance: instance.to_string(),
-            })
+        let mut inner = self.lock();
+        if inner.closing {
+            return None;
+        }
+        inner.claimed.insert(instance.to_string()).then(|| Claim {
+            service: self.clone(),
+            instance: instance.to_string(),
+        })
     }
 
-    pub fn register(self: &Arc<Self>, kind: ContentOp) -> (OperationId, CancelFlag, OpGuard) {
+    /// `None` while the app closes (`cancel_all`): no new operation may start then.
+    pub fn register(
+        self: &Arc<Self>,
+        kind: ContentOp,
+    ) -> Option<(OperationId, CancelFlag, OpGuard)> {
         let cancel = CancelFlag::new();
         let mut inner = self.lock();
+        if inner.closing {
+            return None;
+        }
         inner.last_op += 1;
         let id = inner.last_op;
         inner.ops.insert(
@@ -208,14 +230,14 @@ impl ContentService {
                 cancel: cancel.clone(),
             },
         );
-        (
+        Some((
             OperationId(id),
             cancel,
             OpGuard {
                 service: self.clone(),
                 id,
             },
-        )
+        ))
     }
 
     /// Asks a running operation of `kind` to stop. `false` for an unknown or ended one. An
@@ -231,10 +253,29 @@ impl ContentService {
     }
 
     /// The window closes or the app quits: every operation is asked to stop.
+    /// From now on nothing new starts (`try_claim`, `register`, `store_preview` refuse) until
+    /// `reopen`: the app waits for the running operations to end before it closes.
     pub fn cancel_all(&self) {
-        for op in self.lock().ops.values() {
+        let mut inner = self.lock();
+        inner.closing = true;
+        for op in inner.ops.values() {
             op.cancel.cancel();
         }
+    }
+
+    /// A new page loaded, or the close turned out not to end the app: operations may start again.
+    pub fn reopen(&self) {
+        self.lock().closing = false;
+    }
+
+    /// One of the at most `MAX_IN_FLIGHT` requests to `provider` at a time.
+    async fn permit(&self, provider: Provider) -> tokio::sync::SemaphorePermit<'_> {
+        let gate = match provider {
+            Provider::CurseForge => &self.curseforge_gate,
+            _ => &self.modrinth_gate,
+        };
+        // The semaphores are never closed.
+        gate.acquire().await.expect("semaphore closed")
     }
 
     /// Waits until no operation runs, at most `limit`; `true` when none runs any more.
@@ -251,9 +292,13 @@ impl ContentService {
 
     /// Keeps a picked pack under a new random id and returns the id. Expired previews go, and
     /// at most `MAX_PREVIEWS` are kept (the oldest goes first).
-    pub fn store_preview(&self, pick: PackPick) -> String {
+    /// `None` while the app closes (`cancel_all`).
+    pub fn store_preview(&self, pick: PackPick) -> Option<String> {
         let id = random_id();
         let mut inner = self.lock();
+        if inner.closing {
+            return None;
+        }
         let now = Instant::now();
         inner
             .previews
@@ -270,7 +315,7 @@ impl ContentService {
             };
         }
         inner.previews.insert(id.clone(), (pick, now));
-        id
+        Some(id)
     }
 
     /// The pack behind a preview id of this session, if not expired. Not taken.
@@ -579,6 +624,7 @@ pub async fn search(
         limit: query.limit,
     };
     let svc = &state.content;
+    let _permit = svc.permit(platform).await;
     let page = match platform {
         Provider::CurseForge if !svc.curseforge.is_available() => {
             return Ok(SearchResultDto::Unavailable)
@@ -603,7 +649,9 @@ pub async fn categories(
     provider: ProviderDto,
 ) -> Result<Vec<CategoryDto>, ErrorDto> {
     let svc = &state.content;
-    let list = match platform(provider)? {
+    let platform = platform(provider)?;
+    let _permit = svc.permit(platform).await;
+    let list = match platform {
         Provider::CurseForge if !svc.curseforge.is_available() => return Ok(Vec::new()),
         Provider::CurseForge => svc.curseforge.categories().await,
         _ => svc.modrinth.categories().await,
@@ -631,11 +679,13 @@ pub async fn versions(
     let inst = load_instance(state, &instance).await?;
     let (game, loader) = (inst.config.game.clone(), loader_of(&inst)?);
     let svc = &state.content;
+    let permit = svc.permit(platform).await;
     let found = match platform {
         Provider::CurseForge => svc.curseforge.versions(&project, &game, loader).await,
         _ => svc.modrinth.versions(&project, &game, loader).await,
     }
     .map_err(|e| error_dto(&e))?;
+    drop(permit);
     let mut inner = svc.lock();
     if inner.versions.len() + found.len() > MAX_REMEMBERED {
         inner.versions.clear();
@@ -674,6 +724,7 @@ pub async fn plan_install(
     let (v, title) = issued.ok_or_else(|| invalid("version"))?;
     load_instance(state, &instance).await?;
     let svc = &state.content;
+    let permit = svc.permit(platform).await;
     let plan = match platform {
         Provider::CurseForge => {
             core_install::plan_install(&state.paths, &instance, &svc.curseforge, v, &title).await
@@ -681,6 +732,7 @@ pub async fn plan_install(
         _ => core_install::plan_install(&state.paths, &instance, &svc.modrinth, v, &title).await,
     }
     .map_err(|e| error_dto(&e))?;
+    drop(permit);
     let id = random_id();
     let dto = plan_dto(id.clone(), &plan);
     let mut inner = svc.lock();
@@ -725,7 +777,7 @@ pub async fn install(
     if state.content.lock().plans.remove(&plan_id).is_none() {
         return Err(invalid("planId"));
     }
-    let (op, cancel, guard) = state.content.register(ContentOp::Mods);
+    let (op, cancel, guard) = state.content.register(ContentOp::Mods).ok_or_else(busy)?;
     let (out, _forwarder) = OpOut::new(sink);
     out.progress(ContentEvent::Started { op });
     let (paths, trasher, events) = (
@@ -840,9 +892,15 @@ pub async fn updates_check(
 ) -> Result<Vec<UpdateCandidateDto>, ErrorDto> {
     load_instance(state, &instance).await?;
     let svc = &state.content;
+    // Both platforms may be asked; always in this order, so two checks never wait on each other.
+    let permits = (
+        svc.permit(Provider::Modrinth).await,
+        svc.permit(Provider::CurseForge).await,
+    );
     let found = core_update::check(&state.paths, &instance, &svc.modrinth, &svc.curseforge)
         .await
         .map_err(|e| error_dto(&e))?;
+    drop(permits);
     let dtos = found.iter().map(candidate_dto).collect();
     svc.lock().updates.insert(instance, found);
     Ok(dtos)
@@ -878,7 +936,7 @@ pub async fn updates_apply(
         }
         chosen
     };
-    let (op, cancel, guard) = state.content.register(ContentOp::Mods);
+    let (op, cancel, guard) = state.content.register(ContentOp::Mods).ok_or_else(busy)?;
     let (out, _forwarder) = OpOut::new(sink);
     out.progress(ContentEvent::Started { op });
     let (paths, trasher, events, svc) = (

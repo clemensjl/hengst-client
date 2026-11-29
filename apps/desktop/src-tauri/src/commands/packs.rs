@@ -106,11 +106,13 @@ fn preview_on(
         skipped_server_only: p.skipped_server_only.clone(),
         override_jars: p.override_jars.clone(),
     };
-    let id = content.store_preview(PackPick {
-        file,
-        preview: preview.clone(),
-        sha256,
-    });
+    let id = content
+        .store_preview(PackPick {
+            file,
+            preview: preview.clone(),
+            sha256,
+        })
+        .ok_or_else(crate::content::busy)?;
     Ok(PackChoice::Preview {
         preview: Box::new(dto(id, &preview)),
     })
@@ -173,11 +175,15 @@ pub async fn install(
     // Held by the import until it ended: lists, creates, deletes, starts and content operations
     // wait, so nobody sees or touches the half-made instance.
     let instances = state.instance_lock.clone().lock_owned().await;
+    // Before the preview is taken: refused while the app closes, the preview stays.
+    let (op, cancel, guard) = state
+        .content
+        .register(ContentOp::Pack)
+        .ok_or_else(crate::content::busy)?;
     let pick = state
         .content
         .take_preview(&preview_id)
         .ok_or_else(|| invalid("previewId"))?;
-    let (op, cancel, guard) = state.content.register(ContentOp::Pack);
     let (out, _forwarder) = OpOut::new(sink);
     out.progress(PackEvent::Started { op });
     let (paths, trasher, events, selected) = (

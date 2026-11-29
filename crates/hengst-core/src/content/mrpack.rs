@@ -160,6 +160,28 @@ fn pack_path(rel: &str) -> Result<()> {
     if PROTECTED.contains(&top.as_str()) {
         return Err(Error::UnsafePath(rel.to_string()));
     }
+    // A jar in `mods/` that the installed list would skip (`book::list` takes only names that
+    // pass `safe_file_name`, and no subfolders) would be loaded by the game without being shown.
+    // `get`, not slicing: the cut may not fall on a char boundary.
+    let ends = |s: &str, end: &str| {
+        s.len() >= end.len()
+            && s.get(s.len() - end.len()..)
+                .is_some_and(|e| e.eq_ignore_ascii_case(end))
+    };
+    if rel
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("mods/"))
+    {
+        let name = &rel[5..];
+        let base = if ends(name, ".disabled") {
+            &name[..name.len() - ".disabled".len()]
+        } else {
+            name
+        };
+        if ends(base, ".jar") {
+            safe_file_name(base).map_err(|_| Error::UnsafePath(rel.to_string()))?;
+        }
+    }
     Ok(())
 }
 

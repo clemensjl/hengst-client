@@ -338,6 +338,48 @@ async fn path_traversal_in_files_and_overrides_is_refused() {
 }
 
 #[tokio::test]
+async fn jars_in_mods_that_the_list_could_not_show_are_refused() {
+    let s = Setup::new().await;
+    // Each passes `join_relative`, but the installed list skips it (`safe_file_name`), so the
+    // game would load a jar the user never sees.
+    for bad in [
+        "mods/.hidden.jar",
+        "mods/ space.jar",
+        "mods/sub/x.jar",
+        "MODS/Sub/X.JAR",
+        "mods/.hidden.jar.disabled",
+        "mods/sub/x.JAR.Disabled",
+    ] {
+        let f = s.pack(&index(json!([s.local_item(bad, None)]), fabric()), &[]);
+        let err = read_with(&f, &local()).unwrap_err();
+        assert!(
+            matches!(err, Error::UnsafePath(_)),
+            "files[] {bad:?}: {err}"
+        );
+        for layer in ["overrides/", "client-overrides/"] {
+            let name = format!("{layer}{bad}");
+            let f = s.pack(&index(json!([]), fabric()), &[(name.as_str(), b"x")]);
+            let err = read_with(&f, &local()).unwrap_err();
+            assert!(
+                matches!(err, Error::UnsafePath(_)),
+                "override {name:?}: {err}"
+            );
+        }
+    }
+    // Other files in `mods/` (no jar ending) and listable jars stay allowed.
+    let f = s.pack(
+        &index(json!([s.local_item("mods/a.jar.disabled", None)]), fabric()),
+        &[
+            ("overrides/mods/config/.x.toml", b"x"),
+            ("overrides/mods/readme.txt", b"x"),
+            ("overrides/mods/b.jar", b"x"),
+        ],
+    );
+    read_with(&f, &local()).unwrap();
+    assert!(s.instances().is_empty());
+}
+
+#[tokio::test]
 async fn foreign_host_and_http_are_refused() {
     let s = Setup::new().await;
     let cases = [

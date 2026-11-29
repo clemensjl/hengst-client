@@ -447,7 +447,9 @@ async fn second_install_on_same_instance_is_refused() {
     assert_eq!(ended(&seen).await, ContentEvent::Cancelled);
     assert!(!cancel(&fx.state, op));
     assert!(!fx.state.content.is_busy());
-    // The refused plan is still usable.
+    // A new page (the window was not closed after all) may start again; the refused plan is
+    // still usable.
+    fx.state.content.reopen();
     let (seen, s) = sink();
     fx.server.reset().await;
     mount_modrinth(&fx.server).await;
@@ -468,6 +470,168 @@ async fn updates_apply_only_offered_candidates() {
         code(updates_apply(&fx.state, ID.into(), vec!["mock-sodium-1.0.jar".into()], s).await),
         ErrorCode::InvalidInput
     );
+}
+
+/// A `.mrpack` with only an override, for previews.
+fn small_pack(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    use std::io::Write;
+    let file = dir.join(name);
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    z.start_file("modrinth.index.json", opts).unwrap();
+    let index = serde_json::json!({"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0",
+        "name": "Test Pack", "files": [], "dependencies": {"minecraft": "9.9"}});
+    z.write_all(index.to_string().as_bytes()).unwrap();
+    z.start_file("overrides/config/c.txt", opts).unwrap();
+    z.write_all(b"c").unwrap();
+    z.finish().unwrap();
+    file
+}
+
+fn preview_id(state: &AppState, file: &std::path::Path) -> Result<String, ErrorDto> {
+    use crate::dto::packs::PackChoice;
+    match crate::commands::packs::preview_from(state, Some(file.to_path_buf()))? {
+        PackChoice::Preview { preview } => Ok(preview.preview_id),
+        PackChoice::Cancelled => panic!("cancelled"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_refuses_new_operations_until_the_page_reloads() {
+    let fx = fixture(None).await;
+    let plan = fx.plan().await;
+    let pack = small_pack(fx.dir.path(), "p.mrpack");
+    // The window closes or the app quits: everything is cancelled, and nothing new may start
+    // while the app waits for the running operations to end.
+    fx.state.content.cancel_all();
+    let (_, s) = sink();
+    assert_eq!(
+        code(install(&fx.state, plan.plan_id.clone(), s).await),
+        ErrorCode::Busy
+    );
+    let (_, s) = sink();
+    assert_eq!(
+        code(updates_apply(&fx.state, ID.into(), vec!["x.jar".into()], s).await),
+        ErrorCode::Busy
+    );
+    assert!(fx.state.content.try_claim("other").is_none());
+    assert!(fx.state.content.register(ContentOp::Pack).is_none());
+    assert_eq!(code(preview_id(&fx.state, &pack)), ErrorCode::Busy);
+    assert!(!fx.state.content.is_busy());
+    // A page load (the window stays) opens the service again.
+    fx.state.content.reopen();
+    preview_id(&fx.state, &pack).unwrap();
+    let (seen, s) = sink();
+    install(&fx.state, plan.plan_id, s).await.unwrap();
+    assert!(matches!(ended(&seen).await, ContentEvent::Installed { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_most_four_requests_per_platform_are_in_flight() {
+    let fx = fixture(None).await;
+    let delay = Duration::from_millis(400);
+    Mock::given(method("GET"))
+        .and(path("/modrinth/v2/search"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"hits": [], "offset": 0, "limit": 20,
+                    "total_hits": 0}))
+                .set_delay(delay),
+        )
+        .with_priority(1)
+        .mount(&fx.server)
+        .await;
+    let start = Instant::now();
+    let one = || search(&fx.state, ID.into(), ProviderDto::Modrinth, query());
+    let all = tokio::join!(one(), one(), one(), one(), one(), one(), one(), one());
+    for r in [all.0, all.1, all.2, all.3, all.4, all.5, all.6, all.7] {
+        r.unwrap();
+    }
+    // Eight requests, four at a time: two rounds of the delay at least.
+    assert!(start.elapsed() >= delay * 2, "{:?}", start.elapsed());
+    assert_eq!(fx.server.received_requests().await.unwrap().len(), 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_listed_for_one_instance_is_refused_for_another() {
+    let fx = fixture(None).await;
+    let other = instances::create(
+        &fx.state.paths,
+        &NewInstance {
+            name: "Other".into(),
+            game: "9.9".into(),
+            loader: Some(InstanceLoader {
+                kind: LoaderKind::Fabric,
+                version: Some("0.1".into()),
+            }),
+        },
+        2,
+    )
+    .unwrap();
+    versions(
+        &fx.state,
+        ID.into(),
+        ProviderDto::Modrinth,
+        MOD_PROJECT.into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        code(
+            plan_install(
+                &fx.state,
+                other.id,
+                ProviderDto::Modrinth,
+                MOD_VERSION.into()
+            )
+            .await
+        ),
+        ErrorCode::InvalidInput
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plans_expire_and_at_most_32_are_kept() {
+    let fx = fixture(None).await;
+    let first = fx.plan().await;
+    let mut kept = Vec::new();
+    for _ in 0..MAX_PLANS {
+        kept.push(fx.plan().await);
+    }
+    assert_eq!(fx.state.content.lock().plans.len(), MAX_PLANS);
+    // The oldest went first.
+    assert_eq!(
+        code(peek_plan(&fx.state, &first.plan_id)),
+        ErrorCode::InvalidInput
+    );
+    // A plan older than its 15 minutes is refused.
+    let latest = kept.last().unwrap().plan_id.clone();
+    fx.state.content.lock().plans.get_mut(&latest).unwrap().1 =
+        Instant::now() - PLAN_TTL - Duration::from_secs(1);
+    let (_, s) = sink();
+    assert_eq!(
+        code(install(&fx.state, latest, s).await),
+        ErrorCode::InvalidInput
+    );
+}
+
+#[test]
+fn previews_expire_and_at_most_8_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new(Paths::new(dir.path().join("root")), Endpoints::default());
+    let pack = small_pack(dir.path(), "p.mrpack");
+    let ids: Vec<String> = (0..=MAX_PREVIEWS)
+        .map(|_| preview_id(&state, &pack).unwrap())
+        .collect();
+    assert!(state.content.peek_preview(&ids[0]).is_none());
+    for id in &ids[1..] {
+        assert!(state.content.peek_preview(id).is_some());
+    }
+    let last = ids.last().unwrap();
+    state.content.lock().previews.get_mut(last).unwrap().1 =
+        Instant::now() - PREVIEW_TTL - Duration::from_secs(1);
+    assert!(state.content.peek_preview(last).is_none());
+    assert!(state.content.take_preview(last).is_none());
 }
 
 #[test]

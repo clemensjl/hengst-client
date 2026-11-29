@@ -266,6 +266,27 @@ async fn a_discarded_preview_cannot_be_installed() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_optional_file_named_twice_is_refused() {
+    let fx = fixture();
+    let item = serde_json::json!({"path": "mods/opt.jar",
+        "hashes": {"sha1": "a".repeat(40), "sha512": "b".repeat(128)},
+        "env": {"client": "optional", "server": "optional"},
+        "downloads": ["https://cdn.modrinth.com/data/AANobbMI/versions/abc123/opt.jar"],
+        "fileSize": 3});
+    let file = fx.pack("o.mrpack", &index(serde_json::json!([item])), &[]);
+    let p = fx.preview(&file);
+    assert_eq!(p.optional_files, ["mods/opt.jar"]);
+    let (_, s) = sink();
+    let twice = vec!["mods/opt.jar".to_string(), "mods/opt.jar".to_string()];
+    assert_eq!(
+        code(install(&fx.state, p.preview_id.clone(), twice, s).await),
+        ErrorCode::InvalidInput
+    );
+    // Refused before anything started: the preview is still there.
+    assert!(fx.state.content.peek_preview(&p.preview_id).is_some());
+}
+
 /// The pick file is read only by an `e2e` build; any other build never looks at it.
 #[test]
 fn e2e_pick_file_is_ignored_without_the_feature() {
