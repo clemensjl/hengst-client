@@ -19,6 +19,32 @@ describe("ipc client", () => {
     expect(seen).toEqual(["game_versions", { filter }]);
   });
 
+  it("sends content commands ids and checked values only, never a URL or a path", async () => {
+    const seen: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      seen.push([cmd, args]);
+      return cmd === "content_search" ? { kind: "unavailable" } : 1;
+    });
+    const query = { text: "sodium", category: null, offset: 0, limit: 20 };
+    await expect(api.contentSearch("9.9-fabric", "curseForge", query)).resolves.toEqual({
+      kind: "unavailable",
+    });
+    await api.contentInstall("p1", () => undefined);
+    await api.contentUpdatesApply("9.9-fabric", ["a.jar"], () => undefined);
+    await api.openUrl({ projectPage: { provider: "modrinth", slug: "sodium" } });
+    expect(seen[0]).toEqual([
+      "content_search",
+      { instance: "9.9-fabric", provider: "curseForge", query },
+    ]);
+    expect(seen[1][0]).toBe("content_install");
+    expect(seen[1][1]).toMatchObject({ planId: "p1" });
+    expect(seen[2][1]).toMatchObject({ instance: "9.9-fabric", fileNames: ["a.jar"] });
+    expect(seen[3]).toEqual([
+      "open_url",
+      { target: { projectPage: { provider: "modrinth", slug: "sodium" } } },
+    ]);
+  });
+
   it("opens a page by target name only, never by URL", async () => {
     let seen: [string, unknown] | undefined;
     mockIPC((cmd, args) => {

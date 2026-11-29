@@ -59,7 +59,7 @@ fn bytes(v: &Value) -> Vec<u8> {
 }
 
 /// Mounts search (always both projects), the version lists of both projects, both versions by id,
-/// the category tags and the two files.
+/// the category tags, the two files and an update check that finds nothing.
 pub async fn mount_modrinth(server: &MockServer) {
     let base = server.uri();
     let api = version(
@@ -97,6 +97,12 @@ pub async fn mount_modrinth(server: &MockServer) {
     for file in ["mock-sodium-1.0.jar", "mock-api-1.0.jar"] {
         serve(server, format!("/modrinth/cdn/{file}"), file_bytes(file)).await;
     }
+    // The update check: every mock file is the newest.
+    Mock::given(method("POST"))
+        .and(path("/modrinth/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server)
+        .await;
 }
 
 /// The content endpoints for a mock at `base`: Modrinth below `/modrinth`, CurseForge below

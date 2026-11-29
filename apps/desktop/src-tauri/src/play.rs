@@ -768,6 +768,10 @@ pub async fn play(
     sink: EventSink<PlayEvent>,
 ) -> Result<OperationId, ErrorDto> {
     let _instances = state.instance_lock.lock().await;
+    // A content operation changes this instance's mods right now (claimed under the same lock).
+    if state.content.busy_on(&instance_id) {
+        return Err(crate::content::busy());
+    }
     let (paths, id) = (state.paths.clone(), instance_id.clone());
     let (instance, running_elsewhere) = tokio::task::spawn_blocking(move || {
         let instance = instances::load(&paths, &id)?;

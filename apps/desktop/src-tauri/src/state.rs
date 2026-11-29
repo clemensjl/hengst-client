@@ -1,9 +1,12 @@
 use crate::accounts::{Accounts, Operations};
+use crate::content::ContentService;
 use crate::events::EventHub;
 use crate::log::LiveLog;
 use crate::play::Game;
 use crate::settings::{load_settings, SettingsHandle};
 use hengst_core::auth::unix_now;
+use hengst_core::content::curseforge::curseforge_key;
+use hengst_core::content::ContentEndpoints;
 use hengst_core::launch::Endpoints;
 use hengst_core::manifest::{load_cached, VersionManifest};
 use hengst_core::paths::Paths;
@@ -40,6 +43,9 @@ pub struct AppState {
     pub trasher: Trasher,
     /// The Java file dialog: one at a time.
     pub java_dialog: JavaDialog,
+    /// Mods: the platform clients (with the CurseForge key, which never leaves them) and the
+    /// content operations (`content.rs`).
+    pub content: Arc<ContentService>,
 }
 
 /// The log line for a settings file that cannot be read; folders are cut (`strip_paths`).
@@ -103,6 +109,10 @@ impl AppState {
             active_instance,
             trasher: Arc::new(crate::recycle::move_to_recycle_bin),
             java_dialog: JavaDialog::default(),
+            content: Arc::new(ContentService::new(
+                ContentEndpoints::default(),
+                curseforge_key(),
+            )),
         }
     }
 }

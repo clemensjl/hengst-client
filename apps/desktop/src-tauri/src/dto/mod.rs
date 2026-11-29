@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod app;
+pub mod content;
 pub mod error;
 pub mod instances;
 pub mod log;
@@ -70,4 +71,19 @@ pub const ALL_TYPES: &[Export] = &[
     log::LogRunDto::export_all,
     log::LogFilter::export_all,
     log::LogCopyDto::export_all,
+    content::ProviderDto::export_all,
+    content::ContentQueryDto::export_all,
+    content::ProjectHitDto::export_all,
+    content::SearchPageDto::export_all,
+    content::SearchResultDto::export_all,
+    content::CategoryDto::export_all,
+    content::ContentVersionDto::export_all,
+    content::PlannedFileDto::export_all,
+    content::InstallPlanDto::export_all,
+    content::OriginDto::export_all,
+    content::InstalledItemDto::export_all,
+    content::RemoveResultDto::export_all,
+    content::UpdateCandidateDto::export_all,
+    content::UpdateResultDto::export_all,
+    content::ContentEvent::export_all,
 ];

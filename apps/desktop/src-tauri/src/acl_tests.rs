@@ -87,6 +87,17 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::log::log_ack,
             crate::commands::log::log_detach,
             crate::commands::log::log_copy,
+            crate::commands::content::content_search,
+            crate::commands::content::content_categories,
+            crate::commands::content::content_versions,
+            crate::commands::content::content_plan_install,
+            crate::commands::content::content_install,
+            crate::commands::content::content_list,
+            crate::commands::content::content_set_enabled,
+            crate::commands::content::content_remove,
+            crate::commands::content::content_updates_check,
+            crate::commands::content::content_updates_apply,
+            crate::commands::content::content_cancel,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -445,6 +456,86 @@ fn the_main_window_may_call_the_log_commands_with_small_arguments_only() {
         "log_ack",
         "log_detach",
         "log_copy",
+    ] {
+        let err = call(&app, "other", cmd).unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
+    }
+}
+
+/// The content commands are granted to the main window only, and what the web view sends is
+/// refused in Rust before any request: no URL, no path, no unknown plan, no oversized query.
+#[test]
+fn content_commands_check_their_arguments_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    let query = |text: &str, limit: u32| serde_json::json!({ "text": text, "category": null, "offset": 0, "limit": limit });
+    for (cmd, body, code) in [
+        (
+            "content_search",
+            serde_json::json!({ "instance": "..\\x", "provider": "modrinth", "query": query("", 20) }),
+            "instanceNotFound",
+        ),
+        (
+            "content_search",
+            serde_json::json!({ "instance": "9.9", "provider": "modrinth", "query": query(&"x".repeat(500), 20) }),
+            "invalidInput",
+        ),
+        (
+            "content_search",
+            serde_json::json!({ "instance": "9.9", "provider": "modrinth", "query": query("", 500) }),
+            "invalidInput",
+        ),
+        (
+            "content_install",
+            serde_json::json!({ "planId": "guessed", "channel": "__CHANNEL__:1" }),
+            "invalidInput",
+        ),
+        (
+            "content_set_enabled",
+            serde_json::json!({ "instance": "9.9", "file": "C:\\Windows\\x.jar", "enabled": false }),
+            "invalidInput",
+        ),
+        (
+            "content_remove",
+            serde_json::json!({ "instance": "9.9", "files": ["..\\..\\x.jar"] }),
+            "invalidInput",
+        ),
+        (
+            "content_versions",
+            serde_json::json!({ "instance": "9.9", "provider": "modrinth", "project": "a/../b" }),
+            "invalidInput",
+        ),
+    ] {
+        let err = call_with(&app, "main", cmd, InvokeBody::Json(body)).unwrap_err();
+        assert_eq!(err["code"], code, "{cmd}: {err}");
+    }
+    // A URL is no provider.
+    let err = call_with(
+        &app,
+        "main",
+        "content_categories",
+        InvokeBody::Json(serde_json::json!({ "provider": "https://evil.example/" })),
+    )
+    .unwrap_err();
+    assert!(err.get("code").is_none(), "an argument error: {err}");
+    let cancelled = call_with(
+        &app,
+        "main",
+        "content_cancel",
+        InvokeBody::Json(serde_json::json!({ "op": 5 })),
+    );
+    assert_eq!(cancelled.unwrap(), serde_json::json!(false));
+    for cmd in [
+        "content_search",
+        "content_categories",
+        "content_versions",
+        "content_plan_install",
+        "content_install",
+        "content_list",
+        "content_set_enabled",
+        "content_remove",
+        "content_updates_check",
+        "content_updates_apply",
+        "content_cancel",
     ] {
         let err = call(&app, "other", cmd).unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");

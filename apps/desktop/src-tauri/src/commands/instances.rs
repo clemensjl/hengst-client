@@ -400,6 +400,10 @@ pub async fn instance_delete_impl(state: &AppState, id: String) -> Result<(), Er
             format!("instance {id} is being prepared or runs"),
         ));
     }
+    // A content operation writes into this instance right now.
+    if state.content.busy_on(&id) {
+        return Err(crate::content::busy());
+    }
     let (paths, trasher, wanted) = (state.paths.clone(), state.trasher.clone(), id.clone());
     // What the trasher itself reported, if it failed: its typed failure (if it is one of ours) and
     // its text.

@@ -29,6 +29,8 @@ e2e = ["dep:hengst-testkit"]
 tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
+# Random plan and preview ids (content commands).
+getrandom.workspace = true
 hengst-core = { path = "../../../crates/hengst-core" }
 hengst-testkit = { path = "../../../crates/hengst-testkit", optional = true }
 serde.workspace = true

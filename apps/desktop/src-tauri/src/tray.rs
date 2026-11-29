@@ -141,6 +141,41 @@ pub fn on_quit(state: &GameStateDto, committing: bool) -> QuitAction {
     }
 }
 
+/// The close decision once the content operations were cancelled: one that still runs (it is
+/// moving verified files into `mods/`, or a pack import is clearing away its half instance) holds
+/// a close until it ended. Only a plain `Close` changes.
+pub fn close_with_content(action: CloseAction, content_busy: bool) -> CloseAction {
+    match action {
+        CloseAction::Close if content_busy => CloseAction::Wait,
+        other => other,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitStep {
+    Now,
+    /// A start is committing: wait for its outcome, then decide the quit again.
+    WaitForStart,
+    /// A cancelled content operation is still ending: wait for it (bounded), then exit.
+    WaitForContent,
+}
+
+/// What `exit_app` does after cancelling everything.
+pub fn exit_step(start_committing: bool, content_busy: bool) -> ExitStep {
+    if start_committing {
+        ExitStep::WaitForStart
+    } else if content_busy {
+        ExitStep::WaitForContent
+    } else {
+        ExitStep::Now
+    }
+}
+
+/// The longest a close or quit waits for cancelled content operations. They end within moments
+/// (a cancelled download stops at once; moving files or a Recycle Bin call is the rest); a hung
+/// one must not keep the app alive for good.
+pub const CONTENT_SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// `app_quit` may quit: no game process exists and none is being created.
 pub fn quit_allowed(state: &GameStateDto, committing: bool) -> bool {
     on_quit(state, committing) == QuitAction::Exit
@@ -340,17 +375,34 @@ fn restore_without_focus<R: Runtime>(window: &WebviewWindow<R>) {
 /// it is not cut off mid-spawn: once it has an outcome the quit is decided again (`quit`), which
 /// asks first if its game now runs. After the cancel no other start can begin its commit.
 pub fn exit_app<R: Runtime>(app: &AppHandle<R>) {
-    let ops = app.state::<AppState>().operations.clone();
+    let state = app.state::<AppState>();
+    let (ops, content) = (state.operations.clone(), state.content.clone());
     ops.cancel_all();
-    if ops.has_committing(crate::accounts::OpKind::Play) {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            commit_settled(&ops).await;
-            quit(&app);
-        });
-        return;
+    // Content operations are cancelled by their flag, never aborted: they end on their own with
+    // `mods/` and a pack's instance consistent, and the exit waits for that (`exit_step`).
+    content.cancel_all();
+    match exit_step(
+        ops.has_committing(crate::accounts::OpKind::Play),
+        content.is_busy(),
+    ) {
+        ExitStep::WaitForStart => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                commit_settled(&ops).await;
+                quit(&app);
+            });
+        }
+        ExitStep::WaitForContent => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if !content.settled(CONTENT_SHUTDOWN_WAIT).await {
+                    eprintln!("content: an operation did not end in time; quitting anyway");
+                }
+                app.exit(0);
+            });
+        }
+        ExitStep::Now => app.exit(0),
     }
-    app.exit(0);
 }
 
 /// "Quit" from the tray: asks first while a game runs, otherwise quits.
@@ -622,6 +674,30 @@ mod tests {
         assert!(!quit_allowed(&running(), false));
         assert!(quit_allowed(&preparing(), false));
         assert!(quit_allowed(&ended(), false));
+    }
+
+    /// A content operation still running after the cancel (moving its verified files, or a pack
+    /// moving its half instance to the Recycle Bin) holds the close and the exit until it ended,
+    /// so `mods/` and the instance list are never left half written. A game outranks it.
+    #[test]
+    fn close_and_exit_wait_for_running_content_operations() {
+        assert_eq!(
+            close_with_content(CloseAction::Close, true),
+            CloseAction::Wait
+        );
+        assert_eq!(
+            close_with_content(CloseAction::Close, false),
+            CloseAction::Close
+        );
+        for action in [CloseAction::HideToTray, CloseAction::Wait] {
+            assert_eq!(close_with_content(action, true), action);
+            assert_eq!(close_with_content(action, false), action);
+        }
+        assert_eq!(exit_step(false, false), ExitStep::Now);
+        assert_eq!(exit_step(false, true), ExitStep::WaitForContent);
+        // The committing start first: its game may run afterwards, then the quit asks.
+        assert_eq!(exit_step(true, true), ExitStep::WaitForStart);
+        assert_eq!(exit_step(true, false), ExitStep::WaitForStart);
     }
 
     /// The window per state change, with and without "minimize to the notification area".
