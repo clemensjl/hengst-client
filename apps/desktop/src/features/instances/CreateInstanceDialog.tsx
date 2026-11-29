@@ -40,14 +40,12 @@ import type { LoaderInfoDto } from "@/ipc/bindings/LoaderInfoDto";
 import type { LoaderKindDto } from "@/ipc/bindings/LoaderKindDto";
 import type { LoaderVersionsDto } from "@/ipc/bindings/LoaderVersionsDto";
 import type { VersionFilter } from "@/ipc/bindings/VersionFilter";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import { isolate } from "@/lib/bidi";
 import { useApp, type InstanceDraft } from "@/stores/app";
 import { MAX_NAME, nameLength, nameProblem, suggestName, trimName } from "./naming";
 import { DEFAULT_FILTER, filterVersions } from "./versionFilter";
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /** The whole version list; the dialog filters it itself, so a filter change needs no request. */
 const ALL_KINDS: VersionFilter = { release: true, snapshot: true, beta: true, alpha: true };

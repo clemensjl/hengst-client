@@ -12,15 +12,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import { useApp } from "@/stores/app";
 import { useChangeGuard } from "./changeGuard";
 
 /** DESIGN.md 11.11: after this long without an exit the dialog offers the force stop. */
 export const NOT_RESPONDING_MS = 10_000;
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /**
  * - `ask`: the question, nothing sent yet.

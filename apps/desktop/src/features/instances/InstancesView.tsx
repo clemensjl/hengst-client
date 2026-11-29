@@ -8,7 +8,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useApp, type InstanceFocus } from "@/stores/app";
@@ -17,9 +18,6 @@ import { DeleteInstanceDialog } from "./DeleteInstanceDialog";
 import { InstanceRow, NARROW_GRID, ROW_GRID } from "./InstanceRow";
 import { effectiveSelection } from "./selection";
 import { ImportPackButton, LazyImportPackHost } from "@/features/packs/ImportPackButton";
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /** Below 880 CSS px (zoom or a narrow work area): the narrow layout of DESIGN.md 7.3. */
 const useNarrow = () => useMediaQuery("(width < 880px)");

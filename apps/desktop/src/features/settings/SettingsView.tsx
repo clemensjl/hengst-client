@@ -21,7 +21,8 @@ import { describeError } from "@/features/errors/errorCopy";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { JavaProblem } from "@/ipc/bindings/JavaProblem";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import type { Lang } from "@/i18n";
 import type { ThemeSetting } from "@/theme/theme";
 import { useApp } from "@/stores/app";
@@ -29,9 +30,6 @@ import { useApp } from "@/stores/app";
 /** DESIGN.md 11.7: the memory range, as Rust checks it too (`MEMORY_MB`). */
 const MEMORY_MIN = 512;
 const MEMORY_MAX = 65536;
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /**
  * A setting that saves when chosen (DESIGN.md 11.7). The chosen value shows at once; if saving fails
