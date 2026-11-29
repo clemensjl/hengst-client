@@ -240,6 +240,37 @@ Stand 21.11.2026: Phase 3 (Loader) umgesetzt: `hengst launch --loader` und `heng
 - Rest von Task 22 Teil 2: das Infobereich-Symbol selbst, sein Menü, wie Windows es zeichnet, und „Beenden“ ohne laufendes Spiel (die E2E-Tests rufen dieselben Handler über die Anfragedatei auf); Schließen genau im Moment des Festschreibens eines Starts (Zeitfenster zu kurz für einen Handgriff); Darstellung bei 125 % Skalierung, Zoom 150 % und unter 880 CSS-Pixeln (Zoom-Tasten erreichen die WebView2 über agentfenster nicht, die Mindestgröße 960 × 600 liegt über der Schmal-Grenze); Tastensperre (F5, Strg+R, F12 …) im Release-Build; Titelleiste im Systemdesign; Schwärzung mit einem echten Microsoft-Token.
 - Beim Projektinhaber: Redirect-URI `http://localhost` unter "Mobile and desktop applications" in der Azure-App eintragen; Mojang-Freigabe der App-ID (bis dahin ist keine echte Anmeldung geprüft); endgültiges Logo statt des Platzhalters `apps/desktop/brand/mark.svg`; Code-Signing (nicht in Phase 4, ungesignierte Builds lösen SmartScreen-Warnungen aus, siehe 12); Entscheidung über Push und Merge der Phase-Branches; Papierkorb-Sonderfälle (Netzlaufwerk, FAT32, Richtlinien) an Testvolumes.
 
+### Stand Phase 5 (29.11.2026, Zwischenstand)
+
+Nicht der Endstand: Die Prüfungen mit echten Fenstern und echten Diensten (Block W des Plans) fehlen noch und werden hier nachgetragen. Die Version bleibt 0.1.0, es gibt kein Release.
+
+**Umgesetzt** (Kern `crates/hengst-core`, Desktop-App `apps/desktop`):
+
+- Suche nach Mods auf Modrinth und CurseForge (Filter nach Spielversion und Loader der Instanz, Kategorie, „Mehr laden“).
+- Installieren mit Abhängigkeiten über einen Installationsplan (Dateien, Größen, Abhängigkeiten), mit Fortschritt und Abbrechen.
+- Aktivieren und Deaktivieren, Entfernen (in den Papierkorb).
+- Updates suchen und gesammelt einspielen.
+- `.mrpack`-Import aus einer lokalen Datei mit Vorschau, Warnung vor Dateien ohne Plattform-Herkunft und Fortschritt.
+- Oberfläche: Ansicht „Inhalte“ („Installiert“ und „Entdecken“) und Import-Dialog „Modpack importieren“ in der Instanzliste.
+- Dateisperre für `accounts.json` zwischen Desktop-App und CLI (siehe 8).
+- Hinweise des Kerns im Fortschrittsfeld sind jetzt Übersetzungsschlüssel und erscheinen in der Sprache der Oberfläche; die CLI druckt weiter Englisch.
+
+**Wie geprüft bisher:**
+
+- Nur automatisch: Unit- und Integrationstests des Kerns und der App gegen gemockte Server (Modrinth, CurseForge, Mojang und Loader-Dienste über `hengst-mock` und wiremock), 931 Frontend-Tests (Vitest), Clippy und Formatprüfung.
+- Noch nicht: die E2E-Specs gegen die echte App (`content.e2e.ts`, `pack.e2e.ts` sind geschrieben, aber nicht gelaufen), echtes Modrinth und echtes CurseForge, ein echter Spielstart mit installierten Mods, Sicht- und Funktionsprüfung der neuen Ansichten am echten Fenster (hell und dunkel, Deutsch und Englisch, 960 × 600 und 1366 × 768).
+
+**Bekannte Grenzen:**
+
+- Weiterleitungen eines Downloads werden nur für die erste URL gegen die erlaubten Hosts geprüft; der Hash legt den Inhalt fest.
+- Updates prüfen nicht, ob die gefundene Version neuer ist als die installierte.
+- `replace_file` versucht es bis zu 3,2 s erneut und blockiert in dieser Zeit einen Arbeitsthread.
+- Keine Symbole aus dem Netz (die CSP erlaubt keine fremden Bildquellen).
+- CurseForge nur mit einem API-Key, der beim Bauen eingebunden wird; ohne Key gibt es nur Modrinth.
+- Legacy Fabric hat keine CurseForge-Suche.
+- Nur Mods, keine Resourcepacks und Shaderpacks.
+- Modpacks nur aus einer lokalen `.mrpack`-Datei, nicht aus der Suche und nicht von CurseForge.
+
 | Phase | Inhalt | Ergebnis |
 |---|---|---|
 | 0 Vorbereitung | Name, Repo, Lizenz, Azure-Antrag, CurseForge-Antrag, CI-Gerüst | Leeres Repo mit Build und Test-Pipeline |
