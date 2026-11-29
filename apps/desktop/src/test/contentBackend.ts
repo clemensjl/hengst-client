@@ -1,0 +1,233 @@
+// Test helper: a fake backend for the content and pack commands (and the instance list the views
+// need), on top of `mockIPC`. It records every call, keeps the installed list that switching and
+// removing change, hands out the channels of installs, updates and imports so a test can play
+// their events, and lets a test decide what each command answers.
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { CategoryDto } from "@/ipc/bindings/CategoryDto";
+import type { ContentEvent } from "@/ipc/bindings/ContentEvent";
+import type { ContentVersionDto } from "@/ipc/bindings/ContentVersionDto";
+import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
+import type { InstallPlanDto } from "@/ipc/bindings/InstallPlanDto";
+import type { InstalledItemDto } from "@/ipc/bindings/InstalledItemDto";
+import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
+import type { PackChoice } from "@/ipc/bindings/PackChoice";
+import type { PackEvent } from "@/ipc/bindings/PackEvent";
+import type { PackPreviewDto } from "@/ipc/bindings/PackPreviewDto";
+import type { ProjectHitDto } from "@/ipc/bindings/ProjectHitDto";
+import type { SearchResultDto } from "@/ipc/bindings/SearchResultDto";
+import type { UpdateCandidateDto } from "@/ipc/bindings/UpdateCandidateDto";
+import { instance } from "./instancesBackend";
+
+export { deferred, err, instance } from "./instancesBackend";
+
+export const fabric = (id: string, extra: Partial<InstanceDto> = {}): InstanceDto =>
+  instance(id, {
+    loader: { kind: "fabric", displayName: "Fabric", version: "0.17.3" },
+    ...extra,
+  });
+
+export const hit = (id: string, title: string, extra: Partial<ProjectHitDto> = {}) =>
+  ({
+    provider: "modrinth",
+    id,
+    slug: id.toLowerCase(),
+    title,
+    summary: `${title} summary`,
+    author: "Mira_K",
+    downloads: 1234,
+    categories: ["optimization"],
+    ...extra,
+  }) satisfies ProjectHitDto;
+
+export const item = (
+  fileName: string,
+  extra: Partial<InstalledItemDto> = {},
+): InstalledItemDto => ({
+  fileName,
+  enabled: true,
+  origin: "platform",
+  provider: "modrinth",
+  missing: false,
+  title: fileName.replace(/\.jar$/, ""),
+  projectId: "p",
+  versionId: "v",
+  explicit: true,
+  ...extra,
+});
+
+export const version = (id: string, extra: Partial<ContentVersionDto> = {}): ContentVersionDto => ({
+  provider: "modrinth",
+  projectId: "P1",
+  id,
+  name: `Version ${id}`,
+  fileName: `${id}.jar`,
+  size: 2048,
+  published: "2026-01-01T00:00:00Z",
+  blocked: false,
+  ...extra,
+});
+
+export const preview = (extra: Partial<PackPreviewDto> = {}): PackPreviewDto => ({
+  previewId: "pv1",
+  name: "Test Pack",
+  versionId: "1.0.0",
+  game: "1.21.11",
+  loader: { kind: "fabric", displayName: "Fabric", version: "0.16.10" },
+  fileCount: 3,
+  totalBytes: 5 * 1024 * 1024,
+  optionalFiles: [],
+  skippedServerOnly: [],
+  overrideJars: [],
+  ...extra,
+});
+
+interface Channel<E> {
+  onmessage?: (e: E) => void;
+}
+
+export interface Call {
+  cmd: string;
+  args: Record<string, unknown>;
+}
+
+export function contentBackend(instances: InstanceDto[] = [fabric("mods", { selected: true })]) {
+  const calls: Call[] = [];
+  const installs: Channel<ContentEvent>[] = [];
+  const updates: Channel<ContentEvent>[] = [];
+  const imports: Channel<PackEvent>[] = [];
+  let nextOp = 1;
+  const b = {
+    calls,
+    instances,
+    installed: [] as InstalledItemDto[],
+    listFails: null as ErrorDto | null,
+    /** What `content_search` answers per provider; a function gets the query. */
+    search: (
+      provider: string,
+      query: { text: string; offset: number },
+    ): SearchResultDto | Promise<SearchResultDto> =>
+      provider === "curseForge"
+        ? { kind: "unavailable" }
+        : {
+            kind: "results",
+            page: {
+              hits: query.text === "none" ? [] : [hit("P1", "Sodium"), hit("P2", "Lithium")],
+              total: query.text === "none" ? 0 : 2,
+              offset: query.offset,
+            },
+          },
+    searchFails: null as ErrorDto | null,
+    categories: [{ id: "optimization", name: "Optimization" }] as CategoryDto[],
+    versions: [version("V2"), version("V1", { name: "Version V1 (old)" })] as ContentVersionDto[],
+    versionsFails: null as ErrorDto | null,
+    plan: (v: string): InstallPlanDto => ({
+      planId: `plan-${v}`,
+      instance: "mods",
+      totalBytes: 3072,
+      files: [
+        {
+          provider: "modrinth",
+          projectId: "P1",
+          versionId: v,
+          title: "Sodium",
+          versionName: `Version ${v}`,
+          fileName: `${v}.jar`,
+          size: 2048,
+          explicit: true,
+          requires: ["P9"],
+        },
+        {
+          provider: "modrinth",
+          projectId: "P9",
+          versionId: "D1",
+          title: "Fabric API",
+          versionName: "0.100",
+          fileName: "fabric-api.jar",
+          size: 1024,
+          explicit: false,
+          requires: [],
+        },
+      ],
+    }),
+    planFails: null as ErrorDto | null,
+    installFails: null as ErrorDto | null,
+    setEnabledFails: null as ErrorDto | null,
+    removeFails: null as ErrorDto | null,
+    dependents: [] as string[],
+    candidates: [] as UpdateCandidateDto[],
+    checkFails: null as ErrorDto | null,
+    cancelAnswer: true,
+    pack: { kind: "cancelled" } as PackChoice,
+    chooseFails: null as ErrorDto | null,
+    /** Held until resolved: `pack_choose` answers only then. */
+    chooseGate: null as Promise<void> | null,
+    packInstallFails: null as ErrorDto | null,
+    count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
+    of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
+    install: (n = installs.length - 1) => installs[n],
+    update: (n = updates.length - 1) => updates[n],
+    import: (n = imports.length - 1) => imports[n],
+  };
+  mockIPC(async (cmd, payload) => {
+    const args = (payload ?? {}) as Record<string, unknown>;
+    calls.push({ cmd, args });
+    switch (cmd) {
+      case "instances_list":
+        return { instances: b.instances, incomplete: false };
+      case "instance_select":
+        b.instances = b.instances.map((i) => ({ ...i, selected: i.id === args.id }));
+        return;
+      case "content_list":
+        if (b.listFails) throw b.listFails;
+        return b.installed;
+      case "content_search":
+        if (b.searchFails) throw b.searchFails;
+        return b.search(args.provider as string, args.query as { text: string; offset: number });
+      case "content_categories":
+        return args.provider === "curseForge" ? [] : b.categories;
+      case "content_versions":
+        if (b.versionsFails) throw b.versionsFails;
+        return b.versions;
+      case "content_plan_install":
+        if (b.planFails) throw b.planFails;
+        return b.plan(args.version as string);
+      case "content_install": {
+        if (b.installFails) throw b.installFails;
+        installs.push(args.channel as Channel<ContentEvent>);
+        return nextOp++;
+      }
+      case "content_set_enabled":
+        if (b.setEnabledFails) throw b.setEnabledFails;
+        b.installed = b.installed.map((i) =>
+          i.fileName === args.file ? { ...i, enabled: args.enabled as boolean } : i,
+        );
+        return;
+      case "content_remove":
+        if (b.removeFails) throw b.removeFails;
+        b.installed = b.installed.filter((i) => !(args.files as string[]).includes(i.fileName));
+        return { dependents: b.dependents };
+      case "content_updates_check":
+        if (b.checkFails) throw b.checkFails;
+        return b.candidates;
+      case "content_updates_apply":
+        updates.push(args.channel as Channel<ContentEvent>);
+        return nextOp++;
+      case "content_cancel":
+      case "pack_cancel":
+        return b.cancelAnswer;
+      case "pack_choose":
+        if (b.chooseGate) await b.chooseGate;
+        if (b.chooseFails) throw b.chooseFails;
+        return b.pack;
+      case "pack_install":
+        if (b.packInstallFails) throw b.packInstallFails;
+        imports.push(args.channel as Channel<PackEvent>);
+        return nextOp++;
+      case "pack_discard":
+        return true;
+      default:
+        return;
+    }
+  });
+  return b;
+}

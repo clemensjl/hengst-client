@@ -41,6 +41,7 @@ describe.each([
     expect(items.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "Spielen",
       "Instanzen",
+      "Inhalte",
       "Log",
       "Einstellungen",
     ]);

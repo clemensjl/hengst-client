@@ -10,6 +10,8 @@ const PREFIXES = [
   "play.",
   "log.",
   "tray.",
+  "content.",
+  "packs.",
 ];
 const both = [...flat(de), ...flat(en)];
 

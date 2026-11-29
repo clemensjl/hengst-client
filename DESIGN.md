@@ -330,7 +330,7 @@ Dialogs sit on `--overlay`. Tooltips use inverse colors (background `--text`, te
 - Sizes: 18 px for nav items, icon buttons and the Play button; 16 px everywhere else (inside text buttons, menu items, badges, inline messages, toasts, the checkbox check). No other sizes.
 - Color follows the text it sits next to (`currentColor`). Exceptions: the active nav icon is `--accent`; error icons `--danger`; warning icons `--warning`; the success icon `--success`.
 - Decorative icons next to a text label get `aria-hidden="true"`.
-- Icon names used: `house` (start page), `boxes` (instances), `scroll-text` (log), `settings`, `play`, `square` (stop), `x` (cancel, close), `plus` (create), `ellipsis` (row actions), `folder-open`, `trash-2`, `check`, `chevron-down`, `chevron-up`, `chevron-right` (submenu), `log-in`, `log-out`, `user-plus`, `user-round` (choose account), `copy`, `external-link`, `circle-alert` (error), `triangle-alert` (warning), `info`, `search`, `arrow-down-to-line` (jump to end), `loader-circle` (spinner), `refresh-cw` (retry), `wifi-off` (offline caption).
+- Icon names used: `house` (start page), `boxes` (instances), `scroll-text` (log), `settings`, `play`, `square` (stop), `x` (cancel, close), `plus` (create), `ellipsis` (row actions), `folder-open`, `trash-2`, `check`, `chevron-down`, `chevron-up`, `chevron-right` (submenu), `log-in`, `log-out`, `user-plus`, `user-round` (choose account), `copy`, `external-link`, `circle-alert` (error), `triangle-alert` (warning), `info`, `search`, `arrow-down-to-line` (jump to end), `loader-circle` (spinner), `refresh-cw` (retry), `wifi-off` (offline caption); from Phase 5 `puzzle` (content), `package` (the neutral mark of a search hit, 11.13), `import` ("Modpack importieren", 11.1).
 
 An icon needs a text label always, except in these places, where the icon-only button has an `aria-label` and a tooltip with the same text:
 1. Nav items in the collapsed 64 px sidebar.
@@ -387,7 +387,7 @@ Sidebar:
 - Background `--bg`, 1 px `--border` on its right edge, full window height, does not scroll.
 - Brand row on top, 56 px (aligned with the header): mark 24 px, 8 px gap, wordmark "Hengst Client" 16/24 weight 600 `--text`, 12 px from the left. Collapsed: mark only, centered. The brand row is not a button.
 - `<nav aria-label="Hauptnavigation" / "Main navigation">` below, 8 px padding: nav items are buttons with `aria-current="page"` on the active one; 40 px high, full width minus 16 px, radius 6, padding 0 12, icon 18, 12 px gap, label 14/20. 8 px gap between items (T2).
-- Order: in 4a "Instanzen" / "Instances", then, pinned to the bottom 8 px from the edge, "Einstellungen" / "Settings". From 4b: "Spielen" / "Play" (start page, first, the start view), "Instanzen", "Log", bottom "Einstellungen".
+- Order: in 4a "Instanzen" / "Instances", then, pinned to the bottom 8 px from the edge, "Einstellungen" / "Settings". From 4b: "Spielen" / "Play" (start page, first, the start view), "Instanzen", "Log", bottom "Einstellungen". From Phase 5 "Inhalte" / "Content" (`puzzle`) sits between "Instanzen" and "Log" (11.13).
 - States: default label and icon `--text-muted`; hover `--hover` fill, label `--text`; active `--selected` fill, label `--text` weight 600, icon `--accent` (fill, weight and icon color: not color alone); focus outline; pressed `--selected`.
 - Collapsed: items 40 × 40 centered, icon only, `aria-label` and a tooltip to the right with the name.
 - Dev builds: a badge "Entwicklungs-Build" / "Development build" above the settings item (wide only; collapsed, the window title says it).
@@ -881,7 +881,65 @@ Opened from About. Dialog width 640, title "Lizenzen von Drittanbietern" / "Thir
 
 ### 11.12 Instance detail
 
-There is no instance detail screen in v0.1. Everything about an instance is in its row, its menu and the start page.
+There is no instance detail screen in v0.1. Everything about an instance is in its row, its menu and the start page. Its mods have their own view (11.13).
+
+### 11.13 Content (Phase 5)
+
+```
+Inhalte                                                            (M Mira_K v)
+Instanz
+[Überleben 1.21                v]   1.21.11   Fabric 0.17.3
+(Der Grund, falls nichts geändert werden kann)
+[Installiert] [Entdecken]
+
+[Nach Updates suchen]  [Alle aktualisieren (2)]  2 Updates verfügbar.
+Name                                      Herkunft              Aktiv
+Sodium                                    Modrinth              [on ]  (...)
+sodium-fabric-0.6.jar
+eigenes-mod.jar                           Von Hand hinzugefügt  [on ]  (...)
+eigenes-mod.jar
+```
+
+The mods of one instance. The view is its own chunk, loaded lazily like the log (asked for right after the app starts). Header: h1 "Inhalte" / "Content", chip; no header action.
+
+- Instance switcher at the top: label "Instanz" / "Instance" above a select (320 px) of the readable instances, preselected with the selected instance (10.2 fallback); choosing one here changes only this view, not the selection of the start page. Right of it, as two spans (16 px gap, no separator), the instance's game version and loader ("1.21.11", "Fabric 0.17.3"). Game version and loader are shown, never chosen: every search and install uses the instance's.
+- Under it a status line (polite live region, mounted empty) that holds the reason when nothing can be changed (10.0): "{{name}} läuft gerade. Beende das Spiel, um seine Mods zu ändern." / "{{name}} is running. Stop the game to change its mods." while this app prepares or runs the instance's game, and "Hengst Client wird geschlossen. Gerade lässt sich nichts ändern." / "Hengst Client is closing. Nothing can be changed now." while the quit dialog (11.11) is open. Every changing control (switches, "Entfernen", "Nach Updates suchen", "Alle aktualisieren", every "Installieren") is then inert (`aria-disabled`, switches `disabled`) and described by that line. Searching and reading stay possible. A game started from another session is refused by the backend (`instanceRunning`, shown where the action was taken).
+- Then the segments (10.6) "Installiert" / "Installed" and "Entdecken" / "Discover" (one radio group, label "Bereich" / "Section" for assistive technology only), "Installiert" first and the default.
+- No readable instance: h2 "Noch keine Instanz" / "No instances yet", "Mods gehören zu einer Instanz. Lege zuerst eine an." / "Mods belong to an instance. Create one first.", primary "Instanzen öffnen" / "Open Instances". Instance without a loader: the switcher stays, in place of segments and panels h2 "Diese Instanz hat keinen Loader" / "This instance has no loader" with "Mods brauchen Fabric, Quilt, Legacy Fabric, Forge oder NeoForge. Wähle oben eine andere Instanz oder lege eine mit Loader an." / "Mods need Fabric, Quilt, Legacy Fabric, Forge or NeoForge. Choose another instance above or create one with a loader."
+- Loading the instances: two skeleton blocks (320 × 40, 240 × 40) after 200 ms. Error: ErrorPanel with "Erneut versuchen".
+- Rendering of platform data (titles, summaries, authors, categories, version and file names, error parameters): always plain text, never markup or a link, bidi controls dropped and the text isolated (`<bdi>` when it stands alone, `lib/bidi.ts` `isolate` inside a sentence); in accessible names without the isolate marks. No image from the network: the CSP keeps `img-src 'self' data:`, so every hit shows the same neutral mark. A project page opens only through the backend (`UrlTarget::projectPage` with provider and slug).
+
+"Installiert":
+- A toolbar row, 8 px gaps: `secondary` "Nach Updates suchen" / "Check for updates" (`refresh-cw`; loading "Wird gesucht…" / "Checking…" with spinner), after a check that found some the screen's one primary "Alle aktualisieren ({{count}})" / "Update all ({{count}})", and a status text (live region, mounted before its text) "{{count}} Updates verfügbar." / "{{count}} updates available." or "Alle Mods sind aktuell." / "All mods are up to date." Hidden "Nach Updates suchen" while the list is empty.
+- The list (`<ul>` named "Installierte Mods" / "Installed mods"), column header row 32 px as 10.4 ("Name", "Herkunft" / "Source", "Aktiv" / "Active"). Row at least 64 px (padding 8, two lines), grid: name `minmax(0, 1fr)` | source 168 | switch 56 | action 40, 16 px gaps. Name: the platform title (body), under it the file name (caption); both wrap anywhere instead of truncating, so a 200-character title stays whole and the row grows. Source: "Modrinth", "CurseForge", "Aus einem Modpack" / "From a modpack" (files a `.mrpack` brought from another host), "Von Hand hinzugefügt" / "Added by hand" (files in `mods/` without a book entry; their file name is also their name). A file in the book but gone from `mods/` shows the warning badge "Datei fehlt" / "File missing" in place of the source and its switch is disabled. Switch (10.8) "{{name}} aktiv" / "{{name}} active": on is enabled; one click switches once (a second click while it is on its way is ignored), the list reloads after it. Row action (`ghost`, `ellipsis`, "Aktionen für {{name}}" / "Actions for {{name}}") with one item "Entfernen" / "Remove" (`trash-2`, `--danger`). Below 880 CSS px the source moves under the file name and its column goes.
+- From 50 rows the list is virtualized inside the content column's own scrolling (react-virtuoso, already in the bundle for the log), so 500 mods keep one list without layout change.
+- Remove: alert dialog (440) "{{name}} entfernen?" / "Remove {{name}}?", "Die Datei wird in den Papierkorb verschoben. Mods, die sie brauchen, funktionieren dann womöglich nicht mehr." / "The file is moved to the Recycle Bin. Mods that need it may stop working.", buttons "Behalten" / "Keep" (initial focus) and "In den Papierkorb" / "Move to Recycle Bin" (`destructive`, loading "Wird verschoben…" / "Moving…", both inert while it runs). Error: ErrorPanel in the dialog, which stays. Success: toast "{{name}} ist im Papierkorb" / "{{name}} is in the Recycle Bin"; which installed mods required it is known only from the answer, so it shows afterwards as a warning line above the list (`triangle-alert`): "Diese Mods brauchten {{name}}: {{list}}" / "These mods needed {{name}}: {{list}}" with `ghost` "Schließen". Focus: the next row's action button, else the previous one's, else "Nach Updates suchen".
+- Loading: three skeleton rows after 200 ms. Empty: h2 "Noch keine Mods" / "No mods yet", "Unter Entdecken findest du Mods für diese Instanz." / "Find mods for this instance under Discover.", primary "Mods entdecken" / "Discover mods" (switches the segment). Error: ErrorPanel with "Erneut versuchen". A switch or remove that fails: ErrorPanel above the list with "Schließen".
+- The list follows `dataChanged` for content (installs, updates, removals from anywhere) while it is shown.
+
+"Entdecken":
+- A caption "Mods für {{game}} mit {{loader}}" / "Mods for {{game}} with {{loader}}". Then one row that wraps, 16 px gaps, labels above: "Plattform" / "Platform" segments "Modrinth" and "CurseForge" (one platform at a time; the results of both are never mixed, each keeps its own); "Mods suchen" / "Search mods" (search input, 320, `search` icon, at most 200 characters, line breaks become spaces); "Kategorie" / "Category" select (240) with "Alle Kategorien" / "All categories" first, shown when the platform has categories.
+- Typing searches 300 ms after the last key, Enter at once; switching platform or category searches at once. Each settled query asks once; nothing is downloaded from a search.
+- Results: `<ul>` "Suchergebnisse" / "Search results", rows padding 12, grid: mark 40 × 40 (`--hover` fill, radius 6, `package` 18 `--text-muted`) | text (title body, wraps anywhere; caption "von {{author}}" / "by {{author}}" and "{{count}} Downloads", two spans 16 px apart; summary 14/20 muted, at most two lines, 72ch) | `secondary` "Installieren" / "Install" (name "{{name}} installieren" / "Install {{name}}"), which opens 11.14. Under the list a caption "{{shown}} von {{total}} angezeigt" / "{{shown}} of {{total}} shown" and, while more exist, `secondary` "Mehr laden" / "Load more" (20 per page; loading "Wird geladen…"). A project that moves between pages shows once.
+- Loading: three skeleton rows after 200 ms; a status "Wird gesucht…" / "Searching…" (visually hidden, mounted before). Zero hits: "Keine Mods gefunden für „{{query}}“" / "No mods match “{{query}}”", without text "Keine Mods für diese Spielversion und diesen Loader." / "No mods for this game version and loader." Error, offline, rate limit: ErrorPanel with "Erneut versuchen" in place of the list (copy of the code); a failed "Mehr laden" shows its ErrorPanel under the list, which stays.
+- CurseForge without a key in this build: no error, in place of the list `info` 18 `--text-muted`, h2 "CurseForge ist in diesem Build nicht verfügbar" / "CurseForge is not available in this build", "Dieser Build hat keinen Zugang zu CurseForge. Suche stattdessen auf Modrinth." / "This build has no access to CurseForge. Search on Modrinth instead."
+- Keyboard: Tab: instance select, segments (one stop), then platform segments, search, category, each result's "Installieren", "Mehr laden".
+
+### 11.14 Install plan (dialog, Phase 5)
+
+Width 560, title "{{name}} installieren" / "Install {{name}}", close button. Nothing is downloaded before "Installieren".
+- "Version" select (label above), the versions that fit the instance, newest first and preselected; loading "Versionen werden geladen…" / "Loading versions…" (disabled trigger); none: "Keine Version dieses Mods passt zur Instanz." / "No version of this mod fits the instance." Choosing another version plans again.
+- The plan: "Wird zusammengestellt…" / "Working out what is needed…" with one skeleton block, then h3 "Dateien" / "Files" and one line per file (1 px `--border` between): title, under it caption spans "Abhängigkeit" / "Dependency" (for files the chosen mod requires), version name, file name; the size right (tabular, 3.3). Under the list "{{count}} Dateien, insgesamt {{size}}" / "{{count}} files, {{size}} in total".
+- A CurseForge file the author does not let launchers download: "Nur auf CurseForge herunterladbar" / "Only downloadable on CurseForge" and `secondary` "Auf CurseForge öffnen" / "Open on CurseForge" (`external-link`, name with "(öffnet im Browser)"); no plan is made and "Installieren" is inert, described by that line. A browser that does not open: inline error "Der Browser ließ sich nicht öffnen." / "The browser could not be opened."
+- Footer: `secondary` "Abbrechen" / "Cancel", primary "Installieren" / "Install" (inert until a plan is there, and while the instance is locked, 11.13). Click guard before the first await: a double click installs once.
+- Installing: the primary shows "Wird installiert…" / "Installing…" with spinner, inert; above the footer the progress of 11.15; "Abbrechen" now cancels the install (inert until the backend named the operation, and after it answered that the files are already being moved: "Die Dateien werden gerade verschoben. Das lässt sich nicht mehr abbrechen." / "The files are being moved. This can no longer be canceled."). Escape and a press outside do nothing; the close button is `aria-disabled` with the tooltip "Schließen geht erst, wenn die Installation fertig oder abgebrochen ist." / "Closing works once the install is done or canceled."
+- Done: the dialog closes, toast "{{name}} installiert" / "{{name}} installed", focus back to the result's "Installieren". Cancelled: the dialog stays with a fresh plan. Failure (refused, hash mismatch, incompatible mod, file exists): ErrorPanel above the footer with focus on its title; the dialog stays and plans again, so "Installieren" works again. Plan or version list failed: ErrorPanel with "Erneut versuchen" in its place.
+
+### 11.15 Updates and content progress (Phase 5)
+
+- "Nach Updates suchen" asks once per click (guarded); only files of the book (platform and pack files with a hash) can have updates, files added by hand never.
+- "Alle aktualisieren ({{count}})" applies every candidate of the last check as one operation (guarded). While it runs, under the toolbar the progress block: phase line 16/24 (polite live region, mounted empty) "Wird vorbereitet" / "Preparing", "Dateien werden geladen" / "Downloading files", "Wird installiert" / "Installing"; under it the batch size "{{count}} Dateien" / "{{count}} files" (14/20 muted, tabular, not announced); right of it `secondary` "Abbrechen" / "Cancel" with the rules of 11.14. The same block serves the install dialog. No bar: the core reports no fraction.
+- Result: toast "{{count}} Mods aktualisiert" / "{{count}} mods updated" for the files that worked; files that failed are listed in an alert panel "Einige Mods ließen sich nicht aktualisieren" / "Some mods could not be updated" (one line per file: file name and the title of its error) with `ghost` "Schließen". One failure never stops the others. The candidates are gone after a run; checking again starts fresh. A refusal before the start (busy, the game runs) shows as ErrorPanel above the list.
 
 ## 12. Writing
 
@@ -926,7 +984,7 @@ Swap: the folder `apps/desktop/brand/` is the only place to change: replace `app
 
 The tells an app like this could really show, and what Hengst Client does instead:
 
-1. **The stock admin shell.** Logo top left, a sidebar of five to eight equal entries, a header with a page title, a search box and an avatar, a grid of stat cards. Instead: at most four destinations, no global search, no stats, the account shown as a player name chip, and the start page built around one action and the real launch progress.
+1. **The stock admin shell.** Logo top left, a sidebar of five to eight equal entries, a header with a page title, a search box and an avatar, a grid of stat cards. Instead: at most five destinations (four from 4b, "Inhalte" from Phase 5), no global search, no stats, the account shown as a player name chip, and the start page built around one action and the real launch progress.
 2. **The default shadcn look.** Zinc grays, `rounded-md` on everything, a soft ring of 50 % opacity for focus, `shadow-sm` under every input, ghost buttons whose hover is the accent. Instead: the remapped tokens (2.4), two radii plus pills, a 2 px focus outline, flat level 0, and the gate test that keeps the defaults out.
 3. **Launcher chrome.** Banner art and news feeds, blurred game screenshots behind the Play button, a shop or "featured" tile, a friends list, a gradient or glowing Play button. Instead: a flat Play button on `--surface` and nothing above it but the instance name.
 4. **Instance cards with cover images.** Instead: a 48 px list with columns.

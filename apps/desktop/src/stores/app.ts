@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { START_VIEW, type View } from "@/app/views";
 import i18n from "@/i18n";
 import { api, IpcError } from "@/ipc/client";
-import { subscribeEvents } from "@/ipc/events";
+import { contentListeners, subscribeEvents } from "@/ipc/events";
 import { setDialogOpener } from "@/features/accounts/dialogReturn";
 import type { AccountDto } from "@/ipc/bindings/AccountDto";
 import type { AccountsDto } from "@/ipc/bindings/AccountsDto";
@@ -534,6 +534,7 @@ export const useApp = create<AppState>()((set, get) => ({
             })
             .catch(() => {});
         if (event.data.scope === "accounts") void get().loadAccounts();
+        if (event.data.scope === "content") contentListeners.forEach((listener) => listener());
         // Only a list somebody has loaded is kept current.
         if (event.data.scope === "instances" && get().instances.status !== "idle")
           void get().loadInstances();
