@@ -363,6 +363,7 @@
   "play.progress.step": "Schritt {{index}} von {{total}}:",
   "play.progress.openLog": "Installationsprotokoll öffnen",
   "play.progress.label": "Fortschritt",
+  "play.notice.installLockWait": "Eine andere Installation von {{loader}} für Spielversion {{game}} läuft. Warte, bis sie fertig ist.",
   "play.logOpenFailed": "Das Installationsprotokoll ließ sich nicht öffnen.",
   "errors.action.openLog": "Installationsprotokoll öffnen",
   "play.ended": "Das Spiel wurde beendet.",

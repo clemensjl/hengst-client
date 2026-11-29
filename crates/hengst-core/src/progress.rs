@@ -4,6 +4,7 @@
 //! Events carry no secret and no account data. The only absolute path is the install log.
 
 use crate::loaders::LoaderKind;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,10 +64,36 @@ pub enum Progress {
     },
     /// The recorded install is still valid; the installer steps are skipped.
     InstallReused,
-    /// A fact the user should know, in plain English (for example a lock wait).
+    /// A fact the user should know (for example a lock wait). The key names it, the params fill
+    /// its text; the CLI prints `NoticeKey::english`, the desktop app translates by key.
     Notice {
-        message: String,
+        kind: NoticeKey,
+        params: BTreeMap<String, String>,
     },
+}
+
+/// What a `Progress::Notice` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKey {
+    /// Another install of the same loader build holds the lock; params `loader` and `game`.
+    InstallLockWait,
+}
+
+impl NoticeKey {
+    /// Every key, for the check that the desktop app translates all of them.
+    pub const ALL: &'static [NoticeKey] = &[NoticeKey::InstallLockWait];
+
+    /// The English text, with the params filled in (a missing param stays empty).
+    pub fn english(self, params: &BTreeMap<String, String>) -> String {
+        let param = |name: &str| params.get(name).map_or("", String::as_str);
+        match self {
+            NoticeKey::InstallLockWait => format!(
+                "another install of {} for Minecraft {} is running; waiting for it to finish",
+                param("loader"),
+                param("game")
+            ),
+        }
+    }
 }
 
 /// Receives events. Called from the preparing task and from a blocking worker thread.

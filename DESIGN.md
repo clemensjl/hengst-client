@@ -632,7 +632,7 @@ Inline error: under a field or setting, `circle-alert` 16 plus one sentence in `
 - Line 2 (secondary, tabular): the size of the download batch, "4.118 Dateien" / "4,118 files" (the core reports a batch's size when it starts and its end, no running count), or "Schritt 3 von 6: jarsplitter" / "Step 3 of 6: jarsplitter" (a real sequence). The phase line keeps its phase between two batches, so it does not flip. 8 px below:
 - Bar: 6 px, pill, track `--border-strong` (1.79 / 1.95 against `--surface`, enough to read the remaining length), fill `--text` (9.06 / 7.14 against the track), determinate for installer steps only (value and max exposed); hidden during downloads and every other phase, never looped. 12 px below:
 - When an install log exists: link button "Installationsprotokoll öffnen" / "Open install log" (40 px).
-- Notice events as caption lines at the bottom, at most the last two. Notices are English text from the core in both UI languages (marked `lang="en"`), an exception to section 12 like the ErrorPanel details; translation keys from the core for them are Phase 5. If "Installationsprotokoll öffnen" fails, its inline error (`circle-alert` 16, `--danger`) takes the place of the older notice there, so the panel keeps its 160 px.
+- Notice events as caption lines at the bottom, at most the last two. A notice arrives as a key with params and is translated like any other text (`play.notice.*`). If "Installationsprotokoll öffnen" fails, its inline error (`circle-alert` 16, `--danger`) takes the place of the older notice there, so the panel keeps its 160 px.
 - The phase line is a polite live region; counts are not announced on every change.
 - Offline: if all files are cached the launch starts normally. Otherwise the panel is replaced by an ErrorPanel "Keine Verbindung" / "No connection", body "Für diese Version fehlen Dateien. Prüfe die Internetverbindung und versuche es erneut." / "Files for this version are missing. Check your internet connection and try again.", with "Erneut versuchen".
 - Failure: the panel is replaced in place by an ErrorPanel with "Erneut versuchen". For `installFailed` and `installStepFailed` it has the second action "Installationsprotokoll öffnen" / "Open install log" when an install log was reported.
@@ -955,7 +955,7 @@ Only a Modrinth `.mrpack` file; no modpacks from the search.
 
 ## 12. Writing
 
-- Two languages, German and English (US spelling), complete in both; all strings in `src/i18n/{de,en}.json`. German uses informal "du" throughout, never "Sie". No English leftovers in the German UI, except the legal sentence, the diagnostic error details (10.11) and, until Phase 5, the core's notices in the progress panel (10.12).
+- Two languages, German and English (US spelling), complete in both; all strings in `src/i18n/{de,en}.json`. German uses informal "du" throughout, never "Sie". No English leftovers in the German UI, except the legal sentence and the diagnostic error details (10.11).
 - Sentence case in both languages for everything: titles, buttons, menu items, labels ("Instanz anlegen", "Create instance"). This overrides WIG's title case for English buttons (produkt-regelwerk W15) because the plan fixes one style for both languages.
 - Buttons are verbs naming the result ("Instanz anlegen", "In den Papierkorb", "Abmelden"), never "OK", "Ja", "Weiter", "Submit". A flow keeps its verb: "Instanz anlegen" leads to "{{name}} angelegt".
 - Loading labels: verb plus a real ellipsis "…" ("Wird angelegt…", "Creating…").

@@ -25,6 +25,7 @@ use crate::dto::error::{ErrorCode, ErrorDto};
 use crate::dto::packs::{PackChoice, PackEvent, PackPreviewDto};
 use crate::error::{error_dto, redact, strip_paths};
 use crate::events::{AppEvent, DataScope, EventSink};
+use crate::play::notice_params;
 use crate::state::AppState;
 use hengst_core::auth::unix_now;
 use hengst_core::content::mrpack;
@@ -130,8 +131,9 @@ fn progress_sink(out: OpOut<PackEvent>) -> ProgressSink {
             Progress::Downloaded {
                 what: Transfer::Content,
             } => PackEvent::Downloaded,
-            Progress::Notice { message } => PackEvent::Notice {
-                message: strip_paths(&redact(&message)),
+            Progress::Notice { kind, params } => PackEvent::Notice {
+                key: kind.into(),
+                params: notice_params(params),
             },
             _ => return,
         };

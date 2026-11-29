@@ -4,8 +4,10 @@
 
 use crate::dto::accounts::OperationId;
 use crate::dto::error::ErrorDto;
+use crate::dto::play::NoticeKeyDto;
 use hengst_core::content::Provider;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// A mod platform. `pack` only appears in the installed list (a file a `.mrpack` brought in from
@@ -217,9 +219,10 @@ pub enum ContentEvent {
     /// All files are fetched and verified; they are being moved into the mods folder. From here
     /// on a cancel no longer stops the operation.
     Downloaded,
-    /// A fact in plain English (a lock wait), paths shortened like error details.
+    /// A fact the user should know (a lock wait); the web view translates it by key.
     Notice {
-        message: String,
+        key: NoticeKeyDto,
+        params: BTreeMap<String, String>,
     },
     Installed {
         files: Vec<String>,

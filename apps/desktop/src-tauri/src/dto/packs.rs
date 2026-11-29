@@ -4,7 +4,9 @@
 use crate::dto::accounts::OperationId;
 use crate::dto::error::ErrorDto;
 use crate::dto::instances::{InstanceDto, InstanceLoaderDto};
+use crate::dto::play::NoticeKeyDto;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -55,9 +57,10 @@ pub enum PackEvent {
         count: u32,
     },
     Downloaded,
-    /// A fact in plain English, paths shortened like error details.
+    /// A fact the user should know; the web view translates it by key.
     Notice {
-        message: String,
+        key: NoticeKeyDto,
+        params: BTreeMap<String, String>,
     },
     Imported {
         instance: InstanceDto,

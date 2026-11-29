@@ -58,6 +58,7 @@ pub const ALL_TYPES: &[Export] = &[
     settings::SettingsPatch::export_all,
     play::RunId::export_all,
     play::TransferDto::export_all,
+    play::NoticeKeyDto::export_all,
     play::PlayEvent::export_all,
     play::LastExit::export_all,
     play::GameStateDto::export_all,

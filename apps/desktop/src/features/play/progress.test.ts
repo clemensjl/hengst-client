@@ -92,9 +92,15 @@ describe("progress reducer", () => {
 
   it("keeps the last two notices", () => {
     const p = run(
-      ["a", "b", "c"].map((message) => ({ event: "notice", data: { message } }) as PlayEvent),
+      ["1.1", "1.2", "1.3"].map(
+        (game) =>
+          ({
+            event: "notice",
+            data: { key: "installLockWait", params: { loader: "Forge", game } },
+          }) as PlayEvent,
+      ),
     );
-    expect(p.notices).toEqual(["b", "c"]);
+    expect(p.notices.map((n) => n.params.game)).toEqual(["1.2", "1.3"]);
   });
 
   it("ends with started, failed or cancelled", () => {

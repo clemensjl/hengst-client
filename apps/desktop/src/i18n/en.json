@@ -363,6 +363,7 @@
   "play.progress.step": "Step {{index}} of {{total}}:",
   "play.progress.openLog": "Open install log",
   "play.progress.label": "Progress",
+  "play.notice.installLockWait": "Another {{loader}} install for game version {{game}} is running. Waiting for it to finish.",
   "play.logOpenFailed": "The install log could not be opened.",
   "errors.action.openLog": "Open install log",
   "play.ended": "The game has ended.",

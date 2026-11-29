@@ -37,8 +37,9 @@ use crate::dto::content::{
     SearchPageDto, SearchResultDto, UpdateCandidateDto, UpdateResultDto,
 };
 use crate::dto::error::{ErrorCode, ErrorDto};
-use crate::error::{error_dto, instance_id_error, redact, strip_paths};
+use crate::error::{error_dto, instance_id_error};
 use crate::events::{AppEvent, DataScope, EventHub, EventSink};
+use crate::play::notice_params;
 use crate::state::AppState;
 use hengst_core::auth::unix_now;
 use hengst_core::content::book::{self, InstalledItem, Origin};
@@ -581,8 +582,9 @@ fn progress_sink(out: OpOut<ContentEvent>) -> ProgressSink {
             Progress::Downloaded {
                 what: Transfer::Content,
             } => ContentEvent::Downloaded,
-            Progress::Notice { message } => ContentEvent::Notice {
-                message: strip_paths(&redact(&message)),
+            Progress::Notice { kind, params } => ContentEvent::Notice {
+                key: kind.into(),
+                params: notice_params(params),
             },
             _ => return,
         };

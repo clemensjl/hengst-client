@@ -486,7 +486,7 @@ fn progress_line(event: &Progress) -> Option<String> {
             )
         }
         Progress::InstallReused => "Install is up to date, reusing it".to_string(),
-        Progress::Notice { message } => message.clone(),
+        Progress::Notice { kind, params } => kind.english(params),
     })
 }
 
@@ -592,10 +592,15 @@ mod tests {
         );
         assert_eq!(
             line(Progress::Notice {
-                message: "another install is running".into()
+                kind: hengst_core::progress::NoticeKey::InstallLockWait,
+                params: [
+                    ("loader".to_string(), "Forge".to_string()),
+                    ("game".to_string(), "1.20.1".to_string())
+                ]
+                .into()
             })
             .as_deref(),
-            Some("another install is running")
+            Some("another install of Forge for Minecraft 1.20.1 is running; waiting for it to finish")
         );
     }
 
