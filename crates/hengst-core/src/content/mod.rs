@@ -174,7 +174,10 @@ pub fn safe_file_name(name: &str) -> Result<String> {
         })
         && !is_windows_reserved(name)
         && name.len() > 4
-        && name[name.len() - 4..].eq_ignore_ascii_case(".jar");
+        // `get`, not slicing: the last four bytes may not start on a char boundary (`x€€`).
+        && name
+            .get(name.len() - 4..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(".jar"));
     if ok {
         Ok(name.to_string())
     } else {
@@ -288,6 +291,13 @@ mod tests {
             "x\u{0}.jar",
             "x?.jar",
             "x|.jar",
+            // Multi-byte and short names: refused, never a panic on a char boundary.
+            "x€€",
+            "€€",
+            "a€",
+            "€",
+            "x.ja€",
+            "jar",
             &long,
         ] {
             assert!(

@@ -871,6 +871,41 @@ mod tests {
     }
 
     #[test]
+    fn marking_and_removing_wait_for_the_account_lock() {
+        let (_d, file, store) = fresh();
+        store
+            .save_session(&session("Steve", UUID_A, "mc-a", "rt-a"))
+            .unwrap();
+        let store = store.with_lock_limit(std::time::Duration::from_millis(300));
+        let held = crate::loaders::forge::lock_file(
+            &lock_path(&file),
+            "test",
+            crate::loaders::forge::LockTiming {
+                notice_after: std::time::Duration::from_secs(1),
+                limit: std::time::Duration::from_secs(1),
+            },
+            &|_| {},
+        )
+        .unwrap();
+        assert!(matches!(
+            store.mark_sign_in_required(UUID_A),
+            Err(Error::LockTimeout { .. })
+        ));
+        assert!(matches!(
+            store.remove(UUID_A),
+            Err(Error::LockTimeout { .. })
+        ));
+        let after = load_accounts_file(&file).unwrap();
+        assert_eq!(after.accounts.len(), 1, "nothing removed under a held lock");
+        assert!(!after.accounts[0].sign_in_required, "nothing marked");
+        assert!(has_secret(&store, UUID_A, SecretKind::Refresh));
+        drop(held);
+        store.mark_sign_in_required(UUID_A).unwrap();
+        store.remove(UUID_A).unwrap();
+        assert!(load_accounts_file(&file).unwrap().accounts.is_empty());
+    }
+
+    #[test]
     fn secret_keys_use_uuid_and_kind() {
         assert_eq!(secret_key("abc", SecretKind::Refresh), "abc/refresh");
         assert_eq!(secret_key("abc", SecretKind::Minecraft), "abc/minecraft");

@@ -798,6 +798,18 @@ async fn list_marks_manual_and_missing_files() {
 }
 
 #[tokio::test]
+async fn list_skips_multi_byte_names_without_a_panic() {
+    let s = Setup::new().await;
+    std::fs::create_dir_all(s.mods()).unwrap();
+    for name in ["x€€", "€€.disabled", "a€", "ok.jar"] {
+        std::fs::write(s.mods().join(name), b"m").unwrap();
+    }
+    let items = list(&s.paths, &s.id).unwrap();
+    let names: Vec<&str> = items.iter().map(|i| i.file_name.as_str()).collect();
+    assert_eq!(names, ["ok.jar"]);
+}
+
+#[tokio::test]
 async fn too_new_book_is_read_only() {
     let s = Setup::new().await;
     let bin = Bin::new(&s);

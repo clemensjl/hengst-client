@@ -163,12 +163,24 @@ fn pack_path(rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// A game or loader version from the pack: `validate_id`, and no trailing dot (Windows drops it
+/// from a folder name) and not only dots.
+fn pack_version(v: &str) -> Result<()> {
+    validate_id(v)?;
+    if v.ends_with('.') || v.bytes().all(|b| b == b'.') {
+        return Err(Error::UnsafePath(v.to_string()));
+    }
+    Ok(())
+}
+
 /// The layer and relative path of an override entry; `None` for every other entry (the index,
 /// `server-overrides/`, anything else) and for directory entries (folders are made on demand).
 fn override_of(name: &str) -> Result<Option<(usize, &str)>> {
     for (layer, prefix) in LAYERS.iter().enumerate() {
         if let Some(rel) = name.strip_prefix(prefix) {
-            if rel.ends_with('/') {
+            // A directory entry (also the layer folder itself, `overrides/`): skipped, folders
+            // are made on demand.
+            if rel.is_empty() || rel.ends_with('/') {
                 return Ok(None);
             }
             pack_path(rel)?;
@@ -201,7 +213,7 @@ struct IndexFile {
     #[serde(default)]
     downloads: Vec<String>,
     #[serde(default)]
-    file_size: u64,
+    file_size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -234,9 +246,13 @@ fn entry_name<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<String> {
         .map_err(|_| invalid("the modpack has an entry name that cannot be read"))
 }
 
+/// The override entries of a pack and the uncompressed size its zip directory declares in all.
+type Entries = (Vec<(usize, String)>, u64);
+
 /// The limits on the zip directory, checked before any entry is unpacked. Returns the override
-/// entries as (layer, path) and refuses links and paths NTFS would take for one file.
-fn check_entries(zip: &mut zip::ZipArchive<File>, limits: Limits) -> Result<Vec<(usize, String)>> {
+/// entries as (layer, path) with the declared total, and refuses links and paths NTFS would take
+/// for one file.
+fn check_entries(zip: &mut zip::ZipArchive<File>, limits: Limits) -> Result<Entries> {
     if zip.len() > limits.entries {
         return Err(Error::PackTooLarge);
     }
@@ -265,7 +281,7 @@ fn check_entries(zip: &mut zip::ZipArchive<File>, limits: Limits) -> Result<Vec<
             overrides.push((layer, rel.to_string()));
         }
     }
-    Ok(overrides)
+    Ok((overrides, total))
 }
 
 fn loader_kind(key: &str) -> Option<LoaderKind> {
@@ -308,7 +324,7 @@ fn pick_url(downloads: &[String], path: &str, policy: &Policy) -> Result<String>
 
 fn preview_of(zip: &mut zip::ZipArchive<File>, policy: &Policy) -> Result<PackPreview> {
     let limits = policy.limits;
-    let overrides = check_entries(zip, limits)?;
+    let (overrides, unpacked) = check_entries(zip, limits)?;
     let mut raw = Vec::new();
     zip.by_name(INDEX)
         .map_err(|_| invalid(format!("the modpack has no {INDEX}")))?
@@ -345,10 +361,10 @@ fn preview_of(zip: &mut zip::ZipArchive<File>, policy: &Policy) -> Result<PackPr
         });
     }
     let game = game.ok_or_else(|| invalid("the modpack names no game version"))?;
-    validate_id(&game)?;
+    pack_version(&game)?;
     let loader = match loaders.pop() {
         Some((_, kind, version)) => {
-            validate_id(&version)?;
+            pack_version(&version)?;
             Some(InstanceLoader {
                 kind,
                 version: Some(version),
@@ -361,7 +377,8 @@ fn preview_of(zip: &mut zip::ZipArchive<File>, policy: &Policy) -> Result<PackPr
         return Err(Error::PackTooLarge);
     }
     let mut taken: HashSet<String> = overrides.iter().map(|(_, r)| r.to_lowercase()).collect();
-    let mut downloads_total = 0u64;
+    // Downloads and the zip's own entries share one budget.
+    let mut downloads_total = unpacked;
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     for f in index.files {
@@ -380,15 +397,20 @@ fn preview_of(zip: &mut zip::ZipArchive<File>, policy: &Policy) -> Result<PackPr
         }
         let sha512 = hex_hash(f.hashes.get("sha512").map(String::as_str), 128)
             .ok_or_else(|| invalid(format!("{} has no SHA-512", f.path)))?;
-        downloads_total = downloads_total.saturating_add(f.file_size);
-        if f.file_size > limits.entry || downloads_total > limits.unpacked {
+        // The format requires the size; without it a download would have no bound of its own.
+        let size = f
+            .file_size
+            .filter(|n| *n > 0)
+            .ok_or_else(|| invalid(format!("{} has no file size", f.path)))?;
+        downloads_total = downloads_total.saturating_add(size);
+        if size > limits.entry || downloads_total > limits.unpacked {
             return Err(Error::PackTooLarge);
         }
         let url = pick_url(&f.downloads, &f.path, policy)?;
         files.push(PackFile {
             sha1: hex_hash(f.hashes.get("sha1").map(String::as_str), 40),
             sha512,
-            size: f.file_size,
+            size,
             optional: client.as_deref() == Some("optional"),
             url,
             path: f.path,
@@ -534,14 +556,20 @@ async fn fill(
         what: Transfer::Content,
         count: chosen.len(),
     });
+    // The bytes actually written, downloads and unpacked entries, against one limit.
+    let mut budget = 0u64;
     for (i, f) in chosen.iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        let left =
+            usize::try_from(policy.limits.unpacked.saturating_sub(budget)).unwrap_or(usize::MAX);
+        let limit = download_limit(f.size).min(left);
         let bytes = tokio::select! {
-            bytes = dl.get_with_retries(&f.url, download_limit(f.size)) => bytes?,
+            bytes = dl.get_with_retries(&f.url, limit) => bytes?,
             () = cancelled(cancel) => return Err(Error::Cancelled),
         };
+        budget += bytes.len() as u64;
         // Verified before it is written anywhere.
         verify(
             &bytes,
@@ -567,7 +595,6 @@ async fn fill(
         replace_file(&staged_path(&staging, i), &dest)?;
         written.insert(f.path.to_lowercase());
     }
-    let mut budget = 0u64;
     for prefix in LAYERS {
         extract_layer(
             zip,
@@ -596,7 +623,8 @@ async fn fill(
             provider,
             project_id,
             version_id,
-            title: name[..name.len() - 4].to_string(),
+            // `safe_file_name` passed: the name ends in the four ASCII bytes `.jar`.
+            title: name.get(..name.len() - 4).unwrap_or(name).to_string(),
             file_name: name.to_string(),
             sha1: f.sha1.clone(),
             sha512: Some(f.sha512.clone()),
@@ -635,7 +663,7 @@ fn extract_layer(
         let Some(rel) = name.strip_prefix(prefix) else {
             continue;
         };
-        if rel.ends_with('/') {
+        if rel.is_empty() || rel.ends_with('/') {
             continue;
         }
         if entry.is_symlink() {

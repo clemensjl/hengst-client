@@ -685,3 +685,270 @@ async fn a_long_or_odd_pack_name_is_cut_to_a_valid_instance_name() {
         .unwrap();
     assert_eq!(inst.config.name, "Modpack");
 }
+
+/// An entry of a hand-made pack.
+enum Raw<'a> {
+    Dir(&'a str),
+    File(&'a str, &'a [u8]),
+    Link(&'a str, &'a str),
+}
+
+impl Setup {
+    /// A pack with `index` and the raw entries, stored (not compressed).
+    fn raw_pack(&self, index: &Value, entries: &[Raw]) -> PathBuf {
+        let mut n = self.n.lock().unwrap();
+        *n += 1;
+        let file = self.tmp.path().join(format!("r{n}.mrpack"));
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        z.start_file("modrinth.index.json", opts).unwrap();
+        z.write_all(index.to_string().as_bytes()).unwrap();
+        for e in entries {
+            match e {
+                Raw::Dir(name) => z.add_directory(*name, opts).unwrap(),
+                Raw::File(name, bytes) => {
+                    z.start_file(*name, opts).unwrap();
+                    z.write_all(bytes).unwrap();
+                }
+                Raw::Link(name, target) => z.add_symlink(*name, *target, opts).unwrap(),
+            }
+        }
+        z.finish().unwrap();
+        file
+    }
+}
+
+#[tokio::test]
+async fn a_missing_or_zero_file_size_is_refused() {
+    let s = Setup::new().await;
+    let mut zero = s.local_item("mods/a.jar", None);
+    zero["fileSize"] = json!(0);
+    let mut missing = s.local_item("mods/a.jar", None);
+    missing.as_object_mut().unwrap().remove("fileSize");
+    for item in [zero, missing] {
+        let file = s.pack(&index(json!([item]), fabric()), &[]);
+        let err = read_with(&file, &local()).unwrap_err();
+        assert!(matches!(err, Error::PackInvalid(_)), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_sending_more_than_declared_is_cut_off() {
+    let s = Setup::new().await;
+    let file = s.pack(
+        &index(json!([s.local_item("mods/a.jar", None)]), fabric()),
+        &[],
+    );
+    let mut more = body("mods/a.jar");
+    more.extend_from_slice(&[b'x'; 4096]);
+    s.serve("mods/a.jar", more).await;
+    let err = s.import(&file, &[], &CancelFlag::new()).await.unwrap_err();
+    assert!(matches!(err, Error::TooLarge { .. }), "{err}");
+    assert!(s.instances().is_empty());
+}
+
+#[tokio::test]
+async fn downloads_and_overrides_share_the_unpacked_budget() {
+    let s = Setup::new().await;
+    let policy = Policy {
+        limits: Limits {
+            pack_bytes: 1024 * 1024,
+            entries: 50,
+            unpacked: 4096,
+            entry: 2048,
+            ratio: 50,
+            ratio_from: u64::MAX,
+        },
+        hosts: &["127.0.0.1"],
+        https_only: false,
+    };
+    let mut item = s.local_item("mods/a.jar", None);
+    item["fileSize"] = json!(2000);
+    let big = vec![b'a'; 2000];
+    let file = s.raw_pack(
+        &index(json!([item]), fabric()),
+        &[Raw::File("overrides/big", &big)],
+    );
+    let err = read_with(&file, &policy).unwrap_err();
+    assert!(matches!(err, Error::PackTooLarge), "{err}");
+}
+
+#[tokio::test]
+async fn multi_byte_names_in_mods_do_not_panic_the_import() {
+    let s = Setup::new().await;
+    let file = s.pack(
+        &index(json!([item("mods/x€€", &s.url("xeuro"), None)]), fabric()),
+        &[("overrides/mods/y€€", b"y")],
+    );
+    s.serve("xeuro", body("mods/x€€")).await;
+    let inst = s.import(&file, &[], &CancelFlag::new()).await.unwrap();
+    assert!(inst.dir.join("mods/x€€").is_file());
+    // Not a mod name: neither in the book nor in the list, and no panic.
+    assert!(list(&s.paths, &inst.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn directory_entries_are_skipped() {
+    let s = Setup::new().await;
+    let file = s.raw_pack(
+        &index(json!([]), fabric()),
+        &[
+            Raw::Dir("overrides/"),
+            Raw::Dir("overrides/config/"),
+            Raw::File("overrides/config/x.txt", b"x"),
+            Raw::Dir("client-overrides/"),
+        ],
+    );
+    read_with(&file, &local()).unwrap();
+    let inst = s.import(&file, &[], &CancelFlag::new()).await.unwrap();
+    assert_eq!(std::fs::read(inst.dir.join("config/x.txt")).unwrap(), b"x");
+}
+
+#[tokio::test]
+async fn pack_versions_with_a_trailing_dot_or_only_dots_are_refused() {
+    let s = Setup::new().await;
+    for deps in [
+        json!({"minecraft": "1.21.", "fabric-loader": "0.16.10"}),
+        json!({"minecraft": "...", "fabric-loader": "0.16.10"}),
+        json!({"minecraft": "1.21.11", "fabric-loader": "0.16."}),
+        json!({"minecraft": "1.21.11", "fabric-loader": ".."}),
+    ] {
+        let file = s.pack(&index(json!([]), deps.clone()), &[]);
+        let err = read_with(&file, &local()).unwrap_err();
+        assert!(matches!(err, Error::UnsafePath(_)), "{deps}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn link_entries_are_refused_in_the_directory_check_and_while_extracting() {
+    let s = Setup::new().await;
+    let file = s.raw_pack(
+        &index(json!([]), fabric()),
+        &[Raw::Link("overrides/l", "../../x")],
+    );
+    let err = read_with(&file, &local()).unwrap_err();
+    assert!(matches!(err, Error::PackInvalid(_)), "{err}");
+    // The extraction checks again on its own.
+    let mut zip = open(&file, &local()).unwrap();
+    let dir = s.tmp.path().join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    let err = extract_layer(
+        &mut zip,
+        &dir,
+        "overrides/",
+        &mut 0,
+        &mut HashSet::new(),
+        LIMITS,
+        &CancelFlag::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::PackInvalid(_)), "{err}");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn an_override_twice_in_another_case_is_refused() {
+    let s = Setup::new().await;
+    let file = s.raw_pack(
+        &index(json!([]), fabric()),
+        &[
+            Raw::File("overrides/config/a.txt", b"1"),
+            Raw::File("overrides/CONFIG/A.txt", b"2"),
+        ],
+    );
+    let err = read_with(&file, &local()).unwrap_err();
+    assert!(matches!(err, Error::PackInvalid(_)), "{err}");
+    // The same path in both layers is the documented replacement, not a duplicate.
+    let file = s.raw_pack(
+        &index(json!([]), fabric()),
+        &[
+            Raw::File("overrides/a.txt", b"1"),
+            Raw::File("client-overrides/a.txt", b"2"),
+        ],
+    );
+    read_with(&file, &local()).unwrap();
+}
+
+/// Sets the uncompressed size of every entry named `name` in the local and central headers.
+fn lie_about_size(file: &Path, name: &str, size: u32) {
+    let mut bytes = std::fs::read(file).unwrap();
+    let name = name.as_bytes();
+    let mut patched = 0;
+    for i in 0..bytes.len().saturating_sub(46) {
+        let sig = &bytes[i..i + 4];
+        let (size_at, name_len_at, name_at) = match sig {
+            [0x50, 0x4b, 0x03, 0x04] => (i + 22, i + 26, i + 30),
+            [0x50, 0x4b, 0x01, 0x02] => (i + 24, i + 28, i + 46),
+            _ => continue,
+        };
+        let len = u16::from_le_bytes([bytes[name_len_at], bytes[name_len_at + 1]]) as usize;
+        if bytes.get(name_at..name_at + len) == Some(name) {
+            bytes[size_at..size_at + 4].copy_from_slice(&size.to_le_bytes());
+            patched += 1;
+        }
+    }
+    assert_eq!(patched, 2, "local and central header");
+    std::fs::write(file, bytes).unwrap();
+}
+
+#[tokio::test]
+async fn a_zip_that_lies_about_a_size_is_cut_off_by_the_bytes_read() {
+    let s = Setup::new().await;
+    let policy = Policy {
+        limits: Limits {
+            pack_bytes: 1024 * 1024,
+            entries: 50,
+            unpacked: 1024 * 1024,
+            entry: 2048,
+            ratio: 50,
+            ratio_from: u64::MAX,
+        },
+        hosts: &["127.0.0.1"],
+        https_only: false,
+    };
+    let big = vec![b'a'; 3000];
+    let file = s.raw_pack(
+        &index(json!([]), fabric()),
+        &[Raw::File("overrides/big", &big)],
+    );
+    lie_about_size(&file, "overrides/big", 100);
+    // The directory claims 100 bytes: the preview accepts it.
+    let preview = read_with(&file, &policy).unwrap();
+    let err = install_with(
+        &s.paths,
+        &preview,
+        &file,
+        &[],
+        &http_client(),
+        &|_| Ok(()),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        0,
+        &policy,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, Error::PackTooLarge | Error::Io(_) | Error::Zip(_)),
+        "{err}"
+    );
+    // Nothing larger than the entry limit was ever written.
+    for e in walk(&s.paths.root().to_path_buf()) {
+        let len = std::fs::metadata(&e).unwrap().len();
+        assert!(len <= 2048, "{} has {len} bytes", e.display());
+    }
+}
+
+fn walk(dir: &PathBuf) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
