@@ -272,7 +272,7 @@ fn check_target(
 }
 
 /// Removes the staging folder when dropped (error, cancel, or the future being dropped).
-struct Staging(PathBuf);
+pub(crate) struct Staging(PathBuf);
 
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -280,7 +280,7 @@ impl Drop for Staging {
     }
 }
 
-fn staging_dir(paths: &Paths, id: &str) -> Result<Staging> {
+pub(crate) fn staging_dir(paths: &Paths, id: &str) -> Result<Staging> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = paths.tmp();
@@ -291,7 +291,7 @@ fn staging_dir(paths: &Paths, id: &str) -> Result<Staging> {
     Ok(Staging(dir))
 }
 
-fn staged_path(staging: &Staging, index: usize) -> PathBuf {
+pub(crate) fn staged_path(staging: &Staging, index: usize) -> PathBuf {
     staging.0.join(format!("{index}.part"))
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn download_limit(declared: u64) -> usize {
     }
 }
 
-async fn cancelled(cancel: &CancelFlag) {
+pub(crate) async fn cancelled(cancel: &CancelFlag) {
     while !cancel.is_cancelled() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }

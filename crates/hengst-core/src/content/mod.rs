@@ -6,6 +6,7 @@ pub mod book;
 pub mod curseforge;
 pub mod install;
 pub mod modrinth;
+pub mod mrpack;
 pub mod update;
 
 use crate::download::{read_limited, MAX_JSON_BYTES};
