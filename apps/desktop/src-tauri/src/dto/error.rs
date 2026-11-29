@@ -108,6 +108,14 @@ pub enum ErrorCode {
     ContentFileExists,
     /// `params.file` is not in the mods folder (or not in the list the web view was given).
     ContentNotFound,
+    /// The `.mrpack` file is damaged, not a modpack, or changed since its preview.
+    PackInvalid,
+    /// The modpack wants a file from `params.host`, which is not an allowed download host.
+    PackHostRefused,
+    /// The modpack is larger than the launcher accepts.
+    PackTooLarge,
+    /// The modpack needs `params.name` (a loader), which the launcher does not support.
+    PackUnsupportedLoader,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

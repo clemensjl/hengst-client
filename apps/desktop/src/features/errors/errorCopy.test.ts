@@ -149,6 +149,10 @@ const ALL_CODES = [
   "tooManyDependencies",
   "contentFileExists",
   "contentNotFound",
+  "packInvalid",
+  "packHostRefused",
+  "packTooLarge",
+  "packUnsupportedLoader",
 ];
 
 describe("wire codes and copy groups", () => {

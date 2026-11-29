@@ -35,6 +35,8 @@ hengst-core = { path = "../../../crates/hengst-core" }
 hengst-testkit = { path = "../../../crates/hengst-testkit", optional = true }
 serde.workspace = true
 serde_json.workspace = true
+# The hash of a picked `.mrpack`, checked again before the import.
+sha2.workspace = true
 tauri = { version = "=2.12.7", features = ["tray-icon"] }
 tauri-plugin-dialog = "=2.7.3"
 tauri-plugin-opener = "=2.7.3"

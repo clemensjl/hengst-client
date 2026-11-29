@@ -29,7 +29,11 @@ pub struct AppState {
     pub operations: Operations,
     /// The one lock of `instances_list` (with its adoption of CLI folders), `instance_create` and
     /// `instance_delete`: a list never adopts a folder that a create has made but not yet filled.
-    pub instance_lock: tokio::sync::Mutex<()>,
+    /// A `.mrpack` import holds it (owned, from its task) for the whole import, so no list shows
+    /// and no command touches the half-made instance.
+    pub instance_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The `.mrpack` file dialog: one at a time.
+    pub pack_dialog: JavaDialog,
     /// The instance the app is preparing or running. A game of an earlier session of the app is not
     /// in here; its run lock (`hengst_core::runlock`) covers it in `play` and `instance_delete`. A
     /// game the CLI started is invisible to the app and not covered. Only `game` changes it, together with its state; a start sets it
@@ -56,7 +60,8 @@ fn blocked_message(reason: &str) -> String {
     )
 }
 
-/// Allows one Java file dialog at a time: a second "Choose Java" while one is open is `busy`.
+/// Allows one file dialog of a kind at a time: a second "Choose Java" (or "Import modpack") while
+/// one is open is `busy`.
 #[derive(Default)]
 pub struct JavaDialog(Arc<AtomicBool>);
 
@@ -105,7 +110,8 @@ impl AppState {
             versions: VersionsCache::default(),
             accounts: Arc::new(accounts),
             operations: Operations::default(),
-            instance_lock: tokio::sync::Mutex::new(()),
+            instance_lock: Arc::new(tokio::sync::Mutex::new(())),
+            pack_dialog: JavaDialog::default(),
             active_instance,
             trasher: Arc::new(crate::recycle::move_to_recycle_bin),
             java_dialog: JavaDialog::default(),

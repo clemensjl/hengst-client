@@ -98,6 +98,9 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::content::content_updates_check,
             crate::commands::content::content_updates_apply,
             crate::commands::content::content_cancel,
+            crate::commands::packs::pack_install,
+            crate::commands::packs::pack_cancel,
+            crate::commands::packs::pack_discard,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -457,6 +460,48 @@ fn the_main_window_may_call_the_log_commands_with_small_arguments_only() {
         "log_detach",
         "log_copy",
     ] {
+        let err = call(&app, "other", cmd).unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
+    }
+}
+
+/// A pack import takes a preview id of this session, never a path; only the main window may ask.
+#[test]
+fn pack_commands_take_no_path_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    let err = call_with(
+        &app,
+        "main",
+        "pack_install",
+        InvokeBody::Json(serde_json::json!({
+            "previewId": "C:\\Users\\x\\pack.mrpack", "includeOptional": [], "channel": "__CHANNEL__:1"
+        })),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "invalidInput", "{err}");
+    let err = call_with(
+        &app,
+        "main",
+        "pack_install",
+        InvokeBody::Json(serde_json::json!({ "path": "C:\\x.mrpack", "channel": "__CHANNEL__:1" })),
+    )
+    .unwrap_err();
+    assert!(err.get("code").is_none(), "an argument error: {err}");
+    let discarded = call_with(
+        &app,
+        "main",
+        "pack_discard",
+        InvokeBody::Json(serde_json::json!({ "previewId": "nothing" })),
+    );
+    assert_eq!(discarded.unwrap(), serde_json::json!(false));
+    let cancelled = call_with(
+        &app,
+        "main",
+        "pack_cancel",
+        InvokeBody::Json(serde_json::json!({ "op": 5 })),
+    );
+    assert_eq!(cancelled.unwrap(), serde_json::json!(false));
+    for cmd in ["pack_install", "pack_cancel", "pack_discard"] {
         let err = call(&app, "other", cmd).unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
     }

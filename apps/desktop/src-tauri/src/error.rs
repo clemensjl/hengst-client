@@ -138,10 +138,16 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("file", file.clone());
             (ErrorCode::ContentNotFound, None)
         }
-        Error::PackInvalid(_)
-        | Error::PackHostRefused { .. }
-        | Error::PackTooLarge
-        | Error::PackUnsupportedLoader { .. } => (ErrorCode::UnsafeData, None),
+        Error::PackInvalid(_) => (ErrorCode::PackInvalid, None),
+        Error::PackHostRefused { host } => {
+            put("host", host.clone());
+            (ErrorCode::PackHostRefused, None)
+        }
+        Error::PackTooLarge => (ErrorCode::PackTooLarge, None),
+        Error::PackUnsupportedLoader { name } => {
+            put("name", name.clone());
+            (ErrorCode::PackUnsupportedLoader, None)
+        }
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
         Error::Json(_) => (ErrorCode::Internal, None),
@@ -955,6 +961,29 @@ mod mapping_tests {
                 None,
                 &[("file", "x.jar")],
             ),
+            row(
+                Error::PackInvalid("the file is not a zip archive".into()),
+                ErrorCode::PackInvalid,
+                None,
+                &[],
+            ),
+            row(
+                Error::PackHostRefused {
+                    host: "evil.example".into(),
+                },
+                ErrorCode::PackHostRefused,
+                None,
+                &[("host", "evil.example")],
+            ),
+            row(Error::PackTooLarge, ErrorCode::PackTooLarge, None, &[]),
+            row(
+                Error::PackUnsupportedLoader {
+                    name: "liteloader".into(),
+                },
+                ErrorCode::PackUnsupportedLoader,
+                None,
+                &[("name", "liteloader")],
+            ),
         ]
     }
 
@@ -1307,10 +1336,14 @@ mod mapping_tests {
             ErrorCode::TooManyDependencies => "tooManyDependencies",
             ErrorCode::ContentFileExists => "contentFileExists",
             ErrorCode::ContentNotFound => "contentNotFound",
+            ErrorCode::PackInvalid => "packInvalid",
+            ErrorCode::PackHostRefused => "packHostRefused",
+            ErrorCode::PackTooLarge => "packTooLarge",
+            ErrorCode::PackUnsupportedLoader => "packUnsupportedLoader",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 63] = [
+    const ALL_CODES: [ErrorCode; 67] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1374,6 +1407,10 @@ mod mapping_tests {
         ErrorCode::TooManyDependencies,
         ErrorCode::ContentFileExists,
         ErrorCode::ContentNotFound,
+        ErrorCode::PackInvalid,
+        ErrorCode::PackHostRefused,
+        ErrorCode::PackTooLarge,
+        ErrorCode::PackUnsupportedLoader,
     ];
 
     #[test]

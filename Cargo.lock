@@ -1727,6 +1727,7 @@ dependencies = [
  "hengst-testkit",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "static_assertions",
  "tauri",
  "tauri-build",

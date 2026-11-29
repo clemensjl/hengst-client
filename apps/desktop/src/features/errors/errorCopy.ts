@@ -69,6 +69,10 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   tooManyDependencies: keys("tooManyDependencies"),
   contentFileExists: keys("contentFileExists"),
   contentNotFound: keys("contentNotFound"),
+  packInvalid: keys("packInvalid"),
+  packHostRefused: keys("packHostRefused"),
+  packTooLarge: keys("packTooLarge"),
+  packUnsupportedLoader: keys("packUnsupportedLoader"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];
@@ -84,6 +88,7 @@ const COPY_PARAMS = [
   "with",
   "file",
   "limit",
+  "host",
 ] as const;
 
 /**

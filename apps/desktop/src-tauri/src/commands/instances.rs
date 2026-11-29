@@ -68,7 +68,7 @@ fn with_id(code: ErrorCode, id: &str, detail: String) -> ErrorDto {
     }
 }
 
-fn loader_dto(l: &InstanceLoader) -> InstanceLoaderDto {
+pub(crate) fn loader_dto(l: &InstanceLoader) -> InstanceLoaderDto {
     InstanceLoaderDto {
         kind: l.kind.into(),
         display_name: l.kind.display_name().to_string(),
@@ -76,7 +76,7 @@ fn loader_dto(l: &InstanceLoader) -> InstanceLoaderDto {
     }
 }
 
-fn ready_dto(i: &Instance, selected: Option<&str>) -> InstanceDto {
+pub(crate) fn ready_dto(i: &Instance, selected: Option<&str>) -> InstanceDto {
     let c = &i.config;
     InstanceDto {
         id: i.id.clone(),

@@ -30,6 +30,8 @@ import type { LogFilter } from "./bindings/LogFilter";
 import type { LogRunDto } from "./bindings/LogRunDto";
 import type { LoginMethod } from "./bindings/LoginMethod";
 import type { OpenTarget } from "./bindings/OpenTarget";
+import type { PackChoice } from "./bindings/PackChoice";
+import type { PackEvent } from "./bindings/PackEvent";
 import type { PlayEvent } from "./bindings/PlayEvent";
 import type { SettingsDto } from "./bindings/SettingsDto";
 import type { SettingsPatch } from "./bindings/SettingsPatch";
@@ -295,4 +297,29 @@ export const api = {
   },
   /** `true` if the operation was running; it ends with `cancelled` unless it was moving files. */
   contentCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("content_cancel", { op })),
+  /**
+   * "Import modpack": opens the Windows file dialog in Rust and reads the chosen `.mrpack`. No
+   * path travels from or to here: the answer is a preview with an id. `cancelled` when the dialog
+   * was closed; `busy` while one is open.
+   */
+  packChoose: (): Promise<PackChoice> => guard(invoke<PackChoice>("pack_choose")),
+  /**
+   * Imports a preview into a new instance; `includeOptional` is a subset of the preview's
+   * `optionalFiles`. `onEvent` gets `started` with the operation id first, then progress and one
+   * of `imported`, `failed`, `cancelled`. The preview id works once.
+   */
+  packInstall: (
+    previewId: string,
+    includeOptional: string[],
+    onEvent: (e: PackEvent) => void,
+  ): Promise<number> => {
+    const channel = new Channel<PackEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("pack_install", { previewId, includeOptional, channel }));
+  },
+  /** `true` if the import was running; it ends with `cancelled` and leaves no instance. */
+  packCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("pack_cancel", { op })),
+  /** Forgets a preview the user did not import. */
+  packDiscard: (previewId: string): Promise<boolean> =>
+    guard(invoke<boolean>("pack_discard", { previewId })),
 };

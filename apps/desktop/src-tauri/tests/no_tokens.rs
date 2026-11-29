@@ -518,6 +518,28 @@ async fn no_dto_or_event_contains_a_token() {
     seen.extend(run_mock_login_with_token(LoginMethod::Browser).await);
     seen.extend(run_mock_login_with_token(LoginMethod::DeviceCode).await);
     seen.extend(run_mock_play_with_token().await);
+    // A modpack whose index carries the fake token in fields the app does not know.
+    let pack = dir.path().join("p.mrpack");
+    {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+        z.start_file(
+            "modrinth.index.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        let index = serde_json::json!({"formatVersion": 1, "game": "minecraft",
+            "versionId": "1", "name": "Mira_K pack", "summary": FAKE, "token": FAKE,
+            "files": [], "dependencies": {"minecraft": "1.21.11"}});
+        z.write_all(index.to_string().as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let choice =
+        hengst_desktop_lib::commands::packs::preview_from(&state, Some(pack.clone())).unwrap();
+    let preview = serde_json::to_string(&choice).unwrap();
+    assert!(preview.contains("Mira_K pack"), "{preview}");
+    assert!(!preview.contains("p.mrpack"), "no path: {preview}");
+    seen.push(preview);
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

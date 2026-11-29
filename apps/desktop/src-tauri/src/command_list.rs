@@ -44,7 +44,11 @@ macro_rules! with_commands {
             content::content_remove,
             content::content_updates_check,
             content::content_updates_apply,
-            content::content_cancel
+            content::content_cancel,
+            packs::pack_choose,
+            packs::pack_install,
+            packs::pack_cancel,
+            packs::pack_discard
         )
     };
 }

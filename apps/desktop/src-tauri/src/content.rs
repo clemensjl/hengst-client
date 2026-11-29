@@ -76,7 +76,22 @@ const MAX_REMEMBERED: usize = 4096;
 pub enum ContentOp {
     /// Install or updates in the mods folder of an instance.
     Mods,
+    /// A `.mrpack` import into a new instance.
+    Pack,
 }
+
+/// A `.mrpack` the user picked in the dialog, kept for `pack_install`. The path never leaves
+/// Rust; `sha256` is the file's hash when the preview was read.
+#[derive(Clone)]
+pub struct PackPick {
+    pub file: std::path::PathBuf,
+    pub preview: hengst_core::content::mrpack::PackPreview,
+    pub sha256: [u8; 32],
+}
+
+/// How long a preview stays valid, and how many are kept.
+const PREVIEW_TTL: Duration = Duration::from_secs(30 * 60);
+const MAX_PREVIEWS: usize = 8;
 
 struct Op {
     kind: ContentOp,
@@ -95,6 +110,8 @@ struct Inner {
     /// (provider, project id) -> title, from search hits.
     titles: HashMap<(Provider, String), String>,
     plans: HashMap<String, (InstallPlan, Instant)>,
+    /// preview id -> the picked pack.
+    previews: HashMap<String, (PackPick, Instant)>,
     /// instance -> the candidates of its last `updates_check`.
     updates: HashMap<String, Vec<UpdateCandidate>>,
     /// Instances with a content operation running.
@@ -232,6 +249,47 @@ impl ContentService {
         true
     }
 
+    /// Keeps a picked pack under a new random id and returns the id. Expired previews go, and
+    /// at most `MAX_PREVIEWS` are kept (the oldest goes first).
+    pub fn store_preview(&self, pick: PackPick) -> String {
+        let id = random_id();
+        let mut inner = self.lock();
+        let now = Instant::now();
+        inner
+            .previews
+            .retain(|_, (_, at)| now.duration_since(*at) < PREVIEW_TTL);
+        while inner.previews.len() >= MAX_PREVIEWS {
+            let oldest = inner
+                .previews
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => inner.previews.remove(&k),
+                None => break,
+            };
+        }
+        inner.previews.insert(id.clone(), (pick, now));
+        id
+    }
+
+    /// The pack behind a preview id of this session, if not expired. Not taken.
+    pub fn peek_preview(&self, id: &str) -> Option<PackPick> {
+        match self.lock().previews.get(id) {
+            Some((pick, at)) if at.elapsed() < PREVIEW_TTL => Some(pick.clone()),
+            _ => None,
+        }
+    }
+
+    /// Takes the preview out: an id works once. `None` when it is gone or expired.
+    pub fn take_preview(&self, id: &str) -> Option<PackPick> {
+        self.lock()
+            .previews
+            .remove(id)
+            .filter(|(_, at)| at.elapsed() < PREVIEW_TTL)
+            .map(|(pick, _)| pick)
+    }
+
     fn remember_titles(&self, page: &SearchPage) {
         let mut inner = self.lock();
         if inner.titles.len() + page.hits.len() > MAX_REMEMBERED {
@@ -332,7 +390,7 @@ fn check_names(names: &[String]) -> Result<(), ErrorDto> {
     names.iter().try_for_each(|n| check_name(n))
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ErrorDto> {
     tokio::task::spawn_blocking(f)

@@ -6,6 +6,7 @@ pub mod content;
 pub mod error;
 pub mod instances;
 pub mod log;
+pub mod packs;
 pub mod play;
 pub mod settings;
 pub mod versions;
@@ -86,4 +87,7 @@ pub const ALL_TYPES: &[Export] = &[
     content::UpdateCandidateDto::export_all,
     content::UpdateResultDto::export_all,
     content::ContentEvent::export_all,
+    packs::PackPreviewDto::export_all,
+    packs::PackChoice::export_all,
+    packs::PackEvent::export_all,
 ];
