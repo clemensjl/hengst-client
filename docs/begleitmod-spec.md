@@ -19,7 +19,7 @@ Alle Fakten zur Toolchain unten sind am 20.11.2026 gegen Primärquellen geprüft
 - Keine Forge-/NeoForge-/Quilt-Varianten der Mod. Quilt Loader lädt Fabric-Mods ohnehin, wird aber nicht getestet.
 - Keine Cosmetics (eigene Phase laut PLAN.md 13.6), keine Server-Anbindung, kein Netzwerkverkehr der Mod (Ausnahme später: optionales Server-Signal zum Abschalten, Abschnitt 9.4).
 - Keine Entity-Radar-, X-Ray-, Höhlen-Minimap-, Auto-Klick- oder Hilfsfunktionen, die über Vanilla-Information hinausgehen.
-- Keine eigene Benchmark-Szene in diesem Dokument (bleibt PLAN.md 5, eigener Plan).
+- Keine eigene Benchmark-Szene mit Kameraflug. Der Messmodus von Phase 6 (Drehteller am Spawn, nur mit Systemeigenschaft) steht in Abschnitt 13; Kameraflüge kommen frühestens mit M4.
 
 ## 3. Toolchain je Version (geprüft 20.11.2026)
 
@@ -523,6 +523,38 @@ Jeder Meilenstein ist einzeln planbar und auslieferbar (alle drei Jars bauen, al
 | M8 | Karte und Bilder | 43, 44, 45 |
 
 Reihenfolge nach Risiko und Nutzen: M1 bis M3 nutzen fast nur belegte Hooks und die M0-Infrastruktur; M4 bringt die Sperrlogik vor dem ersten sperrbaren Feature; M7 und M8 enthalten die Features mit eigenem Rendering, die auf 26.3 am meisten Unbekanntes haben.
+
+## 13. Messmodus (Phase 6)
+
+Zweck: vergleichbare Bildraten je Leistungsprofil (Plan `docs/superpowers/plans/2026-12-03-phase-6-fps.md`, Tasks 10 bis 12). Gesteuert vom Launcher über `hengst bench`; die Begleitmod misst, der Launcher wertet über mehrere Läufe aus.
+
+**Einschalten.** Nur mit der Systemeigenschaft `-Dhengst.bench=<Pfad der Konfigurationsdatei>`. `BenchRun.ACTIVE` ist ein `static final`, beim Laden der Klasse aus der Eigenschaft gelesen. Ohne Eigenschaft legt der Adapter kein Steuerobjekt an, `HengstCore.attachBench` kehrt sofort zurück (keine Datei gelesen, nichts angelegt), und die Hooks prüfen je Frame und Tick nur ein Feld auf `null`; kein Mixin, keine Allokation (Test `inactive_without_property_allocates_nothing` unter `-Xint`: 0 Byte über 20 000 Frames mit HUD und 2 500 Ticks). Eine unbrauchbare Konfiguration wird mit genau einer Logzeile („Hengst bench: …“) abgelehnt; der Modus bleibt dann aus und das Spiel läuft normal weiter (der Launcher braucht dafür eine Zeitgrenze).
+
+**Konfiguration** (JSON, UTF-8, höchstens 64 KB, geschrieben vom Launcher):
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `schema` | nein | 1; eine höhere Zahl wird abgelehnt |
+| `world` | ja | Ordnername der Welt, `[A-Za-z0-9_-]`, 1 bis 32 Zeichen |
+| `seed` | ja | ganze Zahl, Seed beim Anlegen |
+| `resultFile` | ja | relativer Pfad unterhalb des Ordners der Konfigurationsdatei (kein absoluter Pfad, kein `..`) |
+| `warmupSeconds` | nein | 0 bis 600, Vorgabe 30 |
+| `measureSeconds` | nein | 1 bis 600, Vorgabe 60 |
+| `degreesPerSecond` | nein | −360 bis 360, Vorgabe 6 (eine Umdrehung je Minute) |
+| `pitch` | nein | −90 bis 90, Vorgabe 0 |
+| `firstRun` | nein | Vorgabe false; wird nur ins Ergebnis kopiert (der erste Lauf, der die Welt anlegt, zählt beim Launcher nicht) |
+
+Ein vorhandenes Feld mit falschem Typ wird abgelehnt, nicht durch die Vorgabe ersetzt.
+
+**Ablauf** (`BenchRun`, im Client-Tick): Titelbildschirm abwarten, Welt öffnen oder anlegen (Standard-Weltgenerator, Seed aus der Konfiguration, Kreativ, Befehle erlaubt), nach dem Betreten die Befehle der Version (friedlich, Mittag, klares Wetter, Tages- und Wetterzyklus aus, kein Mob-Spawning; Liste je Version im Adapter), dann je Tick die Blickrichtung auf `degreesPerSecond / 20 × Tick` setzen (Gierwinkel ab 0, fortlaufend und nicht auf 0 bis 360 zurückgesetzt, weil das Spiel die Kamera zwischen zwei Ticks interpoliert und ein Sprung von 359,7 auf 0 sie für einen Frame zurückdrehen würde; Nickwinkel fest), nach `warmupSeconds` die Frametimes für `measureSeconds` aufzeichnen, Ergebnis schreiben (atomar: temporäre Datei, dann Verschieben), Spiel über den Beenden-Weg des Spiels schließen. Ist beim ersten Tick schon eine Welt offen, wird sie benutzt (so laufen die Spieltests). Titelbildschirm und Weltladen haben zusammen höchstens 600 s. Während des Laufs zeichnet die Mod kein HUD-Modul („Vanilla“ heißt im Vergleich: Loader, API-Mod und Begleitmod mit allen Modulen aus).
+
+**Aufzeichnung.** `FrameRecorder`: ein `long[]` mit 600 000 Plätzen (4,8 MB), einmal beim Messbeginn angelegt; je Frame der Abstand der `System.nanoTime()`-Werte und, wenn das Fenster beim letzten Tick den Fokus hatte, derselbe Abstand im Fokuszähler. Keine Allokation je Frame (Test unter `-Xint`). Mehr Frames als Plätze: die übrigen zählen nicht, der Lauf ist ungültig.
+
+**Ergebnis** (Vertrag mit `hengst bench`, JSON, UTF-8, Schlüssel in dieser Reihenfolge): `schema` (1), `valid` (genau dann true, wenn `problems` leer ist), `problems` (Liste von Codes), `firstRun`, `world`, `seed`, `warmupSeconds`, `measureSeconds`, `degreesPerSecond`, `pitch`, `frames`, `durationMs`, `avgFps`, `onePercentLowFps`, `medianFrameMs`, `p99FrameMs`, `maxFrameMs`, `focusShare`, `gameVersion` (`1.8.9`, `1.21.11`, `26.3`), `javaVersion` (`java.version`), `gc` (Namen aus `ManagementFactory.getGarbageCollectorMXBeans`), `maxMemoryMb` (`Runtime.maxMemory` in MiB), `modCount` (geladene Mods der obersten Ebene ohne Spiel, Java und Loader), `renderer` (Name der Grafik laut Treiber).
+
+Kennzahlen (`BenchStats`, über die aufgezeichneten Frames): `durationMs` Summe der Frametimes; `avgFps` Frames durch Messdauer; `onePercentLowFps` 1000 durch das Mittel der langsamsten 1 % der Frametimes in ms (aufgerundet auf ganze Frames, mindestens einer); `medianFrameMs` Median (bei gerader Zahl Mittel der beiden mittleren); `p99FrameMs` 99. Perzentil nach dem nächsten Rang (Rang ⌈0,99 n⌉); `maxFrameMs` größte Frametime; `focusShare` Anteil der Messzeit mit Fensterfokus (0 bis 1). Ohne Frames sind alle Kennzahlen 0.
+
+Problem-Codes: `unfocused` (Fokusanteil unter 1, Dynamic FPS drosselt ohne Fokus), `screenOpened` (ein Bildschirm war während der Messung offen), `playerDead` und `worldLeft` (Lauf sofort beendet), `worldNotLoaded` (Zeitgrenze beim Laden), `frameCapacity` (Puffer voll), `noFrames`. Kann das Ergebnis nicht geschrieben werden, steht eine Logzeile im Spiel-Log und das Spiel wird trotzdem beendet; der Launcher sieht dann keine Ergebnisdatei.
 
 ## Quellen
 
