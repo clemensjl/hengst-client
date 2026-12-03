@@ -837,6 +837,126 @@ async fn too_new_book_is_read_only() {
     assert_eq!(s.mod_names(), ["x.jar"]);
 }
 
+// Phase 6: several roots in one plan (a performance profile)
+
+#[tokio::test]
+async fn plan_install_behaves_as_before() {
+    let s = Setup::new().await;
+    let fake = Fake::new(vec![s.ver("b", vec![]), s.ver("c", vec![req("b")])]);
+    let a = s.ver("a", vec![req("b"), req("c")]);
+    let one = plan_install(&s.paths, &s.id, &fake, a.clone(), "A")
+        .await
+        .unwrap();
+    let many = plan_many(&s.paths, &s.id, &fake, vec![(a, "A".to_string())])
+        .await
+        .unwrap();
+    assert_eq!(one, many);
+}
+
+#[tokio::test]
+async fn plan_many_plans_every_root_and_a_shared_dependency_once() {
+    let s = Setup::new().await;
+    let fake = Fake::new(vec![s.ver("api", vec![]), s.ver("y", vec![])]);
+    let roots = vec![
+        (s.ver("x", vec![req("api")]), "X".to_string()),
+        (s.ver("y", vec![req("api")]), "Y".to_string()),
+        // A root that another root requires is planned once, as a root.
+        (s.ver("z", vec![req("y")]), "Z".to_string()),
+    ];
+    let plan = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap();
+    let files: Vec<(&str, &str, bool)> = plan
+        .files
+        .iter()
+        .map(|f| (f.version.project_id.as_str(), f.title.as_str(), f.explicit))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("x", "X", true),
+            ("y", "Y", true),
+            ("z", "Z", true),
+            ("api", "api version", false)
+        ]
+    );
+    assert_eq!(plan.files[0].requires, ["api"]);
+    assert_eq!(plan.files[1].requires, ["api"]);
+    assert_eq!(plan.files[2].requires, ["y"]);
+    // `api` was looked up once; `y` (a root) never.
+    assert_eq!(fake.calls(), ["versions:api"]);
+}
+
+#[tokio::test]
+async fn plan_many_respects_file_and_request_budget() {
+    let s = Setup::new().await;
+    // More roots than files allowed: refused before any request.
+    let fake = Fake::new(vec![]);
+    let roots: Vec<(ContentVersion, String)> = (0..=MAX_PLAN_FILES)
+        .map(|i| (s.ver(&format!("r{i}"), vec![]), format!("R{i}")))
+        .collect();
+    let err = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(fake.calls().is_empty());
+
+    // 40 roots with one dependency each: 80 files, more than the budget across all roots.
+    let deps: Vec<ContentVersion> = (0..40).map(|i| s.ver(&format!("d{i}"), vec![])).collect();
+    let fake = Fake::new(deps);
+    let roots: Vec<(ContentVersion, String)> = (0..40)
+        .map(|i| {
+            (
+                s.ver(&format!("r{i}"), vec![req(&format!("d{i}"))]),
+                format!("R{i}"),
+            )
+        })
+        .collect();
+    let err = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(fake.calls().len() <= MAX_PLAN_FILES, "{:?}", fake.calls());
+
+    // Requests are counted across all roots: dependencies named by version only cost two each.
+    let fake = Fake::new((0..200).map(|i| s.ver(&format!("p{i}"), vec![])).collect());
+    let roots: Vec<(ContentVersion, String)> = (0..20)
+        .map(|r| {
+            let pinned = (0..10)
+                .map(|k| Dependency {
+                    project_id: None,
+                    version_id: Some(format!("p{0}-p{0}.jar", r * 10 + k)),
+                    kind: DependencyKind::Required,
+                })
+                .collect();
+            (s.ver(&format!("r{r}"), pinned), format!("R{r}"))
+        })
+        .collect();
+    let err = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(
+        fake.calls().len() <= 2 * MAX_PLAN_FILES,
+        "{} provider calls",
+        fake.calls().len()
+    );
+}
+
+#[tokio::test]
+async fn plan_many_checks_every_root() {
+    let s = Setup::new().await;
+    let fake = Fake::new(vec![]);
+    let mut blocked = s.ver("b", vec![]);
+    blocked.file.url = None;
+    let roots = vec![
+        (s.ver("a", vec![]), "A".to_string()),
+        (blocked, "B".to_string()),
+    ];
+    let err = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap_err();
+    assert!(
+        matches!(&err, Error::DistributionBlocked { project } if project == "B"),
+        "{err}"
+    );
+    // A root of another provider is refused.
+    let mut cf = s.ver("c", vec![]);
+    cf.provider = Provider::CurseForge;
+    let roots = vec![(s.ver("a", vec![]), "A".into()), (cf, "C".into())];
+    assert!(plan_many(&s.paths, &s.id, &fake, roots).await.is_err());
+}
+
 // Security review of tasks 1-3
 
 #[tokio::test]

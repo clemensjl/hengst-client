@@ -93,6 +93,19 @@ pub async fn plan_install<P: ContentProvider>(
     version: ContentVersion,
     title: &str,
 ) -> Result<InstallPlan> {
+    plan_many(paths, id, provider, vec![(version, title.to_string())]).await
+}
+
+/// `plan_install` for several chosen projects at once (a performance profile): the walk starts
+/// with all `roots` (version and title, in order), each is planned once, and a dependency shared by
+/// several roots (or a root another root requires) is planned once. `MAX_PLAN_FILES` and the
+/// request budget hold for the whole plan, not per root.
+pub async fn plan_many<P: ContentProvider>(
+    paths: &Paths,
+    id: &str,
+    provider: &P,
+    roots: Vec<(ContentVersion, String)>,
+) -> Result<InstallPlan> {
     let instance = load(paths, id)?;
     let loader = instance
         .config
@@ -102,8 +115,8 @@ pub async fn plan_install<P: ContentProvider>(
         .kind;
     let game = instance.config.game.clone();
     let platform = provider.provider();
-    if version.provider != platform {
-        return Err(Error::UnsafePath(version.id));
+    if let Some((v, _)) = roots.iter().find(|(v, _)| v.provider != platform) {
+        return Err(Error::UnsafePath(v.id.clone()));
     }
     let book = book::read(&instance.dir, id)?;
     let installed = |project: &str| {
@@ -112,11 +125,27 @@ pub async fn plan_install<P: ContentProvider>(
             .find(|e| e.same_project(platform, project))
     };
 
+    // Named after the chosen projects (one for `plan_install`).
+    let label = roots
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     let too_many = || Error::TooManyDependencies {
-        project: title.to_string(),
+        project: label.clone(),
         limit: MAX_PLAN_FILES,
     };
-    let mut visited: HashSet<String> = HashSet::from([version.project_id.clone()]);
+    if roots.len() > MAX_PLAN_FILES {
+        return Err(too_many());
+    }
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut queue = VecDeque::new();
+    for (v, title) in roots {
+        // The same project twice is planned once.
+        if visited.insert(v.project_id.clone()) {
+            queue.push_back((v, title, true));
+        }
+    }
     // Dependencies named by version only: version id -> project, so each is looked up once.
     let mut pinned: HashMap<String, String> = HashMap::new();
     // Every provider request costs one; the walk stops before the budget is exceeded.
@@ -129,7 +158,6 @@ pub async fn plan_install<P: ContentProvider>(
             Ok(())
         }
     };
-    let mut queue = VecDeque::from([(version, title.to_string(), true)]);
     let mut files: Vec<PlannedFile> = Vec::new();
     while let Some((v, name, explicit)) = queue.pop_front() {
         check_file(&v, &name)?;
