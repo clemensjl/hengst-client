@@ -25,7 +25,7 @@ public interface BenchControl {
     /** Sends one command as the player (the world allows commands). */
     void runServerCommand(String command);
 
-    /** Sets the player's view, in degrees (yaw 0 = south, as the game counts it). */
+    /** Sets the player's view, in degrees (yaw 0 = south, as the game counts it; not wrapped, may exceed 360). */
     void setView(float yaw, float pitch);
 
     /** The game window has the input focus. Must not allocate. */

@@ -145,14 +145,34 @@ class BenchRunTest {
         assertEquals(Arrays.asList("command time set 6000", "command weather clear"), control.calls);
     }
 
-    @Test void the_view_turns_a_fixed_angle_per_tick_and_wraps() {
+    /** Not wrapped: the game interpolates between ticks, a jump from 359.7 to 0 would sweep the view backwards. */
+    @Test void the_view_turns_a_fixed_angle_per_tick_without_wrapping() {
         game.inWorld = true;
         start(config(10, 10, 360.0));                      // 18 degrees per tick
         ticks(21);
-        assertEquals(18.0f, control.yaw, 1e-3f);           // 21 x 18 = 378 = 18
+        assertEquals(378.0f, control.yaw, 1e-3f);
         start(config(10, 10, -6.0));
         tick();
-        assertEquals(359.7f, control.yaw, 1e-3f);
+        assertEquals(-0.3f, control.yaw, 1e-4f);
+    }
+
+    @Test void a_failing_open_is_not_retried_every_tick() {
+        FakeBenchControl failing = new FakeBenchControl() {
+            @Override public void openOrCreateWorld(String name, long seed) {
+                calls.add("open");
+                throw new IllegalStateException("no create button");
+            }
+        };
+        failing.title = true;
+        run = new BenchRun(config(1, 1, 6.0), failing, game, GameVersion.V1_21_11, time, log::add);
+        try {
+            tick();
+        } catch (IllegalStateException expected) {
+            // the core catches and logs it
+        }
+        ticks(5);
+        assertEquals(Collections.singletonList("open"), failing.calls);
+        assertEquals(BenchRun.Phase.OPENING, run.phase());
     }
 
     private void toMeasuring() {

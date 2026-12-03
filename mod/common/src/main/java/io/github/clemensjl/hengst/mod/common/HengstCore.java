@@ -751,6 +751,11 @@ public final class HengstCore {
     public BenchRun benchForTest() {
         return bench;
     }
+
+    /** Test access only, not for adapters or features: removes the measuring run (the HUD is drawn again). */
+    public void detachBenchForTest() {
+        bench = null;
+    }
     // Test access only: adapters and features must not use these. They are public because the adapters' in-game tests
     // live in other packages.
 

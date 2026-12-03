@@ -77,8 +77,10 @@ public final class BenchRun {
                     enterWorld(now);
                 } else if (control.titleScreenShown()) {
                     log.accept("Hengst bench: opening world " + config.world());
-                    control.openOrCreateWorld(config.world(), config.seed());
+                    // First: if opening throws, the core logs it once and the load timeout ends the run (no retry
+                    // every tick).
                     phase = Phase.OPENING;
+                    control.openOrCreateWorld(config.world(), config.seed());
                 } else {
                     checkLoadTimeout(now);
                 }
@@ -142,14 +144,14 @@ public final class BenchRun {
         turn();
     }
 
-    /** The yaw after this tick: a fixed angle per tick from 0, kept in [0, 360). Allocation free. */
+    /**
+     * The yaw after this tick: a fixed angle per tick from 0. Not wrapped to [0, 360): the game interpolates the
+     * camera between the previous and this tick's yaw, and a jump from 359.7 to 0 would sweep the view backwards for
+     * one frame (the game itself never wraps the player's yaw). Allocation free.
+     */
     private void turn() {
         turnTicks++;
-        double yaw = (degreesPerTick * turnTicks) % 360.0;
-        if (yaw < 0) {
-            yaw += 360.0;
-        }
-        control.setView((float) yaw, (float) config.pitch());
+        control.setView((float) (degreesPerTick * turnTicks), (float) config.pitch());
     }
 
     /** Ends the run: statistics, result file, stop. {@code abort} is a problem that ended the run early, or null. */
