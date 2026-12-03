@@ -175,7 +175,8 @@ Priorität: **M** = MVP (v0.1), **1** = v1.0, **S** = später.
 - Alle Downloads mit Hash-Prüfung. Mods nur von Modrinth/CurseForge/Maven-Quellen der Loader.
 - Malware-Lage: 2023 gab es den "fractureiser"-Wurm über CurseForge-Mods. Gegenmaßnahme: Hash-Abgleich mit Plattformdaten, Warnung bei Mods ohne Plattform-Herkunft, optionaler Scan-Hinweis.
 - Keine Telemetrie. Absturzberichte nur manuell.
-- CurseForge-API-Key wird nicht im Klartext ins Repo gelegt (Build-Secret in GitHub Actions); Forks müssen eigenen Key beantragen.
+- CurseForge-API-Key wird nicht im Klartext ins Repo gelegt (Build-Secret in GitHub Actions); Forks müssen eigenen Key beantragen. Ein Build ohne Key bietet nur Modrinth an und sagt das in der Ansicht „Inhalte“.
+- Inhalte (seit Phase 5): Der `.mrpack`-Import zeigt vor dem Installieren eine Warnung, wenn das Pack Mod-Dateien ohne Plattform-Herkunft mitbringt (Mods in seinen Overrides). Grenzen der Downloads und des Imports siehe 11, Stand Phase 5.
 
 ### Spielausgabe und Schwärzung (Phase 4)
 
@@ -240,9 +241,9 @@ Stand 21.11.2026: Phase 3 (Loader) umgesetzt: `hengst launch --loader` und `heng
 - Rest von Task 22 Teil 2: das Infobereich-Symbol selbst, sein Menü, wie Windows es zeichnet, und „Beenden“ ohne laufendes Spiel (die E2E-Tests rufen dieselben Handler über die Anfragedatei auf); Schließen genau im Moment des Festschreibens eines Starts (Zeitfenster zu kurz für einen Handgriff); Darstellung bei 125 % Skalierung, Zoom 150 % und unter 880 CSS-Pixeln (Zoom-Tasten erreichen die WebView2 über agentfenster nicht, die Mindestgröße 960 × 600 liegt über der Schmal-Grenze); Tastensperre (F5, Strg+R, F12 …) im Release-Build; Titelleiste im Systemdesign; Schwärzung mit einem echten Microsoft-Token.
 - Beim Projektinhaber: Redirect-URI `http://localhost` unter "Mobile and desktop applications" in der Azure-App eintragen; Mojang-Freigabe der App-ID (bis dahin ist keine echte Anmeldung geprüft); endgültiges Logo statt des Platzhalters `apps/desktop/brand/mark.svg`; Code-Signing (nicht in Phase 4, ungesignierte Builds lösen SmartScreen-Warnungen aus, siehe 12); Entscheidung über Push und Merge der Phase-Branches; Papierkorb-Sonderfälle (Netzlaufwerk, FAT32, Richtlinien) an Testvolumes.
 
-### Stand Phase 5 (29.11.2026, Zwischenstand)
+### Stand Phase 5 (03.12.2026)
 
-Nicht der Endstand: Die Prüfungen mit echten Fenstern und echten Diensten (Block W des Plans) fehlen noch und werden hier nachgetragen. Die Version bleibt 0.1.0, es gibt kein Release.
+Version 0.2.0 (Desktop-App und Rust-Crates; der Begleitmod bleibt unverändert). Kein Release und kein Tag.
 
 **Umgesetzt** (Kern `crates/hengst-core`, Desktop-App `apps/desktop`):
 
@@ -255,12 +256,33 @@ Nicht der Endstand: Die Prüfungen mit echten Fenstern und echten Diensten (Bloc
 - Dateisperre für `accounts.json` zwischen Desktop-App und CLI (siehe 8).
 - Hinweise des Kerns im Fortschrittsfeld sind jetzt Übersetzungsschlüssel und erscheinen in der Sprache der Oberfläche; die CLI druckt weiter Englisch.
 
-**Wie geprüft bisher:**
+**Wie geprüft:**
 
-- Nur automatisch: Unit- und Integrationstests des Kerns und der App gegen gemockte Server (Modrinth, CurseForge, Mojang und Loader-Dienste über `hengst-mock` und wiremock), 931 Frontend-Tests (Vitest), Clippy und Formatprüfung.
-- Noch nicht: die E2E-Specs gegen die echte App (`content.e2e.ts`, `pack.e2e.ts` sind geschrieben, aber nicht gelaufen), echtes Modrinth und echtes CurseForge, ein echter Spielstart mit installierten Mods, Sicht- und Funktionsprüfung der neuen Ansichten am echten Fenster (hell und dunkel, Deutsch und Englisch, 960 × 600 und 1366 × 768).
+- Automatisch: Rust-Tests des Workspace (997 mit allen Features, 21 ignoriert; Dienste gemockt über `hengst-mock` und wiremock), 936 Frontend-Tests (Vitest), Clippy und Formatprüfung. Das sind Tests gegen Mocks.
+- E2E über WebDriver gegen die echte App mit `hengst-mock` (auf dem normalen Desktop des freigegebenen Rechners, eigene Temp-Daten): alle 13 Spec-Dateien (die elf der Phase 4 plus `content.e2e.ts` und `pack.e2e.ts`) mit 49 Tests liefen auf dem Endstand der Phase dreimal hintereinander grün, je etwa 2 min 20 s. Der erste Lauf der neuen Specs fand zwei Produktfehler (siehe unten), die übrigen Fehler lagen in Specs und Testhilfen.
+- Echt gegen Modrinth (03.12.2026, Debug-Build mit `dev-offline`, Entwicklungskonto, eigener Datenordner, Ton aus, unsichtbarer Agent-Desktop), Instanz Fabric 1.21.11 mit Fabric Loader 0.20.1:
+  - Suche in „Inhalte“ > „Entdecken“ mit echten Treffern, „Mehr laden“ („20 von 137 angezeigt“ für „mod menu“).
+  - Installationsplan für Mod Menu mit zwei Abhängigkeiten (Placeholder API, Fabric API), Dateien und Größen; Installieren legte die drei Dateien in `mods` ab, die Liste zeigte sie mit Herkunft „Modrinth“.
+  - Deaktivieren und Aktivieren (Datei wird zu `.jar.disabled` und zurück), Updates suchen („Alle Mods sind aktuell.“).
+  - Spielstart mit den Mods: Fabric lud 50 Mods samt Mod Menu, Placeholder API und Fabric API, Texturen geladen, kein Crash-Report, sauber beendet.
+  - `.mrpack`-Import von Fabulously Optimized 12.3.0 für 1.21.11: Auswahl im Windows-Dateidialog, Vorschau (Name, Pack-Version, Spielversion, Loader Fabric 0.19.3, 50 Dateien, 45,9 MB), neue Instanz mit 48 Mods, Spielstart mit 149 geladenen Mods ohne Crash-Report.
+  - Abbrechen direkt nach „Importieren“: Dialog zu, kein Instanzordner, keine halben Dateien.
+  - CurseForge ohne Key zeigt „CurseForge ist in diesem Build nicht verfügbar“.
+- Sicht am echten Fenster: „Installiert“ mit 500 Mods (davon ein Titel aus 200 Zeichen) bei 1366 × 768 Deutsch hell und 960 × 600 Englisch dunkel, Installationsplan bei 960 × 600 Englisch dunkel: nichts abgeschnitten, Spalten bleiben stehen, die Liste ist virtualisiert.
+- Gefundene und behobene Produktfehler: Entfernen lehnte jede einzelne Mod-Datei ab (die Papierkorb-Vorprüfung konnte nur Ordner messen); die Logansicht blieb nach dem Wechsel des Laufs über dem Ende stehen; die Versionsauswahl im Installationsplan war leer; „Inhalte“ zeigte nach dem Import und Start eines Modpacks weiter die vorige Instanz (die Ansicht folgt jetzt der Auswahl der App, sobald sich diese ändert); von Hand hinzugefügte Mods zeigten ihren Dateinamen doppelt.
+
+**Nicht geprüft:**
+
+- Entfernen einer Mod in der echten App gegen echte Daten (nur der E2E-Test gegen den Mock).
+- Ein Forge- oder NeoForge-Modpack.
+- Der Warnbereich des Imports mit einem echten Pack (Fabulously Optimized bringt keine Dateien ohne Plattform-Herkunft mit; abgedeckt nur durch `pack.e2e.ts`).
+- CurseForge mit einem Key.
+- Tastaturreihenfolge, sichtbarer Fokus und Live-Regionen von Hand; Scrollen der Liste mit 500 Mods von Hand.
+- Ein Update von Anfang bis Ende gegen echte Daten (nur Updates suchen, ohne Treffer).
 
 **Bekannte Grenzen:**
+
+- Abhängigkeiten werden mit ihrem Versionsnamen statt mit dem Projekttitel benannt (etwa „2.8.2+1.21.10“ für Placeholder API), im Installationsplan und in der Liste.
 
 - Weiterleitungen eines Downloads werden nur für die erste URL gegen die erlaubten Hosts geprüft; der Hash legt den Inhalt fest.
 - Updates prüfen nicht, ob die gefundene Version neuer ist als die installierte.
