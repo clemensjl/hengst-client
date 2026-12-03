@@ -1,7 +1,7 @@
 {
  "format": 1,
  "inputs": {
-  "cargoLock": "642b4b0dad0cb534c32cba91dd1a9c8d539e61dfa1ad8afdbb28cfeb045137e6",
+  "cargoLock": "75a53431ae67ccb95fe173e18e7bc6b4b697f9f52e0a6893405afc9912af6d1a",
   "pnpmLock": "1fb525d7fcda8e4998881bd1bf545f3c9bef6c964fdf140b411161064632684a",
   "aboutToml": "5c804541bd7b591500b8f651103af99041bd1865064785c9f099be60b66b9573",
   "generator": "10285b6244a6b1c6dab893adfb142551a461f74ee3fb8379e8362cc628f7428f"
