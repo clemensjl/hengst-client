@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import io.github.clemensjl.hengst.mod.common.AdapterGuard;
 import io.github.clemensjl.hengst.mod.common.FeatureCatalog;
 import io.github.clemensjl.hengst.mod.common.HengstCore;
+import io.github.clemensjl.hengst.mod.common.bench.BenchRun;
 import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
@@ -79,6 +80,10 @@ public final class HengstLegacyMod implements ClientModInitializer {
             return;
         }
         ENABLED = true;
+        // Measuring mode only with -Dhengst.bench: without it no control object exists and the core returns at once.
+        if (BenchRun.ACTIVE) {
+            core.attachBench(new LegacyBenchControl());
+        }
     }
 
     /**
