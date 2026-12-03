@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { initI18n } from "@/i18n";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import { useApp } from "@/stores/app";
-import { contentBackend, err, hit, instance, item, version } from "@/test/contentBackend";
+import { contentBackend, err, fabric, hit, instance, item, version } from "@/test/contentBackend";
 import { watchAnnouncements } from "@/test/liveRegion";
 import { ContentView } from "./ContentView";
 import { useContent } from "./contentStore";
@@ -84,6 +84,46 @@ describe("ContentView states", () => {
     b.installed = [item("a.jar")];
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("list", { name: "Installed mods" })).toBeTruthy();
+  });
+
+  it("follows the app's selection when it changed while the view was away", async () => {
+    const b = show([fabric("old", { selected: true }), fabric("pack")]);
+    await screen.findByRole("heading", { name: "No mods yet" });
+    const trigger = () => document.querySelector('[data-slot="content-instance"]')!;
+    expect(trigger().textContent).toContain("old");
+    cleanup();
+    // An import selects the new instance, and it is played from the start page.
+    b.instances = [fabric("old"), fabric("pack", { selected: true })];
+    await act(() => useApp.getState().loadInstances());
+    render(
+      <TooltipProvider>
+        <ContentView />
+      </TooltipProvider>,
+    );
+    await waitFor(() => expect(trigger().textContent).toContain("pack"));
+    await waitFor(() => expect(b.of("content_list").at(-1)).toEqual({ instance: "pack" }));
+  });
+
+  it("a choice made in the view stays while the app's selection does not change", async () => {
+    show([fabric("first", { selected: true }), fabric("second")]);
+    await screen.findByRole("heading", { name: "No mods yet" });
+    const trigger = () => document.querySelector('[data-slot="content-instance"]')!;
+    fireEvent.click(trigger());
+    const second = await screen.findByRole("option", { name: "second" });
+    fireEvent.pointerDown(second);
+    fireEvent.mouseDown(second);
+    fireEvent.pointerUp(second);
+    fireEvent.mouseUp(second);
+    fireEvent.click(second);
+    await waitFor(() => expect(trigger().textContent).toContain("second"));
+    cleanup();
+    render(
+      <TooltipProvider>
+        <ContentView />
+      </TooltipProvider>,
+    );
+    await screen.findByRole("heading", { name: "No mods yet" });
+    expect(trigger().textContent).toContain("second");
   });
 
   it("shows the instance's game version and loader, fixed", async () => {

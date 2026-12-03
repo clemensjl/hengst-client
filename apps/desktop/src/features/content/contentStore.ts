@@ -67,6 +67,11 @@ const NO_UPDATES: Updates = { status: "idle", candidates: [], error: null };
 interface ContentState {
   /** The instance the view is about; `null` until the view picked one. */
   instance: string | null;
+  /**
+   * The instance picked in this view's switcher and the app's selection at that moment: the pick
+   * holds only while that selection does (an import or another instance played moves it).
+   */
+  picked: { id: string; under: string | null } | null;
   tab: Tab;
   installed: Resource<InstalledItemDto[]>;
   /** The search text after the debounce. */
@@ -84,6 +89,7 @@ interface ContentState {
   /** Files whose switch is on its way. */
   toggling: string[];
   setInstance: (id: string | null) => void;
+  pick: (id: string, under: string | null) => void;
   setTab: (tab: Tab) => void;
   setText: (text: string) => void;
   setCategory: (category: string | null) => void;
@@ -117,6 +123,7 @@ const keyOf = (s: Pick<ContentState, "instance" | "platform" | "text" | "categor
 
 export const useContent = create<ContentState>()((set, get) => ({
   instance: null,
+  picked: null,
   tab: "installed",
   installed: { status: "idle" },
   text: "",
@@ -142,6 +149,10 @@ export const useContent = create<ContentState>()((set, get) => ({
       actionError: null,
       category: null,
     });
+  },
+  pick: (id, under) => {
+    set({ picked: { id, under } });
+    get().setInstance(id);
   },
   setTab: (tab) => set({ tab }),
   setText: (text) => set({ text }),

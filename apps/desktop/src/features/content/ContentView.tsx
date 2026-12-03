@@ -31,6 +31,8 @@ export function ContentView() {
   const setView = useApp((s) => s.setView);
   const chosen = useContent((s) => s.instance);
   const setInstance = useContent((s) => s.setInstance);
+  const picked = useContent((s) => s.picked);
+  const pick = useContent((s) => s.pick);
   const tab = useContent((s) => s.tab);
   const setTab = useContent((s) => s.setTab);
   const loadInstalled = useContent((s) => s.loadInstalled);
@@ -42,10 +44,12 @@ export function ContentView() {
 
   const list = instances.data;
   const readable = (list ?? []).filter((i) => i.status === "ready");
-  // The instance the view is about: the chosen one while it exists, else the app's selection.
+  const selected = list ? effectiveSelection(list) : null;
+  // The instance the view is about: the one picked here while it exists and the app's selection
+  // has not moved since, else the app's selection.
   const current =
-    readable.find((i) => i.id === chosen) ??
-    readable.find((i) => i.id === (list ? effectiveSelection(list) : null)) ??
+    (picked?.under === selected ? readable.find((i) => i.id === picked?.id) : undefined) ??
+    readable.find((i) => i.id === selected) ??
     null;
   useEffect(() => {
     if (list) setInstance(current?.id ?? null);
@@ -100,7 +104,7 @@ export function ContentView() {
           <Select<string>
             items={readable.map((i) => ({ value: i.id, label: isolate(i.name) }))}
             value={current.id}
-            onValueChange={(v) => v && setInstance(v)}
+            onValueChange={(v) => v && pick(v, selected)}
           >
             <SelectTrigger
               aria-labelledby={ids.instance}
