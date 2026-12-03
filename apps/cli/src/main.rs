@@ -7,7 +7,12 @@ use hengst_core::auth::store::KeyringSecretStore;
 use hengst_core::auth::store::MemorySecretStore;
 use hengst_core::auth::store::{load_accounts_file, AccountStore};
 use hengst_core::auth::{client_id, unix_now, AuthEndpoints, MicrosoftAuth};
+use hengst_core::content::curseforge::{curseforge_key, CurseForge};
+use hengst_core::content::install::install;
+use hengst_core::content::modrinth::Modrinth;
+use hengst_core::content::ContentEndpoints;
 use hengst_core::download::http_client;
+use hengst_core::instances::load;
 use hengst_core::launch::{
     ensure_launch_allowed, prepare_with_progress, resolve, run, Endpoints, LaunchOptions,
     Resolution, DEV_OFFLINE,
@@ -18,8 +23,12 @@ use hengst_core::loaders::{
 };
 use hengst_core::manifest::{fetch_manifest, VersionKind, MANIFEST_URL};
 use hengst_core::paths::Paths;
+use hengst_core::perf::apply::{record, resolve as resolve_profile, SkipReason, Skipped};
+use hengst_core::perf::profiles::{Catalog, ProfileId};
+use hengst_core::process::CancelFlag;
 use hengst_core::process::SystemRunner;
 use hengst_core::progress::{Progress, Transfer};
+use std::io::BufRead;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -102,6 +111,31 @@ enum Cmd {
     Logout {
         /// Account name or UUID
         name: String,
+    },
+    /// Performance profiles: list them, or install one into an instance
+    Profile {
+        #[command(subcommand)]
+        action: ProfileCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Show which mods each profile has for an instance, and the profile last applied
+    List {
+        /// Instance id (its folder name)
+        instance: String,
+    },
+    /// Install the mods of a profile into an instance. Only adds: installed mods stay as they are.
+    Apply {
+        /// Instance id (its folder name)
+        instance: String,
+        /// vanilla, balanced or max-fps
+        #[arg(value_parser = ProfileId::from_str)]
+        profile: ProfileId,
+        /// Install without asking
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -430,8 +464,179 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             let a = open_store(&paths)?.remove(&name)?;
             println!("Removed {}", printable(&a.name));
         }
+        Cmd::Profile {
+            action: ProfileCmd::List { instance },
+        } => profile_list(&paths, &instance).await?,
+        Cmd::Profile {
+            action:
+                ProfileCmd::Apply {
+                    instance,
+                    profile,
+                    yes,
+                },
+        } => profile_apply(&paths, &instance, profile, yes).await?,
     }
     Ok(())
+}
+
+/// The slots of each profile for the instance's game version and loader, and the profile last
+/// applied. Fetches only the version manifest.
+async fn profile_list(paths: &Paths, id: &str) -> anyhow::Result<()> {
+    let instance = load(paths, id)?;
+    let catalog = Catalog::shipped()?;
+    let manifest = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
+    let range = instance
+        .config
+        .loader
+        .as_ref()
+        .and_then(|l| catalog.range_for(&manifest, &instance.config.game, l.kind));
+    for profile in ProfileId::ALL {
+        let mods = match (profile, range) {
+            (ProfileId::Vanilla, _) => "no mods".to_string(),
+            (_, None) => "not available for this instance".to_string(),
+            (_, Some(range)) => catalog
+                .slots(range, profile)
+                .iter()
+                .map(|slot| {
+                    slot.iter()
+                        .map(|key| catalog.project(key).map_or(key.as_str(), |p| &p.title))
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        println!("{}", printable(&format!("{:<9} {mods}", profile.slug())));
+    }
+    if let Some(applied) = &instance.config.profile {
+        println!(
+            "{}",
+            printable(&format!(
+                "Applied: {} (profile data {})",
+                applied.id, applied.revision
+            ))
+        );
+        for s in &applied.skipped {
+            println!("{}", skipped_line(s));
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the profile, shows the plan and what is left out, asks (unless `yes`), installs each
+/// plan through the normal content install, then records the profile in `instance.json`.
+async fn profile_apply(
+    paths: &Paths,
+    id: &str,
+    profile: ProfileId,
+    yes: bool,
+) -> anyhow::Result<()> {
+    let catalog = Catalog::shipped()?;
+    let manifest = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
+    let endpoints = ContentEndpoints::default();
+    let modrinth = Modrinth::new(http_client(), endpoints.modrinth);
+    let curseforge = CurseForge::new(endpoints.curseforge, curseforge_key());
+    let r = resolve_profile(
+        paths,
+        id,
+        catalog,
+        &manifest,
+        profile,
+        &modrinth,
+        curseforge.is_available().then_some(&curseforge),
+    )
+    .await?;
+    let files: Vec<_> = r.plans.iter().flat_map(|p| &p.files).collect();
+    for f in &files {
+        let role = if f.explicit { "" } else { " (dependency)" };
+        println!(
+            "{}",
+            printable(&format!(
+                "  install {} {}{role}, {}",
+                f.title,
+                f.version.file.file_name,
+                megabytes(f.version.file.size)
+            ))
+        );
+    }
+    for s in &r.skipped {
+        println!("{}", skipped_line(s));
+    }
+    if !files.is_empty() && !yes {
+        let total: u64 = r.plans.iter().map(|p| p.total_bytes()).sum();
+        eprint!(
+            "Install {} files ({})? [y/N] ",
+            files.len(),
+            megabytes(total)
+        );
+        if !confirmed(&mut std::io::stdin().lock()) {
+            println!("Nothing installed.");
+            return Ok(());
+        }
+    }
+    let sink: hengst_core::progress::ProgressSink = Arc::new(|event: Progress| {
+        if let Some(line) = progress_line(&event) {
+            eprintln!("{}", printable(&line));
+        }
+    });
+    // A profile only adds files: nothing is ever replaced, so nothing goes to the Recycle Bin.
+    let no_trash = |path: &std::path::Path| -> hengst_core::Result<()> {
+        Err(hengst_core::Error::Io(std::io::Error::other(format!(
+            "{} would be replaced; the command line never replaces mods",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ))))
+    };
+    let cancel = CancelFlag::new();
+    for plan in &r.plans {
+        install(
+            paths,
+            plan,
+            &http_client(),
+            &no_trash,
+            sink.clone(),
+            &cancel,
+            unix_now(),
+        )
+        .await?;
+    }
+    record(
+        paths,
+        id,
+        profile,
+        catalog.revision(),
+        r.skipped,
+        unix_now(),
+    )?;
+    println!(
+        "{}",
+        printable(&format!("Applied profile {profile} to {id}"))
+    );
+    Ok(())
+}
+
+/// Whether the answer read from `input` is yes (`y` or `yes`, any case). No answer is no.
+fn confirmed(input: &mut impl BufRead) -> bool {
+    let mut line = String::new();
+    if input.read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// One line per slot that is not installed, `printable`.
+fn skipped_line(s: &Skipped) -> String {
+    let why = match &s.reason {
+        SkipReason::NotAvailable => "no version for this game version and loader".to_string(),
+        SkipReason::Conflict { with } => format!("conflicts with {with}"),
+        SkipReason::Installed => "already installed".to_string(),
+        SkipReason::Blocked => "its author allows downloads on CurseForge only".to_string(),
+    };
+    printable(&format!("  skipped {}: {why}", s.title))
+}
+
+/// 1572864 -> "1.5 MB".
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
 }
 
 /// 3402 -> "3,402".
@@ -602,6 +807,75 @@ mod tests {
             .as_deref(),
             Some("another install of Forge for Minecraft 1.20.1 is running; waiting for it to finish")
         );
+    }
+
+    #[test]
+    fn profile_commands_parse() {
+        let cli = Cli::try_parse_from([
+            "hengst",
+            "profile",
+            "apply",
+            "1.21.11-fabric",
+            "max-fps",
+            "--yes",
+        ])
+        .unwrap();
+        match cli.cmd {
+            Cmd::Profile {
+                action:
+                    ProfileCmd::Apply {
+                        instance,
+                        profile,
+                        yes,
+                    },
+            } => {
+                assert_eq!(instance, "1.21.11-fabric");
+                assert_eq!(profile, ProfileId::MaxFps);
+                assert!(yes);
+            }
+            _ => panic!("not profile apply"),
+        }
+        assert!(Cli::try_parse_from(["hengst", "profile", "apply", "x", "ultra"]).is_err());
+        assert!(Cli::try_parse_from(["hengst", "profile", "list", "x"]).is_ok());
+    }
+
+    #[test]
+    fn profile_apply_without_yes_installs_nothing() {
+        // Only an explicit yes installs; no answer (end of input) and anything else do not.
+        for no in ["", "\n", "n\n", "no\n", "nein\n", "yess\n", "y es\n"] {
+            assert!(!confirmed(&mut no.as_bytes()), "{no:?}");
+        }
+        for yes in ["y\n", "Y\r\n", " yes \n", "YES"] {
+            assert!(confirmed(&mut yes.as_bytes()), "{yes:?}");
+        }
+    }
+
+    #[test]
+    fn profile_lines_are_plain_text() {
+        let s = |reason| Skipped {
+            slot: "sodium".into(),
+            title: "Sodium".into(),
+            reason,
+        };
+        assert_eq!(
+            skipped_line(&s(SkipReason::Conflict {
+                with: "Opti\u{1b}[31mFine.jar".into()
+            })),
+            "  skipped Sodium: conflicts with Opti\u{fffd}[31mFine.jar"
+        );
+        assert_eq!(
+            skipped_line(&s(SkipReason::NotAvailable)),
+            "  skipped Sodium: no version for this game version and loader"
+        );
+        assert_eq!(
+            skipped_line(&s(SkipReason::Installed)),
+            "  skipped Sodium: already installed"
+        );
+        assert_eq!(
+            skipped_line(&s(SkipReason::Blocked)),
+            "  skipped Sodium: its author allows downloads on CurseForge only"
+        );
+        assert_eq!(megabytes(1_572_864), "1.5 MB");
     }
 
     #[test]
