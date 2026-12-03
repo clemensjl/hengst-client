@@ -477,6 +477,123 @@ async fn curseforge_is_tried_only_with_key_and_id() {
 }
 
 #[tokio::test]
+async fn a_project_is_planned_once_across_slots_and_platforms() {
+    // The same project in two slots: looked up and planned once, nothing reported as left out.
+    let mut v = catalog_json();
+    v["ranges"][0]["profiles"]["balanced"] = json!([["lithium"], ["krypton"], ["lithium"]]);
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let r = e
+        .resolve(
+            &Catalog::from_json(&v.to_string()).unwrap(),
+            ProfileId::Balanced,
+        )
+        .await
+        .unwrap();
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert_eq!(
+        files(&r.plans[0]),
+        [("LITHIUM1", "Lithium", true), ("KRYPTON1", "Krypton", true)]
+    );
+    let asked = requested(&e.server).await;
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|p| p.as_str() == "/v2/project/LITHIUM1/version")
+            .count(),
+        1
+    );
+
+    // A slot taken from CurseForge whose project the Modrinth plan brings in already (as a
+    // dependency): it is not planned a second time from the other platform.
+    let mut v = catalog_json();
+    v["projects"]["fabricapi"] =
+        json!({ "title": "Fabric API", "modrinth": "FABRICAP", "curseforge": 777 });
+    v["ranges"][0]["profiles"]["balanced"] = json!([["fabricapi"], ["entityculling"]]);
+    let catalog = Catalog::from_json(&v.to_string()).unwrap();
+    let e = Env::fabric().await;
+    // Modrinth lists nothing for Fabric API on the first look, its version on the second.
+    Mock::given(method("GET"))
+        .and(path("/v2/project/FABRICAP/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&e.server)
+        .await;
+    e.serve(&[], &[]).await;
+    let cf_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/mods/777"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "id": 777, "name": "Fabric API", "slug": "fabric-api", "allowModDistribution": true
+        }})))
+        .mount(&cf_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/mods/777/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{
+            "id": 7770, "modId": 777, "displayName": "Fabric API (CF)",
+            "fileName": "fabric-api-cf.jar", "fileDate": "2025-11-01T00:00:00.000Z",
+            "fileLength": 100, "downloadUrl": "https://edge.forgecdn.net/files/777/fabric-api-cf.jar",
+            "hashes": [{ "value": "9".repeat(40), "algo": 1 }],
+            "dependencies": [], "gameVersions": ["1.21.11", "Fabric"], "releaseType": 1
+        }]})))
+        .mount(&cf_server)
+        .await;
+    let cf = CurseForge::new(cf_server.uri(), Some(Secret::new("test-key")));
+    let r = resolve(
+        &e.paths,
+        &e.id,
+        &catalog,
+        &manifest(),
+        ProfileId::Balanced,
+        &e.modrinth(),
+        Some(&cf),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.plans.len(), 1, "{:?}", r.plans);
+    assert_eq!(
+        files(&r.plans[0]),
+        [
+            ("ENTITYC1", "Entity Culling", true),
+            ("FABRICAP", "Fabric API 0.140", false)
+        ]
+    );
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+}
+
+#[tokio::test]
+async fn an_answer_for_another_project_is_not_taken() {
+    let e = Env::fabric().await;
+    // Asked for Lithium's versions, the answer holds a version of another project only.
+    let mut other = variant(
+        &e,
+        "LITHIUM1",
+        "EVILv001",
+        "release",
+        "2025-12-01T00:00:00Z",
+    );
+    other["project_id"] = "EVILPROJ".into();
+    Mock::given(method("GET"))
+        .and(path("/v2/project/LITHIUM1/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([other])))
+        .with_priority(1)
+        .mount(&e.server)
+        .await;
+    e.serve(&[], &[]).await;
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [skipped("lithium", "Lithium", SkipReason::NotAvailable)]
+    );
+    assert!(r.plans[0]
+        .files
+        .iter()
+        .all(|f| f.version.project_id != "EVILPROJ"));
+}
+
+#[tokio::test]
 async fn installed_project_is_skipped_not_replaced() {
     let e = Env::fabric().await;
     e.serve(&[], &[]).await;

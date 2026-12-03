@@ -567,17 +567,10 @@ async fn profile_apply(
     for s in &r.skipped {
         println!("{}", skipped_line(s));
     }
-    if !files.is_empty() && !yes {
-        let total: u64 = r.plans.iter().map(|p| p.total_bytes()).sum();
-        eprint!(
-            "Install {} files ({})? [y/N] ",
-            files.len(),
-            megabytes(total)
-        );
-        if !confirmed(&mut std::io::stdin().lock()) {
-            println!("Nothing installed.");
-            return Ok(());
-        }
+    let total: u64 = r.plans.iter().map(|p| p.total_bytes()).sum();
+    if !go_ahead(files.len(), total, yes, &mut std::io::stdin().lock()) {
+        println!("Nothing installed.");
+        return Ok(());
     }
     let sink: hengst_core::progress::ProgressSink = Arc::new(|event: Progress| {
         if let Some(line) = progress_line(&event) {
@@ -592,8 +585,9 @@ async fn profile_apply(
         ))))
     };
     let cancel = CancelFlag::new();
+    let mut installed = 0;
     for plan in &r.plans {
-        install(
+        let done = install(
             paths,
             plan,
             &http_client(),
@@ -602,7 +596,15 @@ async fn profile_apply(
             &cancel,
             unix_now(),
         )
-        .await?;
+        .await;
+        match done {
+            Ok(_) => installed += plan.files.len(),
+            // An earlier plan stays installed (and in the book); say so instead of only failing.
+            Err(e) if installed > 0 => {
+                return Err(anyhow::Error::from(e).context(partial_failure(installed, files.len())))
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
     record(
         paths,
@@ -617,6 +619,28 @@ async fn profile_apply(
         printable(&format!("Applied profile {profile} to {id}"))
     );
     Ok(())
+}
+
+/// Whether to go on: with `yes`, or after a yes read from `input`. Asked also when nothing is to
+/// be installed, as the profile is then still written into `instance.json`.
+fn go_ahead(files: usize, total: u64, yes: bool, input: &mut impl BufRead) -> bool {
+    if yes {
+        return true;
+    }
+    if files == 0 {
+        eprint!("Nothing to install. Record the profile for this instance? [y/N] ");
+    } else {
+        eprint!("Install {files} files ({})? [y/N] ", megabytes(total));
+    }
+    confirmed(input)
+}
+
+/// The context of an error in a later plan, after earlier plans were installed.
+fn partial_failure(installed: usize, planned: usize) -> String {
+    format!(
+        "installed {installed} of {planned} files before the error; the profile was not recorded. \
+         Run the command again to install the rest: installed mods are skipped"
+    )
 }
 
 /// Whether the answer read from `input` is yes (`y` or `yes`, any case). No answer is no.
@@ -890,6 +914,35 @@ mod tests {
             "  skipped Sodium: its author allows downloads on CurseForge only"
         );
         assert_eq!(megabytes(1_572_864), "1.5 MB");
+    }
+
+    #[test]
+    fn nothing_is_written_without_a_yes_even_for_an_empty_plan() {
+        // An empty plan (Vanilla, or every slot left out) still writes `instance.json`: it asks.
+        for (files, answer, expected) in [
+            (0, "", false),
+            (0, "n\n", false),
+            (0, "y\n", true),
+            (3, "", false),
+            (3, "yes\n", true),
+        ] {
+            assert_eq!(
+                go_ahead(files, 1024, false, &mut answer.as_bytes()),
+                expected,
+                "{files} {answer:?}"
+            );
+        }
+        assert!(go_ahead(0, 0, true, &mut "".as_bytes()));
+        assert!(go_ahead(3, 0, true, &mut "n\n".as_bytes()));
+    }
+
+    #[test]
+    fn a_later_plan_that_fails_says_what_was_installed() {
+        assert_eq!(
+            partial_failure(4, 5),
+            "installed 4 of 5 files before the error; the profile was not recorded. \
+             Run the command again to install the rest: installed mods are skipped"
+        );
     }
 
     #[test]

@@ -208,7 +208,12 @@ pub async fn plan_many<P: ContentProvider>(
                     // Also a pinned version is taken only from the versions the provider lists
                     // for the instance's game version and loader.
                     spend(&mut requests)?;
-                    let fitting = provider.versions(&project, &game, loader).await?;
+                    let fitting = provider
+                        .versions(&project, &game, loader)
+                        .await?
+                        .into_iter()
+                        // An answer for another project is never taken in its place.
+                        .filter(|c| c.project_id == project);
                     let resolved = match &dep.version_id {
                         Some(vid) => fitting.into_iter().find(|c| &c.id == vid),
                         None => fitting.into_iter().next(),

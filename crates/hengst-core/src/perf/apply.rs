@@ -152,7 +152,8 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
 
     let mut chosen: Vec<&str> = Vec::new();
     let mut modrinth_roots: Vec<(ContentVersion, String)> = Vec::new();
-    let mut curseforge_roots: Vec<(ContentVersion, String)> = Vec::new();
+    // With the catalogue key, to compare against the Modrinth plan.
+    let mut curseforge_roots: Vec<(&str, ContentVersion, String)> = Vec::new();
     let mut skipped = Vec::new();
     let mut prereleases = Vec::new();
     for slot in slots {
@@ -164,6 +165,10 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
         };
         if let Some(key) = slot.iter().find(|k| in_book(k).is_some()) {
             skipped.push(skip(title(key), SkipReason::Installed));
+            continue;
+        }
+        // An earlier slot chose this project already: it is planned once, from one platform.
+        if slot.iter().any(|k| chosen.contains(&k.as_str())) {
             continue;
         }
         let (key, version) = match pick(catalog, slot, &game, loader, modrinth, curseforge).await? {
@@ -192,7 +197,7 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
         }
         // `pick` asks only these two; `plan_many` refuses a version of another provider anyway.
         if version.provider == Provider::CurseForge {
-            curseforge_roots.push((*version, title(key)));
+            curseforge_roots.push((key, *version, title(key)));
         } else {
             modrinth_roots.push((*version, title(key)));
         }
@@ -200,10 +205,21 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
 
     let mut plans = Vec::new();
     if !modrinth_roots.is_empty() {
-        plans.push(plan_many(paths, id, modrinth, modrinth_roots).await?);
+        let plan = plan_many(paths, id, modrinth, modrinth_roots).await?;
+        // A CurseForge slot whose project the Modrinth plan brings in (as a dependency) is not
+        // planned a second time from the other platform.
+        curseforge_roots.retain(|(key, _, _)| {
+            let on_modrinth = catalog.project(key).and_then(|p| p.modrinth.as_deref());
+            !on_modrinth.is_some_and(|m| plan.files.iter().any(|f| f.version.project_id == m))
+        });
+        plans.push(plan);
     }
     if let (Some(cf), false) = (curseforge, curseforge_roots.is_empty()) {
-        plans.push(plan_many(paths, id, cf, curseforge_roots).await?);
+        let roots = curseforge_roots
+            .into_iter()
+            .map(|(_, v, t)| (v, t))
+            .collect();
+        plans.push(plan_many(paths, id, cf, roots).await?);
     }
     Ok(ProfileResolution {
         plans,

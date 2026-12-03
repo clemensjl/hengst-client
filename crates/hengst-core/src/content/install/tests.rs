@@ -958,6 +958,63 @@ async fn plan_many_checks_every_root() {
     assert!(plan_many(&s.paths, &s.id, &fake, roots).await.is_err());
 }
 
+#[tokio::test]
+async fn plan_many_refuses_roots_whose_names_differ_only_in_case() {
+    let s = Setup::new().await;
+    // Two roots.
+    let fake = Fake::new(vec![]);
+    let roots = vec![
+        (s.ver_file("a", "Mod.jar", vec![]), "A".to_string()),
+        (s.ver_file("b", "mod.JAR", vec![]), "B".to_string()),
+    ];
+    let err = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap_err();
+    assert!(matches!(err, Error::ContentFileExists { .. }), "{err}");
+    // A root and the dependency of another root.
+    let fake = Fake::new(vec![s.ver_file("dep", "\u{e9}.jar", vec![])]);
+    let roots = vec![
+        (s.ver("a", vec![req("dep")]), "A".to_string()),
+        (s.ver_file("b", "\u{c9}.jar", vec![]), "B".to_string()),
+    ];
+    let err = plan_many(&s.paths, &s.id, &fake, roots).await.unwrap_err();
+    assert!(matches!(err, Error::ContentFileExists { .. }), "{err}");
+}
+
+/// A provider that answers every version listing with the same versions, whatever was asked.
+struct Answers(Vec<ContentVersion>);
+
+impl ContentProvider for Answers {
+    fn provider(&self) -> Provider {
+        Provider::Modrinth
+    }
+    async fn search(&self, query: &SearchQuery) -> Result<SearchPage> {
+        Fake::new(Vec::new()).search(query).await
+    }
+    async fn versions(&self, _: &str, _: &str, _: LoaderKind) -> Result<Vec<ContentVersion>> {
+        Ok(self.0.clone())
+    }
+    async fn version(&self, version_id: &str) -> Result<ContentVersion> {
+        Err(Error::NoCompatibleVersion {
+            project: version_id.into(),
+        })
+    }
+    async fn categories(&self) -> Result<Vec<Category>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn plan_many_refuses_an_answer_for_another_project() {
+    let s = Setup::new().await;
+    // Asked for `api`, the platform answers with a version of `evil`.
+    let liar = Answers(vec![s.ver("evil", vec![])]);
+    let roots = vec![(s.ver("a", vec![req("api")]), "A".to_string())];
+    let err = plan_many(&s.paths, &s.id, &liar, roots).await.unwrap_err();
+    assert!(
+        matches!(&err, Error::NoCompatibleVersion { project } if project == "api"),
+        "{err}"
+    );
+}
+
 // Security review of tasks 1-3
 
 #[tokio::test]
