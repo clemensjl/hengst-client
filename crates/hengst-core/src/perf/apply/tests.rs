@@ -1,0 +1,645 @@
+use super::*;
+use crate::content::book::{Book, BOOK_FILE};
+use crate::content::curseforge::CurseForge;
+use crate::content::modrinth::Modrinth;
+use crate::download::http_client;
+use crate::instances::{create, InstanceLoader, NewInstance};
+use crate::manifest::{Latest, VersionEntry, VersionKind};
+use crate::secret::Secret;
+use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const VERSIONS: &str = include_str!("../../../tests/fixtures/modrinth/profile-versions.json");
+
+/// A catalogue for 1.20.5 to 1.21.11 on Fabric and Quilt, with the projects of the fixture.
+fn catalog_json() -> serde_json::Value {
+    json!({
+        "schema": 1,
+        "revision": "2026-12-03",
+        "projects": {
+            "sodium": { "title": "Sodium", "modrinth": "SODIUM01", "curseforge": null },
+            "embeddium": { "title": "Embeddium", "modrinth": "EMBEDD01", "curseforge": null },
+            "lithium": { "title": "Lithium", "modrinth": "LITHIUM1", "curseforge": null },
+            "starlight": { "title": "Starlight", "modrinth": "STARLIG1", "curseforge": null },
+            "scalablelux": { "title": "ScalableLux", "modrinth": "SCALABL1", "curseforge": null },
+            "phosphor": { "title": "Phosphor", "modrinth": "PHOSPHO1", "curseforge": null },
+            "entityculling": { "title": "Entity Culling", "modrinth": "ENTITYC1", "curseforge": null },
+            "moreculling": { "title": "More Culling", "modrinth": "MORECUL1", "curseforge": null },
+            "krypton": { "title": "Krypton", "modrinth": "KRYPTON1", "curseforge": null },
+            "cfonly": { "title": "CF Only", "modrinth": null, "curseforge": 555 },
+            "cfblocked": { "title": "CF Blocked", "modrinth": null, "curseforge": 556 }
+        },
+        "ranges": [{
+            "id": "1.20.5-1.21.11", "from": "1.20.5", "to": "1.21.11", "loaders": ["fabric", "quilt"],
+            "profiles": {
+                "balanced": [["sodium", "embeddium"], ["lithium"], ["starlight", "scalablelux"]],
+                "max-fps": [["sodium", "embeddium"], ["lithium"], ["starlight", "scalablelux"],
+                            ["entityculling"], ["moreculling"], ["krypton"]]
+            }
+        }],
+        "conflicts": [["sodium", "embeddium"], ["starlight", "scalablelux"], ["scalablelux", "phosphor"]],
+        "manualConflicts": [{ "project": "sodium", "fileNamePrefix": "optifine" }]
+    })
+}
+
+fn catalog() -> Catalog {
+    Catalog::from_json(&catalog_json().to_string()).unwrap()
+}
+
+fn manifest() -> VersionManifest {
+    let entry = |id: &str, time: &str| VersionEntry {
+        id: id.into(),
+        kind: VersionKind::Release,
+        url: format!("https://example.invalid/{id}.json"),
+        sha1: "0".repeat(40),
+        release_time: time.into(),
+    };
+    VersionManifest {
+        latest: Latest {
+            release: "1.21.11".into(),
+            snapshot: "1.21.11".into(),
+        },
+        versions: vec![
+            entry("1.21.11", "2025-12-09T12:00:00+00:00"),
+            entry("1.20.5", "2024-04-23T12:00:00+00:00"),
+            entry("1.8.9", "2015-12-03T12:00:00+00:00"),
+        ],
+    }
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    paths: Paths,
+    server: MockServer,
+    id: String,
+}
+
+impl Env {
+    async fn new(game: &str, loader: Option<LoaderKind>) -> Env {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().join("root"));
+        let inst = create(
+            &paths,
+            &NewInstance {
+                name: "Test".into(),
+                game: game.into(),
+                loader: loader.map(|kind| InstanceLoader {
+                    kind,
+                    version: None,
+                }),
+            },
+            0,
+        )
+        .unwrap();
+        Env {
+            _tmp: tmp,
+            paths,
+            server: MockServer::start().await,
+            id: inst.id,
+        }
+    }
+
+    async fn fabric() -> Env {
+        Env::new("1.21.11", Some(LoaderKind::Fabric)).await
+    }
+
+    fn modrinth(&self) -> Modrinth {
+        Modrinth::new(http_client(), self.server.uri())
+    }
+
+    /// Serves the version list of every fixture project; those in `empty` list nothing, those in
+    /// `gone` answer 404.
+    async fn serve(&self, empty: &[&str], gone: &[&str]) {
+        let text = VERSIONS.replace("{{BASE}}", &self.server.uri());
+        let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).unwrap();
+        for (project, list) in map {
+            let p = format!("/v2/project/{project}/version");
+            let answer = if gone.contains(&project.as_str()) {
+                ResponseTemplate::new(404)
+            } else if empty.contains(&project.as_str()) {
+                ResponseTemplate::new(200).set_body_json(json!([]))
+            } else {
+                ResponseTemplate::new(200).set_body_json(list)
+            };
+            Mock::given(method("GET"))
+                .and(path(p))
+                .respond_with(answer)
+                .mount(&self.server)
+                .await;
+        }
+    }
+
+    async fn resolve(&self, catalog: &Catalog, profile: ProfileId) -> Result<ProfileResolution> {
+        resolve(
+            &self.paths,
+            &self.id,
+            catalog,
+            &manifest(),
+            profile,
+            &self.modrinth(),
+            None::<&CurseForge>,
+        )
+        .await
+    }
+
+    fn dir(&self) -> std::path::PathBuf {
+        self.paths.instance(&self.id)
+    }
+
+    fn put_book(&self, entries: Vec<BookEntry>) {
+        let mut b = Book::default();
+        b.entries.extend(entries);
+        book::write(&self.dir(), &self.id, &b).unwrap();
+    }
+
+    fn instance_json(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.dir().join("instance.json")).unwrap()).unwrap()
+    }
+}
+
+/// Every request path a mock received, in order.
+async fn requested(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect()
+}
+
+fn entry(project: &str, title: &str, file: &str) -> BookEntry {
+    BookEntry {
+        provider: Provider::Modrinth,
+        project_id: project.into(),
+        version_id: format!("{project}-v"),
+        title: title.into(),
+        file_name: file.into(),
+        sha1: None,
+        sha512: None,
+        enabled: true,
+        explicit: true,
+        installed_at: 1,
+        requires: Vec::new(),
+    }
+}
+
+fn files(plan: &InstallPlan) -> Vec<(&str, &str, bool)> {
+    plan.files
+        .iter()
+        .map(|f| (f.version.project_id.as_str(), f.title.as_str(), f.explicit))
+        .collect()
+}
+
+fn skipped(slot: &str, title: &str, reason: SkipReason) -> Skipped {
+    Skipped {
+        slot: slot.into(),
+        title: title.into(),
+        reason,
+    }
+}
+
+#[tokio::test]
+async fn max_fps_resolves_every_slot_to_one_plan() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let r = e.resolve(&catalog(), ProfileId::MaxFps).await.unwrap();
+    assert_eq!(r.range.as_deref(), Some("1.20.5-1.21.11"));
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert_eq!(r.plans.len(), 1);
+    assert_eq!(r.plans[0].instance, e.id);
+    // Titles come from the catalogue; the shared dependency comes last, once.
+    assert_eq!(
+        files(&r.plans[0]),
+        [
+            ("SODIUM01", "Sodium", true),
+            ("LITHIUM1", "Lithium", true),
+            ("SCALABL1", "ScalableLux", true),
+            ("ENTITYC1", "Entity Culling", true),
+            ("MORECUL1", "More Culling", true),
+            ("KRYPTON1", "Krypton", true),
+            ("FABRICAP", "Fabric API 0.140", false),
+        ]
+    );
+    // Planning downloads nothing.
+    assert!(requested(&e.server)
+        .await
+        .iter()
+        .all(|p| p.starts_with("/v2/project/")));
+}
+
+#[tokio::test]
+async fn first_available_candidate_wins() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    let ids: Vec<&str> = r.plans[0]
+        .files
+        .iter()
+        .map(|f| f.version.project_id.as_str())
+        .collect();
+    // Sodium before Embeddium; Starlight has nothing for 1.21.11, so ScalableLux.
+    assert_eq!(ids, ["SODIUM01", "LITHIUM1", "SCALABL1"]);
+    let asked = requested(&e.server).await;
+    assert!(!asked.iter().any(|p| p.contains("EMBEDD01")), "{asked:?}");
+    assert!(asked.iter().any(|p| p.contains("STARLIG1")), "{asked:?}");
+}
+
+#[tokio::test]
+async fn missing_slot_is_skipped_with_a_reason() {
+    let e = Env::fabric().await;
+    // Krypton lists nothing for this game; Lithium's project is gone (404).
+    e.serve(&["KRYPTON1"], &["LITHIUM1"]).await;
+    let r = e.resolve(&catalog(), ProfileId::MaxFps).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [
+            skipped("lithium", "Lithium", SkipReason::NotAvailable),
+            skipped("krypton", "Krypton", SkipReason::NotAvailable),
+        ]
+    );
+    let ids: Vec<&str> = r.plans[0]
+        .files
+        .iter()
+        .map(|f| f.version.project_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["SODIUM01", "SCALABL1", "ENTITYC1", "MORECUL1", "FABRICAP"]
+    );
+    // A slot whose every candidate is missing names its first candidate.
+    let mut v = catalog_json();
+    v["ranges"][0]["profiles"]["balanced"][2] = json!(["starlight", "embeddium"]);
+    let e = Env::fabric().await;
+    e.serve(&["EMBEDD01"], &[]).await;
+    let r = e
+        .resolve(
+            &Catalog::from_json(&v.to_string()).unwrap(),
+            ProfileId::Balanced,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        r.skipped,
+        [skipped("starlight", "Starlight", SkipReason::NotAvailable)]
+    );
+}
+
+/// A CurseForge mock: project 555 with one file, project 556 whose author allows no third-party
+/// downloads.
+async fn curseforge_mock() -> MockServer {
+    let server = MockServer::start().await;
+    for (id, allow) in [(555u64, true), (556, false)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/mods/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+                "id": id, "name": format!("Mod {id}"), "slug": format!("mod-{id}"),
+                "allowModDistribution": allow
+            }})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/mods/{id}/files")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{
+                "id": id * 10, "modId": id, "displayName": format!("Mod {id} 1.0"),
+                "fileName": format!("mod-{id}-1.0.jar"), "fileDate": "2025-11-01T00:00:00.000Z",
+                "fileLength": 100, "downloadUrl": format!("https://edge.forgecdn.net/files/{id}/mod.jar"),
+                "hashes": [{ "value": "9".repeat(40), "algo": 1 }],
+                "dependencies": [], "gameVersions": ["1.21.11", "Fabric"]
+            }]})))
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+#[tokio::test]
+async fn curseforge_is_tried_only_with_key_and_id() {
+    let mut v = catalog_json();
+    v["ranges"][0]["profiles"]["balanced"] =
+        json!([["cfonly"], ["cfblocked"], ["lithium"], ["krypton"]]);
+    let catalog = Catalog::from_json(&v.to_string()).unwrap();
+    let e = Env::fabric().await;
+    // Krypton has no Modrinth version and no CurseForge id.
+    e.serve(&["KRYPTON1"], &[]).await;
+    let cf_server = curseforge_mock().await;
+
+    // Without a key (no client passed): CurseForge is never asked.
+    let r = e.resolve(&catalog, ProfileId::Balanced).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [
+            skipped("cfonly", "CF Only", SkipReason::NotAvailable),
+            skipped("cfblocked", "CF Blocked", SkipReason::NotAvailable),
+            skipped("krypton", "Krypton", SkipReason::NotAvailable),
+        ]
+    );
+    assert!(requested(&cf_server).await.is_empty());
+
+    // With a key: only the projects with a CurseForge id are asked; a blocked file is named.
+    let cf = CurseForge::new(cf_server.uri(), Some(Secret::new("test-key")));
+    let r = resolve(
+        &e.paths,
+        &e.id,
+        &catalog,
+        &manifest(),
+        ProfileId::Balanced,
+        &e.modrinth(),
+        Some(&cf),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        r.skipped,
+        [
+            skipped("cfblocked", "CF Blocked", SkipReason::Blocked),
+            skipped("krypton", "Krypton", SkipReason::NotAvailable),
+        ]
+    );
+    // Modrinth first, then CurseForge: two plans that run one after the other.
+    assert_eq!(r.plans.len(), 2);
+    assert_eq!(files(&r.plans[0]), [("LITHIUM1", "Lithium", true)]);
+    assert_eq!(files(&r.plans[1]), [("555", "CF Only", true)]);
+    assert_eq!(r.plans[1].files[0].version.provider, Provider::CurseForge);
+    let asked = requested(&cf_server).await;
+    assert!(
+        asked
+            .iter()
+            .all(|p| p.contains("/555") || p.contains("/556")),
+        "{asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn installed_project_is_skipped_not_replaced() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    e.put_book(vec![
+        entry("LITHIUM1", "Lithium (installed)", "lithium-old.jar"),
+        // An installed alternative counts for its slot too.
+        entry("EMBEDD01", "Embeddium", "embeddium-old.jar"),
+    ]);
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [
+            skipped("sodium", "Embeddium", SkipReason::Installed),
+            skipped("lithium", "Lithium", SkipReason::Installed),
+        ]
+    );
+    let ids: Vec<&str> = r.plans[0]
+        .files
+        .iter()
+        .map(|f| f.version.project_id.as_str())
+        .collect();
+    assert_eq!(ids, ["SCALABL1"]);
+    // Their versions were not even looked up.
+    let asked = requested(&e.server).await;
+    assert!(!asked
+        .iter()
+        .any(|p| p.contains("LITHIUM1") || p.contains("SODIUM01")));
+}
+
+#[tokio::test]
+async fn conflict_with_book_entry_skips_the_slot() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    e.put_book(vec![entry("PHOSPHO1", "Phosphor", "phosphor.jar")]);
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [skipped(
+            "starlight",
+            "ScalableLux",
+            SkipReason::Conflict {
+                with: "Phosphor".into()
+            }
+        )]
+    );
+    let ids: Vec<&str> = r.plans[0]
+        .files
+        .iter()
+        .map(|f| f.version.project_id.as_str())
+        .collect();
+    assert_eq!(ids, ["SODIUM01", "LITHIUM1"]);
+
+    // Two slots of the same profile that conflict: the earlier one wins.
+    let mut v = catalog_json();
+    v["conflicts"] = json!([["lithium", "krypton"]]);
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let r = e
+        .resolve(
+            &Catalog::from_json(&v.to_string()).unwrap(),
+            ProfileId::MaxFps,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        r.skipped,
+        [skipped(
+            "krypton",
+            "Krypton",
+            SkipReason::Conflict {
+                with: "Lithium".into()
+            }
+        )]
+    );
+}
+
+#[tokio::test]
+async fn manual_optifine_file_skips_sodium() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let mods = e.dir().join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("OptiFine_1.21.11_HD_U_J7.jar"), b"x").unwrap();
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [skipped(
+            "sodium",
+            "Sodium",
+            SkipReason::Conflict {
+                with: "OptiFine_1.21.11_HD_U_J7.jar".into()
+            }
+        )]
+    );
+    // A disabled OptiFine is not loaded by the game: no conflict.
+    std::fs::rename(
+        mods.join("OptiFine_1.21.11_HD_U_J7.jar"),
+        mods.join("OptiFine_1.21.11_HD_U_J7.jar.disabled"),
+    )
+    .unwrap();
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    // The file added by hand is never touched.
+    assert!(mods.join("OptiFine_1.21.11_HD_U_J7.jar.disabled").is_file());
+}
+
+#[tokio::test]
+async fn shared_dependency_is_planned_once() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let r = e.resolve(&catalog(), ProfileId::MaxFps).await.unwrap();
+    let plan = &r.plans[0];
+    let api: Vec<_> = plan
+        .files
+        .iter()
+        .filter(|f| f.version.project_id == "FABRICAP")
+        .collect();
+    assert_eq!(api.len(), 1);
+    for f in plan
+        .files
+        .iter()
+        .filter(|f| ["ENTITYC1", "MORECUL1"].contains(&f.version.project_id.as_str()))
+    {
+        assert_eq!(f.requires, ["FABRICAP"]);
+    }
+    let asked = requested(&e.server).await;
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|p| p.as_str() == "/v2/project/FABRICAP/version")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn vanilla_profile_plans_nothing_and_is_recorded() {
+    let e = Env::fabric().await;
+    let r = e.resolve(&catalog(), ProfileId::Vanilla).await.unwrap();
+    assert!(r.plans.is_empty() && r.skipped.is_empty());
+    assert_eq!(r.range.as_deref(), Some("1.20.5-1.21.11"));
+    assert!(requested(&e.server).await.is_empty());
+    let inst = record(
+        &e.paths,
+        &e.id,
+        ProfileId::Vanilla,
+        "2026-12-03",
+        r.skipped,
+        42,
+    )
+    .unwrap();
+    assert_eq!(
+        inst.config.profile.as_deref(),
+        Some(&ProfileRecord {
+            id: ProfileId::Vanilla,
+            revision: "2026-12-03".into(),
+            applied_at: 42,
+            skipped: Vec::new(),
+        })
+    );
+    assert_eq!(
+        e.instance_json()["profile"],
+        json!({ "id": "vanilla", "revision": "2026-12-03", "appliedAt": 42, "skipped": [] })
+    );
+    // A vanilla instance can have Vanilla too; it has no range.
+    let v = Env::new("1.21.11", None).await;
+    let r = v.resolve(&catalog(), ProfileId::Vanilla).await.unwrap();
+    assert_eq!(r.range, None);
+    assert!(r.plans.is_empty());
+}
+
+#[tokio::test]
+async fn vanilla_instance_refuses_other_profiles() {
+    let v = Env::new("1.21.11", None).await;
+    for p in [ProfileId::Balanced, ProfileId::MaxFps] {
+        let err = v.resolve(&catalog(), p).await.unwrap_err();
+        assert!(matches!(err, Error::ProfileNeedsLoader), "{err}");
+    }
+    // A loader and version no range covers.
+    let old = Env::new("1.8.9", Some(LoaderKind::Fabric)).await;
+    let err = old
+        .resolve(&catalog(), ProfileId::Balanced)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::ProfileNoRange { game, loader } if game == "1.8.9" && loader == "fabric"),
+        "{err}"
+    );
+    let forge = Env::new("1.21.11", Some(LoaderKind::Forge)).await;
+    assert!(matches!(
+        forge.resolve(&catalog(), ProfileId::MaxFps).await,
+        Err(Error::ProfileNoRange { .. })
+    ));
+    assert!(requested(&old.server).await.is_empty());
+}
+
+#[tokio::test]
+async fn record_keeps_unknown_fields_of_instance_json() {
+    let e = Env::fabric().await;
+    let file = e.dir().join("instance.json");
+    let mut doc = e.instance_json();
+    doc["fromTheFuture"] = json!({ "keep": [1, 2] });
+    std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let skipped_slots = vec![
+        skipped("krypton", "Krypton", SkipReason::NotAvailable),
+        skipped(
+            "sodium",
+            "Sodium",
+            SkipReason::Conflict {
+                with: "OptiFine.jar".into(),
+            },
+        ),
+    ];
+    record(
+        &e.paths,
+        &e.id,
+        ProfileId::MaxFps,
+        "2026-12-03",
+        skipped_slots.clone(),
+        7,
+    )
+    .unwrap();
+    let doc = e.instance_json();
+    assert_eq!(doc["fromTheFuture"], json!({ "keep": [1, 2] }));
+    assert_eq!(doc["name"], "Test");
+    assert_eq!(
+        doc["profile"],
+        json!({ "id": "max-fps", "revision": "2026-12-03", "appliedAt": 7, "skipped": [
+            { "slot": "krypton", "title": "Krypton", "reason": "notAvailable" },
+            { "slot": "sodium", "title": "Sodium", "reason": "conflict", "with": "OptiFine.jar" }
+        ]})
+    );
+    let loaded = load(&e.paths, &e.id).unwrap();
+    assert_eq!(loaded.config.profile.unwrap().skipped, skipped_slots);
+
+    // A record a newer build wrote in a shape this one does not know: the instance still loads,
+    // and the record stays on disk when something else is saved.
+    let mut doc = e.instance_json();
+    doc["profile"] = json!({ "id": "ultra", "revision": 3, "skipped": [{ "reason": "new" }] });
+    std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let loaded = load(&e.paths, &e.id).unwrap();
+    assert_eq!(loaded.config.profile, None);
+    update(&e.paths, &e.id, |c| c.name = "Renamed".into()).unwrap();
+    let doc = e.instance_json();
+    assert_eq!(doc["profile"]["id"], "ultra");
+    assert_eq!(doc["name"], "Renamed");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn running_instance_refuses_apply() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    let lock =
+        crate::runlock::RunLock::acquire(&crate::runlock::run_lock_path(&e.paths, &e.id).unwrap())
+            .unwrap()
+            .expect("run lock free");
+    for p in [ProfileId::Vanilla, ProfileId::MaxFps] {
+        let err = e.resolve(&catalog(), p).await.unwrap_err();
+        assert!(matches!(err, Error::InstanceRunning { .. }), "{err}");
+    }
+    let err = record(&e.paths, &e.id, ProfileId::MaxFps, "r", Vec::new(), 1).unwrap_err();
+    assert!(matches!(err, Error::InstanceRunning { .. }), "{err}");
+    assert!(e.instance_json().get("profile").is_none());
+    assert!(requested(&e.server).await.is_empty());
+    drop(lock);
+    // Installing goes through `install::install`, which checks the run lock itself as well.
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert_eq!(r.plans.len(), 1);
+    assert!(!e.dir().join(BOOK_FILE).exists());
+}

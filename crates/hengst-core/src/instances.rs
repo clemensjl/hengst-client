@@ -63,8 +63,23 @@ pub struct InstanceConfig {
     pub created_at: u64,
     #[serde(default)]
     pub last_played: Option<u64>,
+    /// The performance profile last applied (`perf::apply::record`). A record in a shape this
+    /// build does not know reads as `None` and stays on disk untouched.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_profile"
+    )]
+    pub profile: Option<Box<crate::perf::apply::ProfileRecord>>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn lenient_profile<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Box<crate::perf::apply::ProfileRecord>>, D::Error> {
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -544,6 +559,7 @@ pub fn create(paths: &Paths, new: &NewInstance, now: u64) -> Result<Instance> {
         java: None,
         created_at: now,
         last_played: None,
+        profile: None,
         extra: Default::default(),
     };
     for n in 1..=MAX_SUFFIX {
@@ -681,6 +697,7 @@ fn adopt_with(
             java: None,
             created_at: now,
             last_played: None,
+            profile: None,
             extra: Default::default(),
         };
         before_write(&dir);
