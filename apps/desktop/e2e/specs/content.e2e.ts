@@ -31,7 +31,9 @@ describe("content", () => {
 
   it("starts on the installed list of the selected instance, empty", async () => {
     await byRole("heading", "No mods yet");
-    await expect($('[data-slot="content-instance"]')).toHaveText("E2E Mods");
+    // The name is wrapped in bidi isolates (U+2066..U+2069).
+    const shown = await $('[data-slot="content-instance"]').getText();
+    expect(shown.replace(/[⁦-⁩]/g, "")).toBe("E2E Mods");
     expect(files()).toEqual([]);
   });
 
@@ -50,8 +52,9 @@ describe("content", () => {
     await (await byRole("button", "Install Mock Sodium", 15_000)).click();
     await expect(dialog()).toBeDisplayed();
     expect(await dialogName()).toBe("Install Mock Sodium");
-    // The plan names the dependency before anything is downloaded.
-    await expect(dialog().$("bdi=Mock API")).toBeDisplayed();
+    // The plan names the dependency before anything is downloaded. By its file: the core titles a
+    // dependency with its version name (the mock's is "MOCKapi1 1.0"), not the project title.
+    await expect(dialog().$("bdi=mock-api-1.0.jar")).toBeDisplayed();
     await expect(dialog()).toHaveText(expect.stringContaining("Dependency"));
     expect(files()).toEqual([]);
     await (await byRole("button", "Install", undefined, '[role="dialog"]')).click();
@@ -83,10 +86,11 @@ describe("content", () => {
   });
 
   it("removes a mod to the Recycle Bin after asking", async () => {
-    await (await byRole("button", "Actions for Mock API", undefined, "main")).click();
+    // The row by its file (see the plan test for why not by its title).
+    await $('[data-content-file="mock-api-1.0.jar"] button[aria-label^="Actions for "]').click();
     await $('[role="menuitem"][aria-label="Remove"]').click();
     await expect(alertDialog()).toBeDisplayed();
-    expect(await dialogName()).toBe("Remove Mock API?");
+    expect(await dialogName()).toMatch(/^Remove .+\?$/);
     await alertDialog().$("button=Move to Recycle Bin").click();
     await expect(alertDialog()).not.toBeExisting({ wait: 15_000 });
     await browser.waitUntil(() => !files().includes("mock-api-1.0.jar"), { timeout: 15_000 });
