@@ -1,8 +1,185 @@
 {
   "schema": 1,
   "revision": "2026-12-03",
-  "projects": {},
-  "ranges": [],
-  "conflicts": [],
-  "manualConflicts": []
+  "projects": {
+    "sodium": { "title": "Sodium", "modrinth": "AANobbMI", "curseforge": null },
+    "embeddium": { "title": "Embeddium", "modrinth": "sk9rgfiA", "curseforge": null },
+    "celeritas": { "title": "Celeritas", "modrinth": null, "curseforge": null },
+    "vintagium": { "title": "Vintagium", "modrinth": null, "curseforge": null },
+    "angelica": { "title": "Angelica", "modrinth": "XN5jnYB4", "curseforge": null },
+    "lithium": { "title": "Lithium", "modrinth": "gvQqBUqZ", "curseforge": null },
+    "ferritecore": { "title": "FerriteCore", "modrinth": "uXXizFIs", "curseforge": null },
+    "starlight": { "title": "Starlight (Fabric)", "modrinth": "H8CaAYZC", "curseforge": null },
+    "starlight-forge": { "title": "Starlight (Forge)", "modrinth": "iRfIGC1s", "curseforge": null },
+    "starlight-neoforge": {
+      "title": "Starlight (NeoForge)",
+      "modrinth": "fxaD1ZvA",
+      "curseforge": null
+    },
+    "scalablelux": { "title": "ScalableLux", "modrinth": "Ps1zyz6x", "curseforge": null },
+    "phosphor": { "title": "Phosphor", "modrinth": "hEOCdOgW", "curseforge": null },
+    "entityculling": { "title": "Entity Culling", "modrinth": "NNAgCjsB", "curseforge": null },
+    "immediatelyfast": { "title": "ImmediatelyFast", "modrinth": "5ZwdcRci", "curseforge": null },
+    "modernfix": { "title": "ModernFix", "modrinth": "nmDcB62a", "curseforge": null },
+    "moreculling": { "title": "More Culling", "modrinth": "51shyZVL", "curseforge": null },
+    "dynamic-fps": { "title": "Dynamic FPS", "modrinth": "LQ3K71Q1", "curseforge": null },
+    "krypton": { "title": "Krypton", "modrinth": "fQEb0iXm", "curseforge": null },
+    "foamfix": { "title": "FoamFix", "modrinth": "jupr7Bf5", "curseforge": null },
+    "vanillafix": { "title": "VanillaFix", "modrinth": "eQQWhoFq", "curseforge": null },
+    "patcher": { "title": "PolyPatcher", "modrinth": "YknNc5nN", "curseforge": null },
+    "hodgepodge": { "title": "Hodgepodge", "modrinth": "6QQe8Ldy", "curseforge": null },
+    "archaicfix": { "title": "ArchaicFix", "modrinth": "xTJanN3v", "curseforge": null },
+    "fabric-api": { "title": "Fabric API", "modrinth": "P7dR8mSH", "curseforge": null },
+    "legacy-fabric-api": {
+      "title": "Legacy Fabric API",
+      "modrinth": "9CJED7xi",
+      "curseforge": null
+    }
+  },
+  "ranges": [
+    {
+      "id": "26.x",
+      "from": "26.1",
+      "to": null,
+      "loaders": ["fabric", "neoforge"],
+      "profiles": {
+        "balanced": [["sodium"], ["lithium"], ["ferritecore"], ["scalablelux"]],
+        "max-fps": [
+          ["sodium"],
+          ["lithium"],
+          ["ferritecore"],
+          ["scalablelux"],
+          ["entityculling"],
+          ["immediatelyfast"],
+          ["moreculling"],
+          ["dynamic-fps"],
+          ["krypton"]
+        ]
+      }
+    },
+    {
+      "id": "1.20.5-1.21.11",
+      "from": "1.20.5",
+      "to": "1.21.11",
+      "loaders": ["fabric", "quilt", "neoforge", "forge"],
+      "profiles": {
+        "balanced": [["sodium"], ["lithium"], ["ferritecore"], ["scalablelux"]],
+        "max-fps": [
+          ["sodium"],
+          ["lithium"],
+          ["ferritecore"],
+          ["scalablelux"],
+          ["entityculling"],
+          ["immediatelyfast"],
+          ["moreculling"],
+          ["dynamic-fps"],
+          ["krypton"]
+        ]
+      }
+    },
+    {
+      "id": "1.18-1.20.4",
+      "from": "1.18",
+      "to": "1.20.4",
+      "loaders": ["fabric", "quilt", "forge", "neoforge"],
+      "profiles": {
+        "balanced": [
+          ["sodium", "embeddium"],
+          ["lithium"],
+          ["ferritecore"],
+          ["starlight", "starlight-neoforge"]
+        ],
+        "max-fps": [
+          ["sodium", "embeddium"],
+          ["lithium"],
+          ["ferritecore"],
+          ["starlight", "starlight-neoforge"],
+          ["entityculling"],
+          ["moreculling"],
+          ["dynamic-fps"]
+        ]
+      }
+    },
+    {
+      "id": "1.17",
+      "from": "1.17",
+      "to": "1.17.1",
+      "loaders": ["fabric", "forge"],
+      "profiles": {
+        "balanced": [["sodium"], ["lithium"], ["ferritecore"], ["starlight", "starlight-forge"]],
+        "max-fps": [
+          ["sodium"],
+          ["lithium"],
+          ["ferritecore"],
+          ["starlight", "starlight-forge"],
+          ["entityculling"],
+          ["dynamic-fps"],
+          ["krypton"]
+        ]
+      }
+    },
+    {
+      "id": "1.13-1.16.5",
+      "from": "1.13",
+      "to": "1.16.5",
+      "loaders": ["fabric", "forge"],
+      "profiles": {
+        "balanced": [["sodium"], ["lithium"], ["phosphor"], ["ferritecore"]],
+        "max-fps": [["sodium"], ["lithium"], ["phosphor"], ["ferritecore"]]
+      }
+    },
+    {
+      "id": "1.12.2",
+      "from": "1.12.2",
+      "to": "1.12.2",
+      "loaders": ["forge", "legacy-fabric"],
+      "profiles": {
+        "balanced": [["celeritas", "vintagium"], ["foamfix"], ["vanillafix"]],
+        "max-fps": [["celeritas", "vintagium"], ["foamfix"], ["vanillafix"], ["entityculling"]]
+      }
+    },
+    {
+      "id": "1.8.9",
+      "from": "1.8.9",
+      "to": "1.8.9",
+      "loaders": ["forge", "legacy-fabric"],
+      "profiles": {
+        "balanced": [["patcher"], ["foamfix"]],
+        "max-fps": [["patcher"], ["foamfix"], ["entityculling"]]
+      }
+    },
+    {
+      "id": "1.7.10",
+      "from": "1.7.10",
+      "to": "1.7.10",
+      "loaders": ["forge"],
+      "profiles": {
+        "balanced": [["angelica"], ["hodgepodge"], ["archaicfix"]],
+        "max-fps": [["angelica"], ["hodgepodge"], ["archaicfix"], ["entityculling"]]
+      }
+    }
+  ],
+  "conflicts": [
+    ["sodium", "embeddium"],
+    ["sodium", "celeritas"],
+    ["sodium", "vintagium"],
+    ["sodium", "angelica"],
+    ["embeddium", "celeritas"],
+    ["embeddium", "vintagium"],
+    ["embeddium", "angelica"],
+    ["celeritas", "vintagium"],
+    ["celeritas", "angelica"],
+    ["vintagium", "angelica"],
+    ["starlight", "scalablelux"],
+    ["starlight", "phosphor"],
+    ["starlight-forge", "scalablelux"],
+    ["starlight-forge", "phosphor"],
+    ["starlight-neoforge", "scalablelux"],
+    ["starlight-neoforge", "phosphor"],
+    ["scalablelux", "phosphor"]
+  ],
+  "manualConflicts": [
+    { "project": "sodium", "fileNamePrefix": "optifine" },
+    { "project": "embeddium", "fileNamePrefix": "optifine" }
+  ]
 }
