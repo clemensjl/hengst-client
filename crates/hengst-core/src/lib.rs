@@ -10,6 +10,7 @@
 //! - [`game`] and [`gamelog`]: a started game with its parsed, redacted output.
 //! - [`instances`], [`paths`], [`runlock`]: the data folder and the instances in it.
 //! - [`content`]: mod search, versions and files of Modrinth and CurseForge.
+//! - [`perf`]: performance profiles (`profiles::Catalog`, `profiles::ProfileId`).
 //! - [`manifest`], [`loaders`]: version and loader metadata; [`loaders::forge`] only names the
 //!   install marker and log files.
 //! - [`auth`]: sign-in (`MicrosoftAuth`, browser and device code), the account store and the
@@ -37,6 +38,7 @@ pub mod libraries;
 pub mod loaders;
 pub mod manifest;
 pub mod paths;
+pub mod perf;
 pub mod process;
 pub mod progress;
 mod rules;

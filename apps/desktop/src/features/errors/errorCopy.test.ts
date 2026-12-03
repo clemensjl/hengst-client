@@ -153,6 +153,9 @@ const ALL_CODES = [
   "packHostRefused",
   "packTooLarge",
   "packUnsupportedLoader",
+  "profileNeedsLoader",
+  "profileNoRange",
+  "gpuPreference",
 ];
 
 describe("wire codes and copy groups", () => {

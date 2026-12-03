@@ -4,4 +4,4 @@
  * What a notice says (the core's `NoticeKey`); the web view has a text for each in both
  * languages and fills it with the notice's params.
  */
-export type NoticeKeyDto = "installLockWait";
+export type NoticeKeyDto = "installLockWait" | "zgcNeedsJava21" | "gpuPreferenceFailed";

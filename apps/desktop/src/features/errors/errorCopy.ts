@@ -73,6 +73,9 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   packHostRefused: keys("packHostRefused"),
   packTooLarge: keys("packTooLarge"),
   packUnsupportedLoader: keys("packUnsupportedLoader"),
+  profileNeedsLoader: keys("profileNeedsLoader"),
+  profileNoRange: keys("profileNoRange"),
+  gpuPreference: keys("gpuPreference"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];

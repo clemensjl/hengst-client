@@ -29,6 +29,11 @@ pub enum TransferDto {
 pub enum NoticeKeyDto {
     /// Another install of the same loader build runs; params `loader` and `game`.
     InstallLockWait,
+    /// ZGC was chosen, but this start's Java is older than 21 or unknown: G1 is used. No params.
+    ZgcNeedsJava21,
+    /// The Windows graphics preference for Java could not be set; the game starts anyway.
+    /// No params.
+    GpuPreferenceFailed,
 }
 
 /// The progress of one game start, on the channel of that start only. `Preparing` is always

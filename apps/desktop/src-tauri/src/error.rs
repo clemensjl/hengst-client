@@ -148,6 +148,16 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("name", name.clone());
             (ErrorCode::PackUnsupportedLoader, None)
         }
+        Error::ProfileNeedsLoader => (ErrorCode::ProfileNeedsLoader, None),
+        Error::ProfileNoRange { game, loader } => {
+            loader_params(&mut put, loader, game);
+            (ErrorCode::ProfileNoRange, None)
+        }
+        Error::GpuPreference(_) => (ErrorCode::GpuPreference, None),
+        // The shipped data is checked by a test; the benchmark only runs from the CLI.
+        Error::ProfileData(_) | Error::BenchInvalid(_) | Error::BenchUnsupported { .. } => {
+            (ErrorCode::Internal, None)
+        }
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
         Error::Json(_) => (ErrorCode::Internal, None),
@@ -984,6 +994,53 @@ mod mapping_tests {
                 None,
                 &[("name", "liteloader")],
             ),
+            row(
+                Error::ProfileNeedsLoader,
+                ErrorCode::ProfileNeedsLoader,
+                None,
+                &[],
+            ),
+            row(
+                Error::ProfileNoRange {
+                    game: "1.5.2".into(),
+                    loader: "forge".into(),
+                },
+                ErrorCode::ProfileNoRange,
+                None,
+                &[
+                    ("game", "1.5.2"),
+                    ("loader", "Forge"),
+                    ("loaderSlug", "forge"),
+                ],
+            ),
+            row(
+                Error::GpuPreference("access denied".into()),
+                ErrorCode::GpuPreference,
+                None,
+                &[],
+            ),
+            // Only the shipped data or the CLI benchmark can cause these: internal for the app.
+            row(
+                Error::ProfileData("unsupported schema".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::BenchInvalid("unfocused".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::BenchUnsupported {
+                    game: "1.12.2".into(),
+                    loader: "forge".into(),
+                },
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
         ]
     }
 
@@ -1340,10 +1397,13 @@ mod mapping_tests {
             ErrorCode::PackHostRefused => "packHostRefused",
             ErrorCode::PackTooLarge => "packTooLarge",
             ErrorCode::PackUnsupportedLoader => "packUnsupportedLoader",
+            ErrorCode::ProfileNeedsLoader => "profileNeedsLoader",
+            ErrorCode::ProfileNoRange => "profileNoRange",
+            ErrorCode::GpuPreference => "gpuPreference",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 67] = [
+    const ALL_CODES: [ErrorCode; 70] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1411,6 +1471,9 @@ mod mapping_tests {
         ErrorCode::PackHostRefused,
         ErrorCode::PackTooLarge,
         ErrorCode::PackUnsupportedLoader,
+        ErrorCode::ProfileNeedsLoader,
+        ErrorCode::ProfileNoRange,
+        ErrorCode::GpuPreference,
     ];
 
     #[test]

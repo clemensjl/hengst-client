@@ -34,13 +34,23 @@ fn every_notice_key_has_de_and_en() {
             serde_json::Value::String(s) => format!("play.notice.{s}"),
             other => panic!("{other:?}"),
         };
+        let params: &[&str] = match kind {
+            NoticeKey::InstallLockWait => &["loader", "game"],
+            NoticeKey::ZgcNeedsJava21 | NoticeKey::GpuPreferenceFailed => &[],
+        };
         for (lang, texts) in [("de", &de), ("en", &en)] {
             let text = texts
                 .get(&key)
                 .unwrap_or_else(|| panic!("{key} is missing in {lang}.json"));
+            for p in params {
+                assert!(
+                    text.contains(&format!("{{{{{p}}}}}")),
+                    "{key} in {lang}.json lacks the param {p}: {text}"
+                );
+            }
             assert!(
-                text.contains("{{loader}}") && text.contains("{{game}}"),
-                "{key} in {lang}.json lacks a param: {text}"
+                text.matches("{{").count() == params.len(),
+                "{key} in {lang}.json uses a param the notice does not send: {text}"
             );
         }
     }

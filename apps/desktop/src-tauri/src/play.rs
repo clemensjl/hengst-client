@@ -332,6 +332,8 @@ impl From<NoticeKey> for NoticeKeyDto {
     fn from(k: NoticeKey) -> NoticeKeyDto {
         match k {
             NoticeKey::InstallLockWait => NoticeKeyDto::InstallLockWait,
+            NoticeKey::ZgcNeedsJava21 => NoticeKeyDto::ZgcNeedsJava21,
+            NoticeKey::GpuPreferenceFailed => NoticeKeyDto::GpuPreferenceFailed,
         }
     }
 }
