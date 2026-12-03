@@ -390,6 +390,12 @@ function LogList(props: ListProps) {
           )}
           followOutput={() => (followingRef.current ? "auto" : false)}
           atBottomThreshold={8}
+          // Rows measured taller than estimated (long wrapped lines) grow the list after the view
+          // went to the end; while following, it goes there again.
+          totalListHeightChanged={() => {
+            if (followingRef.current && !target.current)
+              virtuoso.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER });
+          }}
           atBottomStateChange={(bottom) => {
             if (bottom) follow(true);
           }}
