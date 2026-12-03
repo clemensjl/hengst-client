@@ -156,6 +156,24 @@ describe("Installed", () => {
     expect(rows[3].textContent).toContain("From a modpack");
   });
 
+  it("a mod added by hand shows its file name once", async () => {
+    const b = contentBackend();
+    b.installed = [
+      item("sodium.jar", { title: "Sodium" }),
+      item("hand.jar", { origin: "manual", provider: null, title: null }),
+    ];
+    render(
+      <TooltipProvider>
+        <ContentView />
+      </TooltipProvider>,
+    );
+    const list = await screen.findByRole("list", { name: "Installed mods" });
+    const [platform, hand] = within(list).getAllByRole("listitem");
+    expect(within(platform).getByText("Sodium")).toBeTruthy();
+    expect(within(platform).getByText("sodium.jar")).toBeTruthy();
+    expect(within(hand).getAllByText("hand.jar")).toHaveLength(1);
+  });
+
   it("the switch turns a mod off once per click and the list follows", async () => {
     const b = contentBackend();
     b.installed = [item("sodium.jar", { title: "Sodium" })];

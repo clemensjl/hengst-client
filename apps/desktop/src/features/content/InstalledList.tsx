@@ -71,9 +71,12 @@ function Row({ item, narrow, lock, busy, onToggle, onRemove, register }: RowProp
       <span className="flex min-w-0 flex-col">
         {/* Plain text, wrapped anywhere: a 200-character title stays whole and pushes nothing. */}
         <bdi className="text-body [overflow-wrap:anywhere]">{plain}</bdi>
-        <bdi className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
-          {stripBidi(item.fileName)}
-        </bdi>
+        {/* A mod without a title is named by its file: the name says it once. */}
+        {plain !== stripBidi(item.fileName) && (
+          <bdi className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
+            {stripBidi(item.fileName)}
+          </bdi>
+        )}
         {narrow && <span className="mt-1">{origin}</span>}
       </span>
       {!narrow && origin}
