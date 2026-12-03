@@ -336,6 +336,41 @@ fn mod_jar_must_match_the_game_version() {
     assert_eq!(std::fs::read(&user).unwrap(), b"user");
 }
 
+#[test]
+fn mod_jar_on_a_network_path_is_refused() {
+    let (_dir, paths) = data();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    for unc in [
+        r"\\nonexistent.invalid\share\hengst-0.3.0+1.21.11.jar",
+        "//nonexistent.invalid/share/hengst-0.3.0+1.21.11.jar",
+        r"/\nonexistent.invalid\share\hengst-0.3.0+1.21.11.jar",
+    ] {
+        let err = copy_mod_jar(&paths, &b.id, Path::new(unc)).unwrap_err();
+        assert!(
+            err.to_string().contains("plain file on a local drive"),
+            "{unc}: {err}"
+        );
+    }
+}
+
+#[test]
+fn mod_jar_copy_never_writes_through_a_placed_temp_name() {
+    let (dir, paths) = data();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    let mods = b.dir.join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    // A file at the old fixed temp name: neither overwritten nor moved into place.
+    let placed = mods.join(".hengst-0.3.0+1.21.11.jar.tmp");
+    std::fs::write(&placed, b"placed").unwrap();
+    let j = jar(dir.path(), "hengst-0.3.0+1.21.11.jar");
+    copy_mod_jar(&paths, &b.id, &j).unwrap();
+    assert_eq!(std::fs::read(&placed).unwrap(), b"placed");
+    assert_eq!(
+        std::fs::read(mods.join("hengst-0.3.0+1.21.11.jar")).unwrap(),
+        b"PK companion"
+    );
+}
+
 fn prepared(game_dir: &Path) -> Prepared {
     Prepared {
         java: PathBuf::from("java"),

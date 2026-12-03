@@ -103,6 +103,11 @@ fn resume_threads(ids: &[u32], mut resume: impl FnMut(u32) -> io::Result<u32>) -
 /// also when the launcher is a GUI app without a console), and suspended until it is in the job.
 pub(crate) const SPAWN_FLAGS: u32 = CREATE_NO_WINDOW | CREATE_SUSPENDED;
 
+/// The creation flags of `Job::spawn_with`: `SPAWN_FLAGS` plus the priority class, nothing else.
+fn spawn_flags(priority: Priority) -> u32 {
+    SPAWN_FLAGS | priority.creation_flags()
+}
+
 /// A job object. With kill-on-close (`new_kill_on_close`): when the `Job` is dropped, or the
 /// launcher process ends in any way (also killed, or Ctrl+C in the CLI), Windows closes the handle
 /// and terminates every process in the job. Detached (`new_detached`, for the game): the processes
@@ -189,9 +194,7 @@ impl Job {
         priority: Priority,
         before_resume: impl FnOnce(&Child) -> io::Result<()>,
     ) -> io::Result<Child> {
-        let mut child = cmd
-            .creation_flags(SPAWN_FLAGS | priority.creation_flags())
-            .spawn()?;
+        let mut child = cmd.creation_flags(spawn_flags(priority)).spawn()?;
         if let Err(e) = self
             .assign_raw(&child)
             .and_then(|()| before_resume(&child))
@@ -527,6 +530,21 @@ pub(crate) mod tests {
         assert!(
             ends_within(&child, DEATH),
             "the child outlived the launcher"
+        );
+    }
+
+    /// A raised priority adds exactly its class: the child is still created suspended (it runs
+    /// only once it is in the job) and without a console window.
+    #[test]
+    fn above_normal_spawn_keeps_suspended_and_no_window() {
+        use windows_sys::Win32::System::Threading::ABOVE_NORMAL_PRIORITY_CLASS;
+        assert_eq!(
+            spawn_flags(Priority::AboveNormal),
+            CREATE_NO_WINDOW | CREATE_SUSPENDED | ABOVE_NORMAL_PRIORITY_CLASS
+        );
+        assert_eq!(
+            spawn_flags(Priority::Normal),
+            CREATE_NO_WINDOW | CREATE_SUSPENDED
         );
     }
 }

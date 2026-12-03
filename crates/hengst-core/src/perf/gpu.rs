@@ -97,14 +97,31 @@ impl Book {
     }
 }
 
-/// The value name for `exe`: an absolute path to `java.exe` or `javaw.exe` (any case), as text.
+/// The value name for `exe`: an absolute path on a drive (`C:\…`) to `java.exe` or `javaw.exe`
+/// (any case), as text. No UNC (`\\server\share`, `//server/share`), no device or verbatim prefix
+/// (`\\?\`, `\\.\`) and no `..` component: a start passes a managed runtime under the data folder
+/// or the chosen Java as `validate_java` returns it (canonical, verbatim prefix removed).
 fn value_name(exe: &Path) -> Result<&str> {
+    use std::path::{Component, Prefix};
     let java = exe
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.eq_ignore_ascii_case("java.exe") || n.eq_ignore_ascii_case("javaw.exe"));
+    let mut parts = exe.components();
+    let on_drive = matches!(
+        parts.next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
+    ) && parts.all(|c| !matches!(c, Component::ParentDir));
     match exe.to_str() {
-        Some(name) if java && exe.is_absolute() && !name.contains('\0') => Ok(name),
+        Some(name)
+            if java
+                && on_drive
+                && exe.is_absolute()
+                && !name.contains('\0')
+                && !name.starts_with(['\\', '/']) =>
+        {
+            Ok(name)
+        }
         _ => Err(Error::GpuPreference(
             "only an absolute path to java.exe or javaw.exe is accepted".into(),
         )),
@@ -159,13 +176,20 @@ pub fn status(store: &(impl GpuStore + ?Sized), book: &Path, exe: &Path) -> Resu
 
 /// Removes every value Hengst wrote that still holds what it wrote; values changed since are
 /// left and reported, and no longer count as Hengst's. When a removal fails, the book keeps the
-/// entries not yet handled and the error is returned.
+/// entries not yet handled and the error is returned. The book is a file the user can edit: an
+/// entry Hengst could not have written (a name `value_name` refuses, data other than
+/// `HIGH_PERFORMANCE`) is dropped without touching the store.
 pub fn revert_all(store: &(impl GpuStore + ?Sized), book: &Path) -> Result<Reverted> {
     let Some(mut noted) = Book::load(book)? else {
         return Ok(Reverted::default());
     };
     let mut done = Reverted::default();
-    let entries = std::mem::take(&mut noted.written);
+    let entries: BTreeMap<String, String> = std::mem::take(&mut noted.written)
+        .into_iter()
+        .filter(|(name, data)| {
+            data == HIGH_PERFORMANCE && value_name(Path::new(name)).is_ok_and(|n| n == name)
+        })
+        .collect();
     let mut rest = entries.into_iter();
     while let Some((name, data)) = rest.next() {
         let result = match store.get(&name) {
@@ -451,6 +475,75 @@ mod tests {
             // Not ours, so turning it off leaves it too.
             assert_eq!(revert_all(&store, &book).unwrap(), Reverted::default());
             assert_eq!(store.get(JAVA).unwrap().as_deref(), Some(foreign));
+        }
+    }
+
+    #[test]
+    fn tampered_book_cannot_make_revert_remove_other_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, book) = (MemoryStore::new(), book_in(&dir));
+        // Values of other programs under the key, and a book someone edited to name them, with
+        // exactly the data the store holds.
+        let victims = [
+            (r"C:\Games\game.exe", "GpuPreference=2;"),
+            (r"C:\Tools\java.exe", "GpuPreference=1;"),
+            (r"\\server\share\java.exe", "GpuPreference=2;"),
+            (r"C:\x\..\Windows\java.exe", "GpuPreference=2;"),
+            ("relative\\java.exe", "GpuPreference=2;"),
+        ];
+        for (name, data) in victims {
+            store.set(name, data).unwrap();
+        }
+        let written: serde_json::Map<String, serde_json::Value> = victims
+            .iter()
+            .map(|(n, d)| (n.to_string(), serde_json::Value::from(*d)))
+            .chain([(JAVA.to_string(), HIGH_PERFORMANCE.into())])
+            .collect();
+        store.set(JAVA, HIGH_PERFORMANCE).unwrap();
+        std::fs::write(
+            &book,
+            serde_json::to_vec(&serde_json::json!({ "format": 1, "written": written })).unwrap(),
+        )
+        .unwrap();
+        let done = revert_all(&store, &book).unwrap();
+        assert_eq!(done.removed, vec![JAVA.to_string()]);
+        assert!(done.changed.is_empty());
+        for (name, data) in victims {
+            assert_eq!(store.get(name).unwrap().as_deref(), Some(data), "{name}");
+        }
+        // The forged entries are dropped from the book, not kept for a later revert.
+        assert_eq!(
+            book_json(&book),
+            serde_json::json!({ "format": 1, "written": {} })
+        );
+    }
+
+    #[test]
+    fn value_name_refuses_unc_device_and_parent_paths() {
+        for bad in [
+            r"\\server\share\bin\java.exe",
+            "//server/share/bin/java.exe",
+            r"\\?\C:\jdk\bin\java.exe",
+            r"\\.\C:\jdk\bin\java.exe",
+            r"\\?\UNC\server\share\java.exe",
+            r"C:\jdk\..\bin\java.exe",
+            r"C:\jdk\bin\..\java.exe",
+            r"C:\jdk\bin\notjava.exe",
+            r"jdk\bin\java.exe",
+        ] {
+            assert!(
+                matches!(value_name(Path::new(bad)), Err(Error::GpuPreference(_))),
+                "{bad}"
+            );
+        }
+        // The forms a start passes: a managed runtime under the data folder, and the chosen Java
+        // as `validate_java` returns it (canonical, verbatim prefix removed).
+        for good in [
+            JAVA,
+            r"D:\jdk-21\bin\JAVA.EXE",
+            r"C:\Program Files\Java\bin\java.exe",
+        ] {
+            assert_eq!(value_name(Path::new(good)).unwrap(), good);
         }
     }
 

@@ -8,7 +8,7 @@
 //!   `instance.json` (`is_bench`), made by `find_or_create`. Every writing function loads the
 //!   instance and refuses one without the marker, whatever its id or name.
 //! - The companion jar is a plain local file whose name ends in `+<game>.jar`; it is copied into
-//!   `mods/` (temp file, then `replace_file`), never linked. A file of that name is replaced only
+//!   `mods/` (`write_atomic_sync`: a unique temp file created new, then a rename), never linked. A file of that name is replaced only
 //!   when this module put it there (`modJar` in the marker); a different jar it put there before is
 //!   removed, nothing else.
 //! - The system property names only a path inside the instance folder (`bench_property`).
@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::instances::{self, Instance, InstanceLoader, Listed, NewInstance};
 use crate::launch::Prepared;
 use crate::loaders::LoaderKind;
-use crate::paths::{join_relative, replace_file, write_atomic_sync, Paths, Replace};
+use crate::paths::{join_relative, write_atomic_sync, Paths, Replace};
 use crate::perf::profiles::ProfileId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -307,7 +307,9 @@ pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
     use sha2::{Digest, Sha512};
     let inst = bench_instance(paths, id)?;
     let name = jar_name(jar, &inst.config.game)?;
-    if jar.to_string_lossy().starts_with(r"\\") || !plain_file(jar) {
+    // A UNC path in either slash form (`\\server\share`, `//server/share`, mixed) is refused
+    // before anything touches it.
+    if jar.to_string_lossy().starts_with(['\\', '/']) || !plain_file(jar) {
         return Err(bad(
             "the companion jar must be a plain file on a local drive",
         ));
@@ -329,12 +331,8 @@ pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
             "mods/{name} exists and was not put there by hengst bench"
         )));
     }
-    let temp = mods.join(format!(".{name}.tmp"));
-    std::fs::write(&temp, &bytes)?;
-    if let Err(e) = replace_file(&temp, &target) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(e.into());
-    }
+    // A unique temp name created new (never through something placed there), then a rename.
+    write_atomic_sync(&target, &bytes, Replace::Always)?;
     instances::update(paths, id, |c| {
         c.extra.insert(
             MARKER.into(),
