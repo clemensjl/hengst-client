@@ -20,6 +20,7 @@ use windows_sys::Win32::System::Threading::{
     OpenThread, ResumeThread, CREATE_NO_WINDOW, CREATE_SUSPENDED, THREAD_SUSPEND_RESUME,
 };
 
+use crate::perf::jvm::Priority;
 use crate::Result;
 
 /// Takes ownership of a handle a Win32 call returned, or the last OS error if it failed (`null`
@@ -175,18 +176,22 @@ impl Job {
     /// replaces any creation flags set on `cmd`. If the child cannot be put into the job or
     /// resumed, it is killed and the error returned.
     pub fn spawn(&self, cmd: &mut Command) -> io::Result<Child> {
-        self.spawn_with(cmd, |_| Ok(()))
+        self.spawn_with(cmd, Priority::Normal, |_| Ok(()))
     }
 
-    /// `spawn` that calls `before_resume` with the child after it is in the job and before it runs
-    /// its first instruction (the game's run lock is handed to it there). If that fails, the child
-    /// is killed and the error returned, as for a failed assign.
+    /// `spawn` with the priority class `priority` (the only flag added to `SPAWN_FLAGS`) that calls
+    /// `before_resume` with the child after it is in the job and before it runs its first
+    /// instruction (the game's run lock is handed to it there). If that fails, the child is killed
+    /// and the error returned, as for a failed assign.
     pub(crate) fn spawn_with(
         &self,
         cmd: &mut Command,
+        priority: Priority,
         before_resume: impl FnOnce(&Child) -> io::Result<()>,
     ) -> io::Result<Child> {
-        let mut child = cmd.creation_flags(SPAWN_FLAGS).spawn()?;
+        let mut child = cmd
+            .creation_flags(SPAWN_FLAGS | priority.creation_flags())
+            .spawn()?;
         if let Err(e) = self
             .assign_raw(&child)
             .and_then(|()| before_resume(&child))

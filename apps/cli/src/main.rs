@@ -26,6 +26,8 @@ use hengst_core::paths::Paths;
 use hengst_core::perf::apply::{
     record, resolve as resolve_profile, Prerelease, SkipReason, Skipped,
 };
+use hengst_core::perf::jvm::{GcMode, Priority};
+use hengst_core::perf::memory::Memory;
 use hengst_core::perf::profiles::{Catalog, ProfileId};
 use hengst_core::process::CancelFlag;
 use hengst_core::process::SystemRunner;
@@ -72,8 +74,17 @@ enum Cmd {
         offline: Option<String>,
         #[arg(long)]
         java: Option<PathBuf>,
-        #[arg(long, default_value_t = 2048)]
-        memory: u32,
+        /// Memory for the game: auto (from the installed RAM and the instance's enabled mods) or
+        /// a number of MB from 512 to 65536
+        #[arg(long, default_value = "auto", value_parser = Memory::from_str)]
+        memory: Memory,
+        /// Garbage collector flags: auto (tuned G1), g1, zgc (needs a managed Java 21 or newer)
+        /// or none
+        #[arg(long, default_value = "auto", value_parser = GcMode::from_str)]
+        gc: GcMode,
+        /// Process priority of the game: normal or above-normal
+        #[arg(long, default_value = "normal", value_parser = Priority::from_str)]
+        priority: Priority,
         /// Mod loader: fabric, quilt, legacy-fabric, neoforge or forge (case-insensitive)
         #[arg(long, value_parser = LoaderKind::from_str)]
         loader: Option<LoaderKind>,
@@ -88,7 +99,7 @@ enum Cmd {
         /// e.g. {"game":"1.21.11","loader":{"kind":"fabric","version":"0.17.3","stable":true}}
         /// ("loader":null without --loader). Fetches only the version manifest and the loader's
         /// version list: no downloads, no account, no Java. Exit code 0; 1 on errors, 2 on invalid arguments.
-        #[arg(long, conflicts_with_all = ["account", "offline", "java", "memory", "instance", "dry_run"])]
+        #[arg(long, conflicts_with_all = ["account", "offline", "java", "memory", "gc", "priority", "instance", "dry_run"])]
         resolve_only: bool,
     },
     /// List loader versions for a game version, newest first
@@ -333,6 +344,8 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             offline,
             java,
             memory,
+            gc,
+            priority,
             loader,
             loader_version,
             dry_run,
@@ -371,8 +384,10 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 instance,
                 account,
                 java,
-                memory_mb: memory,
+                memory,
                 loader: request,
+                gc,
+                priority,
             };
             let sink = Arc::new(|event: Progress| {
                 if let Some(line) = progress_line(&event) {
@@ -1029,6 +1044,66 @@ mod tests {
             &["--java", "java.exe"],
             &["--memory", "1024"],
             &["--instance", "x"],
+        ] {
+            let mut args = vec!["hengst", "launch", "1.21.11", "--resolve-only"];
+            args.extend_from_slice(extra);
+            assert!(Cli::try_parse_from(&args).is_err(), "{extra:?}");
+        }
+    }
+
+    /// The start options of `launch`: memory, collector and priority.
+    fn launch_flags(extra: &[&str]) -> Result<(Memory, GcMode, Priority), clap::Error> {
+        let mut args = vec!["hengst", "launch", "1.21.11"];
+        args.extend_from_slice(extra);
+        match Cli::try_parse_from(&args)?.cmd {
+            Cmd::Launch {
+                memory,
+                gc,
+                priority,
+                ..
+            } => Ok((memory, gc, priority)),
+            _ => panic!("expected launch"),
+        }
+    }
+
+    #[test]
+    fn memory_auto_is_the_default() {
+        assert_eq!(
+            launch_flags(&[]).unwrap(),
+            (Memory::Auto, GcMode::Auto, Priority::Normal)
+        );
+        assert_eq!(launch_flags(&["--memory", "auto"]).unwrap().0, Memory::Auto);
+    }
+
+    #[test]
+    fn memory_accepts_a_number() {
+        assert_eq!(
+            launch_flags(&["--memory", "4096"]).unwrap().0,
+            Memory::Mb(4096)
+        );
+        for bad in ["256", "70000", "4g", "-1", ""] {
+            assert!(launch_flags(&["--memory", bad]).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            launch_flags(&["--gc", "zgc", "--priority", "above-normal"]).unwrap(),
+            (Memory::Auto, GcMode::Zgc, Priority::AboveNormal)
+        );
+        assert_eq!(launch_flags(&["--gc", "none"]).unwrap().1, GcMode::None);
+        for bad in [
+            &["--gc", "shenandoah"][..],
+            &["--priority", "high"],
+            &["--priority", "realtime"],
+        ] {
+            assert!(launch_flags(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_only_conflicts_with_gc_and_priority() {
+        for extra in [
+            &["--gc", "g1"][..],
+            &["--priority", "normal"],
+            &["--memory", "auto"],
         ] {
             let mut args = vec!["hengst", "launch", "1.21.11", "--resolve-only"];
             args.extend_from_slice(extra);

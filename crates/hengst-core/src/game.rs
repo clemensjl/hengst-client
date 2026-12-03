@@ -568,7 +568,7 @@ mod windows {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // The lock goes to the game before its first instruction; the launcher keeps no handle.
-        let mut child = match job.spawn_with(&mut cmd, |child| lock.hand_to(child)) {
+        let mut child = match job.spawn_with(&mut cmd, p.priority, |child| lock.hand_to(child)) {
             Ok(child) => child,
             Err(e) => {
                 if let Some((path, file)) = log {
@@ -1404,6 +1404,7 @@ mod tests {
             version_id: "1.21.11".into(),
             loader: None,
             loader_list_from_cache: false,
+            priority: crate::perf::jvm::Priority::Normal,
             account,
             instance: "1.21.11".into(),
             game_log_dir: dir.join("logs").join("game"),

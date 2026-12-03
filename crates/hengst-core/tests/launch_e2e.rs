@@ -4,6 +4,8 @@ use hengst_core::args::Account;
 use hengst_core::download::sha1_hex;
 use hengst_core::launch::{prepare, Endpoints, LaunchOptions};
 use hengst_core::paths::Paths;
+use hengst_core::perf::jvm::{GcMode, Priority};
+use hengst_core::perf::memory::Memory;
 use serde_json::json;
 use std::io::Write;
 use wiremock::matchers::{method, path};
@@ -77,8 +79,10 @@ async fn prepares_a_full_version_against_mock_mojang() {
         instance: None,
         account: Account::offline("Dev"),
         java: None,
-        memory_mb: 1024,
+        memory: Memory::Mb(1024),
         loader: None,
+        gc: GcMode::Auto,
+        priority: Priority::Normal,
     };
     let ep = Endpoints {
         manifest: format!("{u}/manifest.json"),
@@ -147,8 +151,10 @@ async fn a_held_run_lock_refuses_before_any_download() {
         instance: None,
         account: Account::offline("Dev"),
         java: None,
-        memory_mb: 1024,
+        memory: Memory::Mb(1024),
         loader: None,
+        gc: GcMode::Auto,
+        priority: Priority::Normal,
     };
     let ep = Endpoints {
         manifest: format!("{u}/manifest.json"),

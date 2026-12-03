@@ -18,6 +18,8 @@
 //!   `WINDOW READY`. A close request (`WM_SYSCOMMAND`/`SC_CLOSE`) prints `CLOSE REQUESTED` and
 //!   closes it, after which the script goes on; with `ignore-close` it prints `CLOSE IGNORED` and
 //!   keeps running until it is killed.
+//! - `priority <file>`: writes its own priority class (`GetPriorityClass`, decimal) to `<file>` in
+//!   the working directory.
 //! - `exit <code>`.
 //!
 //! Whatever the script does, fake-java exits with 124 after 120 s.
@@ -72,6 +74,7 @@ fn main() {
                 }
             }
             "window" => window(rest == "ignore-close"),
+            "priority" => priority(rest),
             "exit" => std::process::exit(rest.parse().unwrap_or(0)),
             "" => {}
             other => err(&format!("fake-java: unknown command {other:?}")),
@@ -233,5 +236,20 @@ fn window(ignore_close: bool) {
 
 #[cfg(not(windows))]
 fn window(_: bool) {
+    err("fake-java: windows only");
+}
+
+#[cfg(windows)]
+fn priority(file: &str) {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass};
+    // SAFETY: the pseudo handle of the own process is always valid.
+    let class = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    if std::fs::write(file, class.to_string()).is_err() {
+        err("fake-java: priority file not written");
+    }
+}
+
+#[cfg(not(windows))]
+fn priority(_: &str) {
     err("fake-java: windows only");
 }

@@ -14,6 +14,8 @@ use crate::loaders::{LoaderKind, LoaderRequest, ResolvedLoader};
 use crate::paths::{
     is_windows_reserved, remove_stale_temps, validate_id, write_atomic_sync, Paths, Replace,
 };
+use crate::perf::jvm::{GcMode, Priority};
+use crate::perf::memory::Memory;
 use crate::{Error, Result};
 use std::collections::HashSet;
 use std::io::Read;
@@ -816,11 +818,14 @@ pub fn launch_options(
         instance: Some(inst.id.clone()),
         account,
         java: c.java.clone().or(default_java),
-        memory_mb: c.memory_mb.unwrap_or(default_memory_mb),
+        memory: Memory::Mb(c.memory_mb.unwrap_or(default_memory_mb)),
         loader: c.loader.as_ref().map(|l| LoaderRequest {
             kind: l.kind,
             version: l.version.clone(),
         }),
+        // The defaults; the desktop app sets its own choice on the result.
+        gc: GcMode::default(),
+        priority: Priority::default(),
     }
 }
 

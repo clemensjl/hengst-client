@@ -96,6 +96,9 @@ pub(crate) struct LaunchContext {
     pub log_config: Option<PathBuf>,
     pub env: Env,
     pub memory_mb: u32,
+    /// Fixed flags of the launcher (`perf::jvm`), after `-Xmx`/`-Xms` and before the version's
+    /// own JVM arguments.
+    pub jvm_flags: Vec<String>,
 }
 
 const WINDOWS_HEAPDUMP: &str =
@@ -114,15 +117,8 @@ pub(crate) fn build_args(v: &VersionJson, ctx: &LaunchContext) -> Result<Vec<Str
         format!("-Xmx{}M", ctx.memory_mb),
         format!("-Xms{}M", ctx.memory_mb.min(512)),
     ];
-    match v.arguments.as_ref().filter(|a| !a.jvm.is_empty()) {
-        Some(a) => out.extend(expand(&a.jvm, &ctx.env)),
-        None => {
-            if ctx.env.os_name == "windows" {
-                out.push(WINDOWS_HEAPDUMP.to_string());
-            }
-            out.extend(LEGACY_JVM.iter().map(|s| s.to_string()));
-        }
-    }
+    out.extend(ctx.jvm_flags.iter().cloned());
+    out.extend(version_jvm_args(v, &ctx.env));
     let log_arg = v
         .logging
         .as_ref()
@@ -145,6 +141,22 @@ pub(crate) fn build_args(v: &VersionJson, ctx: &LaunchContext) -> Result<Vec<Str
             })
         })
         .collect()
+}
+
+/// The JVM arguments the version itself puts on the command line (before substitution): its
+/// `arguments.jvm` that apply on `env`, or for old versions the defaults the launcher adds.
+pub(crate) fn version_jvm_args(v: &VersionJson, env: &Env) -> Vec<String> {
+    match v.arguments.as_ref().filter(|a| !a.jvm.is_empty()) {
+        Some(a) => expand(&a.jvm, env),
+        None => {
+            let mut out = Vec::new();
+            if env.os_name == "windows" {
+                out.push(WINDOWS_HEAPDUMP.to_string());
+            }
+            out.extend(LEGACY_JVM.iter().map(|s| s.to_string()));
+            out
+        }
+    }
 }
 
 fn expand(args: &[Argument], env: &Env) -> Vec<String> {
@@ -276,6 +288,7 @@ mod tests {
             log_config: Some(PathBuf::from("C:/h/assets/log_configs/client.xml")),
             env: Env::windows_x64(),
             memory_mb: 2048,
+            jvm_flags: Vec::new(),
         }
     }
 
@@ -441,6 +454,43 @@ mod tests {
             &args[main + 1..],
             &["--username", "Dev", "--assetIndex", "29"]
         );
+    }
+
+    #[test]
+    fn jvm_flags_come_after_memory_and_before_version_args() {
+        let v: VersionJson = serde_json::from_value(json!({
+            "id": "1.21.11", "mainClass": "net.minecraft.client.main.Main",
+            "arguments": { "game": [], "jvm": ["-Dversion.own=1", "-cp", "${classpath}"] }
+        }))
+        .unwrap();
+        let mut c = ctx();
+        c.jvm_flags = vec!["-XX:+UseG1GC".into(), "-XX:MaxGCPauseMillis=50".into()];
+        let args = build_args(&v, &c).unwrap();
+        assert_eq!(
+            &args[..5],
+            [
+                "-Xmx2048M",
+                "-Xms512M",
+                "-XX:+UseG1GC",
+                "-XX:MaxGCPauseMillis=50",
+                "-Dversion.own=1"
+            ]
+        );
+        // Old versions without JVM arguments: the same place.
+        let legacy: VersionJson = serde_json::from_value(json!({
+            "id": "1.8.9", "mainClass": "net.minecraft.client.main.Main",
+            "minecraftArguments": "--version ${version_name}"
+        }))
+        .unwrap();
+        let args = build_args(&legacy, &c).unwrap();
+        assert_eq!(args[2..4], ["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50"]);
+        assert!(args[4].starts_with("-XX:HeapDumpPath="));
+        // What the version brings, for the collector check, with only the arguments that apply.
+        assert_eq!(
+            version_jvm_args(&v, &c.env),
+            ["-Dversion.own=1", "-cp", "${classpath}"]
+        );
+        assert_eq!(version_jvm_args(&legacy, &c.env)[0], WINDOWS_HEAPDUMP);
     }
 
     #[test]
