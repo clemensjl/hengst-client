@@ -20,6 +20,9 @@ import { AboutPanel } from "@/features/about/AboutPanel";
 import { describeError } from "@/features/errors/errorCopy";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
+import type { GcSetting } from "@/ipc/bindings/GcSetting";
+import type { GpuStatusDto } from "@/ipc/bindings/GpuStatusDto";
+import type { PrioritySetting } from "@/ipc/bindings/PrioritySetting";
 import type { JavaProblem } from "@/ipc/bindings/JavaProblem";
 import { api } from "@/ipc/client";
 import { errorOf } from "@/ipc/errors";
@@ -458,6 +461,183 @@ function AutoMemorySwitch({ saved }: { saved: boolean }) {
   );
 }
 
+const GC_KEYS: Record<GcSetting, string> = {
+  auto: "settings.gc.auto",
+  g1: "settings.gc.g1",
+  zgc: "settings.gc.zgc",
+  none: "settings.gc.none",
+};
+
+/** DESIGN.md 11.7 "Performance", under "Advanced": the garbage collector flags of a start. */
+function GcSelect({ saved }: { saved: GcSetting }) {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const update = useApp((s) => s.updateSettings);
+  const choice = useChoice<GcSetting>(saved, (v) => update({ gc: v }));
+  const options: SegmentOption<GcSetting>[] = (Object.keys(GC_KEYS) as GcSetting[]).map(
+    (value) => ({ value, label: t(GC_KEYS[value]) }),
+  );
+  // Segments, not a select: the radio group is in the start bundle already, a select is not.
+  return (
+    <div>
+      <p id={labelId} className="mb-2 text-label">
+        {t("settings.gc.label")}
+      </p>
+      <Segments
+        value={choice.value}
+        options={options}
+        onChange={choice.choose}
+        labelledBy={labelId}
+        className="flex flex-wrap gap-2"
+      />
+      <HelpLine failed={choice.failed} slow={choice.slow} />
+    </div>
+  );
+}
+
+/**
+ * A switch with a help sentence under it (DESIGN.md 10.8, 10.7): the whole 40 px row toggles, the
+ * line under it is the switch's description and holds the help, "Saving…" or the error.
+ */
+function SwitchRow({
+  checked,
+  onChange,
+  label,
+  line,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  line: { tone: "help" | "error"; text: string };
+}) {
+  const lineId = useId();
+  return (
+    <div>
+      <label className="flex min-h-10 cursor-pointer items-center gap-3 text-small">
+        <Switch checked={checked} onCheckedChange={onChange} aria-describedby={lineId} />
+        {label}
+      </label>
+      <FieldLine id={lineId} tone={line.tone}>
+        <span className="max-w-[72ch] text-pretty">{line.text}</span>
+      </FieldLine>
+    </div>
+  );
+}
+
+/** DESIGN.md 11.7 "Performance", under "Advanced": above-normal priority for the game. */
+function PrioritySwitch({ saved }: { saved: PrioritySetting }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const choice = useChoice<boolean>(saved === "aboveNormal", (v) =>
+    update({ priority: v ? "aboveNormal" : "normal" }),
+  );
+  return (
+    <SwitchRow
+      checked={choice.value}
+      onChange={(v) => void choice.choose(v)}
+      label={t("settings.priority.label")}
+      line={
+        choice.failed
+          ? { tone: "error", text: t("settings.saveFailed") }
+          : { tone: "help", text: choice.slow ? t("common.saving") : t("settings.priority.help") }
+      }
+    />
+  );
+}
+
+type GpuLoad =
+  { status: "loading" } | { status: "ready"; data: GpuStatusDto } | { status: "error" };
+
+/**
+ * DESIGN.md 11.7 "Performance", under "Advanced": the Windows per-user graphics preference for the
+ * Java a start runs. Opt-in; turning it off takes back what Hengst Client wrote. The state line
+ * comes from `gpu_status` and is read again after every change.
+ */
+function GpuSetting({ saved }: { saved: boolean }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const [state, setState] = useState<GpuLoad>({ status: "loading" });
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState<"save" | "revert" | null>(null);
+  const [slow, setSlow] = useState(false);
+  const busy = useRef(false);
+
+  const load = async () => {
+    try {
+      setState({ status: "ready", data: await api.gpuStatus() });
+    } catch {
+      setState({ status: "error" });
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  // `again`: the take-back failed, so off is sent once more although the switch is off already.
+  const choose = async (value: boolean, again = false) => {
+    if (busy.current || (value === saved && !again)) return;
+    busy.current = true;
+    setPending(value);
+    setFailed(null);
+    const timer = setTimeout(() => setSlow(true), 400);
+    try {
+      await update({ gpuHighPerformance: value });
+    } catch (e) {
+      setFailed(errorOf(e).code === "gpuPreference" ? "revert" : "save");
+    } finally {
+      clearTimeout(timer);
+      busy.current = false;
+      setSlow(false);
+      setPending(null);
+      void load();
+    }
+  };
+
+  const checked = pending ?? (failed === "revert" ? false : saved);
+  const line: { tone: "help" | "error"; text: string } =
+    failed === "revert"
+      ? { tone: "error", text: t("settings.gpu.revertFailed") }
+      : failed === "save"
+        ? { tone: "error", text: t("settings.saveFailed") }
+        : { tone: "help", text: slow ? t("common.saving") : t("settings.gpu.help") };
+
+  let status: string[] = [];
+  if (state.status === "ready") {
+    const { ours, foreign } = state.data;
+    if (ours > 0) status.push(t("settings.gpu.ours", { count: ours }));
+    if (foreign > 0) status.push(t("settings.gpu.foreign", { count: foreign }));
+    if (status.length === 0) status = [saved ? t("settings.gpu.next") : t("settings.gpu.unset")];
+  }
+
+  return (
+    <div>
+      <SwitchRow
+        checked={checked}
+        onChange={(v) => void choose(v)}
+        label={t("settings.gpu.label")}
+        line={line}
+      />
+      {failed === "revert" && (
+        <Button variant="link" onClick={() => void choose(false, true)}>
+          {t("common.retry")}
+        </Button>
+      )}
+      {/* Mounted empty, so the first state is announced too. */}
+      <div role="status" className="mt-1 flex flex-col text-small text-muted-foreground">
+        {status.map((s) => (
+          <span key={s}>{s}</span>
+        ))}
+        {state.status === "error" ? t("settings.gpu.statusFailed") : null}
+      </div>
+      {state.status === "error" && (
+        <Button variant="link" onClick={() => void load()}>
+          {t("common.retry")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** DESIGN.md 11.7 "Launch": the whole 40 px row (label and switch) toggles. */
 function MinimizeSwitch({ saved }: { saved: boolean }) {
   const { t } = useTranslation();
@@ -599,7 +779,12 @@ export function SettingsView() {
         <AutoMemorySwitch saved={settings.memoryAuto} />
         <MemoryField saved={settings.memoryMb} auto={settings.memoryAuto} />
         <Advanced forced={Boolean(settings.javaOverride?.problem)}>
-          <JavaSetting />
+          <div className="flex flex-col gap-4">
+            <JavaSetting />
+            <GcSelect saved={settings.gc} />
+            <PrioritySwitch saved={settings.priority} />
+            <GpuSetting saved={settings.gpuHighPerformance} />
+          </div>
         </Advanced>
       </Section>
       <Section title={t("settings.launch.title")} titleId={ids[3]}>
