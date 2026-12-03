@@ -7,7 +7,8 @@ import type { LogLevelDto } from "@/ipc/bindings/LogLevelDto";
 import type { LogLineDto } from "@/ipc/bindings/LogLineDto";
 import type { LogRunDto } from "@/ipc/bindings/LogRunDto";
 import type { LogTimeDto } from "@/ipc/bindings/LogTimeDto";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 
 /** The five level groups of the filter (DESIGN.md 10.13), in the order the menu lists them. */
 export type LevelGroup = "error" | "warning" | "info" | "debug" | "other";
@@ -309,11 +310,6 @@ export function initialIndex(
 }
 
 /** Text of an error that did not come from the backend. */
-function errorOf(e: unknown): ErrorDto {
-  if (e instanceof IpcError) return e.dto;
-  return { code: "internal", params: {}, action: null, detail: String(e) };
-}
-
 export type AttachState =
   | { status: "idle" }
   | { status: "attaching"; runId: number }

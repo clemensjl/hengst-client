@@ -1,7 +1,7 @@
 /**
  * The one displayed element with this role and accessible name, or `null` when there is none or
  * more than one. Covers explicit roles and the implicit ones the specs need: `heading` (h1 to h6),
- * `button`, `checkbox`, `textbox`. The name is computed as in `focusedName`.
+ * `button`, `checkbox`, `textbox`, `searchbox`, `list`. The name is computed as in `focusedName`.
  *
  * Skipped, as the accessibility tree skips them: anything inside an `aria-hidden="true"` subtree
  * (Base UI's checkbox puts a hidden `<input type="checkbox" aria-hidden>` beside the real one) and
@@ -24,6 +24,8 @@ export function singleByRole(
     button: "button",
     checkbox: 'input[type="checkbox"]',
     textbox: 'input:not([type]),input[type="text"],textarea',
+    searchbox: 'input[type="search"]',
+    list: "ul,ol",
   };
   const selector = [`[role="${wantedRole}"]`, implicit[wantedRole]].filter(Boolean).join(",");
   // Text inside `aria-hidden="true"` is no part of a name.

@@ -22,6 +22,30 @@ use std::time::{Duration, Instant};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// Every notice the core can send has a text in both UI languages, with the params it needs.
+#[test]
+fn every_notice_key_has_de_and_en() {
+    let de: BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../../src/i18n/de.json")).unwrap();
+    let en: BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../../src/i18n/en.json")).unwrap();
+    for kind in NoticeKey::ALL {
+        let key = match serde_json::to_value(NoticeKeyDto::from(*kind)).unwrap() {
+            serde_json::Value::String(s) => format!("play.notice.{s}"),
+            other => panic!("{other:?}"),
+        };
+        for (lang, texts) in [("de", &de), ("en", &en)] {
+            let text = texts
+                .get(&key)
+                .unwrap_or_else(|| panic!("{key} is missing in {lang}.json"));
+            assert!(
+                text.contains("{{loader}}") && text.contains("{{game}}"),
+                "{key} in {lang}.json lacks a param: {text}"
+            );
+        }
+    }
+}
+
 /// Fake, with characters that change in JSON or in a URL.
 const TOKEN: &str = "test-FAKE-ACCESS-TOKEN-7f3a.play/Tok+en=x";
 const WAIT: Duration = Duration::from_secs(60);
@@ -967,15 +991,24 @@ fn progress_maps_one_to_one_and_keeps_paths_out() {
         play_event(Progress::InstallLog { path: root.into() }, root),
         None
     );
-    let Some(PlayEvent::Notice { message }) = play_event(
+    let Some(PlayEvent::Notice { key, params }) = play_event(
         Progress::Notice {
-            message: r"waiting for the lock C:\Users\Mira_K\AppData\x.lock: held".into(),
+            kind: NoticeKey::InstallLockWait,
+            params: BTreeMap::from([
+                ("loader".to_string(), "Forge".to_string()),
+                (
+                    "game".to_string(),
+                    r"waiting for the lock C:\Users\Mira_K\AppData\x.lock: held".to_string(),
+                ),
+            ]),
         },
         root,
     ) else {
         panic!()
     };
-    assert!(!message.contains("Mira_K"), "{message}");
+    assert_eq!(key, NoticeKeyDto::InstallLockWait);
+    assert_eq!(params["loader"], "Forge");
+    assert!(!params["game"].contains("Mira_K"), "{params:?}");
     assert_eq!(
         play_event(
             Progress::InstallFinished {

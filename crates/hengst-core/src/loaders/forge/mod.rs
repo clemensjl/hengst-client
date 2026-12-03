@@ -3,7 +3,7 @@
 pub(crate) mod installer;
 pub(crate) mod processors;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use super::{sort_newest_first, LoaderEndpoints, LoaderKind, LoaderVersion};
 use crate::download::{fill_missing_sha1, get_bytes, sha1_file, Download, Downloader};
 use crate::libraries::maven_path;
 use crate::paths::{join_relative, validate_id, Paths};
-use crate::progress::Progress;
+use crate::progress::{NoticeKey, Progress};
 use crate::version::VersionJson;
 use crate::{Error, Result};
 
@@ -210,6 +210,7 @@ pub(crate) async fn fetch_installer(
         path: join_relative(&paths.libraries(), &rel)?,
         sha1: None,
         sha1_from_cache: false,
+        sha512: None,
     }];
     let dl = dl.clone().with_sha1_cache(paths.sha1_cache());
     if !item[0].path.exists() {
@@ -525,9 +526,13 @@ pub(crate) fn finish_install(
         &install_lock_path(paths, &fi.game)?,
         &format!("{} for Minecraft {}", fi.kind, fi.game),
         LockTiming::DEFAULT,
-        &|m| {
+        &|_| {
             progress(Progress::Notice {
-                message: m.to_string(),
+                kind: NoticeKey::InstallLockWait,
+                params: BTreeMap::from([
+                    ("loader".to_string(), fi.kind.display_name().to_string()),
+                    ("game".to_string(), fi.game.clone()),
+                ]),
             })
         },
     )?;

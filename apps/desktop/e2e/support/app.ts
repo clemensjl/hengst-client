@@ -13,6 +13,7 @@ import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { runPowerShell } from "./guard.ts";
 import { singleByRole } from "./roles.ts";
+import { storedZip } from "./zip.ts";
 
 /** The cargo workspace root (where cargo is run from). */
 const WORKSPACE = resolve(import.meta.dirname, "../../../..");
@@ -130,6 +131,64 @@ function seedTooNewInstance(home: string) {
   write("damaged", "{ not json");
 }
 
+/** The instance the content spec works on: 9.9 with Fabric, the mock's mods fit it. */
+export const MODS_ID = "e2e-mods";
+export const MODS_NAME = "E2E Mods";
+
+function seedModsInstance(home: string) {
+  writeFileSync(
+    join(home, "settings.json"),
+    JSON.stringify({ format: 1, language: "en", theme: "light", selectedInstance: MODS_ID }),
+  );
+  const dir = join(home, "instances", MODS_ID);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "instance.json"),
+    JSON.stringify({
+      format: 1,
+      name: MODS_NAME,
+      game: "9.9",
+      loader: { kind: "fabric", version: "0.99.0" },
+      createdAt: 1,
+    }),
+  );
+}
+
+/** The `.mrpack` of the pack spec, in the data folder, and the pick file that stands in for the dialog. */
+export const PACK_FILE = "e2e-pack.mrpack";
+export const PACK_NAME = "E2E Pack";
+
+function seedPack(home: string) {
+  seedGame({ devAccount: true })(home);
+  const index = {
+    formatVersion: 1,
+    game: "minecraft",
+    versionId: "1.0.0",
+    name: PACK_NAME,
+    files: [],
+    dependencies: { minecraft: "9.9" },
+  };
+  writeFileSync(
+    join(home, PACK_FILE),
+    storedZip({
+      "modrinth.index.json": JSON.stringify(index),
+      "overrides/config/e2e.txt": "from the pack",
+      // A jar without platform origin: the preview warns about it.
+      "overrides/mods/extra.jar": "not a real jar",
+      // What fake-java does when the imported instance starts: wait until the spec says stop.
+      "overrides/fake-java.txt": "out PACK GAME RUNNING\nwait release-pack\n",
+    }),
+  );
+}
+
+/** Points the next "Import modpack" at the spec's pack (`e2e_hook.rs` reads and removes it). */
+export function pickPack() {
+  const home = process.env.HENGST_E2E_HOME!;
+  const tmp = join(home, "e2e-pick.tmp");
+  writeFileSync(tmp, join(home, PACK_FILE));
+  renameSync(tmp, join(home, "e2e-pick.txt"));
+}
+
 /** Per spec file; files not named here run against the `ok` scenario. */
 const SETUPS: Record<string, SpecSetup> = {
   // Every sign-in answer waits a second: the code view and "Signing in…" stay long enough to act on.
@@ -138,6 +197,8 @@ const SETUPS: Record<string, SpecSetup> = {
   "sign-in-declined.e2e.ts": { scenario: "declined" },
   "instances.e2e.ts": { scenario: "ok" },
   "instances-too-new.e2e.ts": { scenario: "ok", seed: seedTooNewInstance },
+  "content.e2e.ts": { scenario: "ok", seed: seedModsInstance },
+  "pack.e2e.ts": { scenario: "ok", seed: seedPack },
   // Signs in E2EPlayer (a Microsoft account, so the token in the game's arguments is a real
   // secret to look for); every Mojang answer waits, so the preparation can be watched and cancelled.
   "play.e2e.ts": { scenario: "ok", mojangDelayMs: 400, seed: seedGame({ devAccount: false }) },

@@ -1,6 +1,8 @@
 //! Opening pages in the system browser. The web view names a `UrlTarget`; the address is fixed
 //! here, so no URL from JavaScript ever reaches the opener.
 
+use crate::accounts::internal;
+use crate::dto::content::ProviderDto;
 use crate::dto::error::{ErrorCode, ErrorDto, UrlTarget};
 use crate::dto::instances::OpenTarget;
 use crate::error::{error_dto, redact, strip_paths};
@@ -10,8 +12,10 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
-pub fn resolve_url(target: &UrlTarget) -> &'static str {
-    match target {
+/// The fixed address of a target; `None` for a project page, whose address `project_page_url`
+/// builds.
+pub fn resolve_url(target: &UrlTarget) -> Option<&'static str> {
+    Some(match target {
         UrlTarget::Repository => "https://github.com/clemensjl/hengst-client",
         UrlTarget::SignInHelp => "https://github.com/clemensjl/hengst-client#readme",
         UrlTarget::XboxSignup => "https://www.xbox.com/",
@@ -19,15 +23,69 @@ pub fn resolve_url(target: &UrlTarget) -> &'static str {
         UrlTarget::DeviceLogin => "https://www.microsoft.com/link",
         // The "Build" section of the README, which says how to set the Microsoft client id.
         UrlTarget::BuildHelp => "https://github.com/clemensjl/hengst-client#build",
+        UrlTarget::ProjectPage { .. } => return None,
+    })
+}
+
+/// The page of a project on its platform. The slug comes from the web view and stays one path
+/// segment of a fixed https address (never `/`, `\`, `?`, `#`, `%`, whitespace or control
+/// characters). CurseForge: ASCII letters, digits, `-` and `_`, 1 to 64. Modrinth: its documented
+/// slug grammar `^[\w!@$()`.+,"\-']{3,64}$` (letters and digits of any script, `_`, and those
+/// marks), with `"`, `` ` `` and every non-ASCII character percent-encoded. A pack file has no
+/// platform page.
+pub fn project_page_url(provider: ProviderDto, slug: &str) -> Result<String, ErrorDto> {
+    let refused = || crate::content::invalid("slug");
+    match provider {
+        ProviderDto::Modrinth => {
+            let count = slug.chars().count();
+            let ok = (3..=64).contains(&count)
+                && slug
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "_!@$()`.+,\"-'".contains(c));
+            if !ok {
+                return Err(refused());
+            }
+            let mut segment = String::new();
+            for c in slug.chars() {
+                if c.is_ascii() && !matches!(c, '"' | '`') {
+                    segment.push(c);
+                } else {
+                    for b in c.to_string().bytes() {
+                        segment.push_str(&format!("%{b:02X}"));
+                    }
+                }
+            }
+            return Ok(format!("https://modrinth.com/mod/{segment}"));
+        }
+        ProviderDto::CurseForge | ProviderDto::Pack => {}
+    }
+    let ok = !slug.is_empty()
+        && slug.len() <= 64
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    if !ok {
+        return Err(refused());
+    }
+    match provider {
+        ProviderDto::CurseForge => Ok(format!(
+            "https://www.curseforge.com/minecraft/mc-mods/{slug}"
+        )),
+        _ => Err(refused()),
     }
 }
 
-/// Opens the fixed address of `target` through `opener`; a refusal becomes `OpenFailed`.
+/// Opens the address of `target` through `opener`; a refusal becomes `OpenFailed`.
 pub fn open_target<E: Display>(
     target: &UrlTarget,
-    opener: impl FnOnce(&'static str) -> Result<(), E>,
+    opener: impl FnOnce(&str) -> Result<(), E>,
 ) -> Result<(), ErrorDto> {
-    opener(resolve_url(target)).map_err(|e| ErrorDto {
+    let url = match (resolve_url(target), target) {
+        (Some(fixed), _) => fixed.to_string(),
+        (None, UrlTarget::ProjectPage { provider, slug }) => project_page_url(*provider, slug)?,
+        (None, _) => return Err(internal("a page without an address")),
+    };
+    opener(&url).map_err(|e| ErrorDto {
         code: ErrorCode::OpenFailed,
         params: BTreeMap::new(),
         action: None,
@@ -403,6 +461,7 @@ mod tests {
     use super::*;
     use crate::dto::error::{ErrorCode, UrlTarget};
 
+    /// The fixed pages.
     const ALL: [UrlTarget; 6] = [
         UrlTarget::Repository,
         UrlTarget::SignInHelp,
@@ -415,12 +474,12 @@ mod tests {
     #[test]
     fn url_targets_are_fixed_https_urls() {
         for t in ALL {
-            assert!(resolve_url(&t).starts_with("https://"), "{t:?}");
-            assert!(!resolve_url(&t).contains('?'), "{t:?}");
+            assert!(resolve_url(&t).unwrap().starts_with("https://"), "{t:?}");
+            assert!(!resolve_url(&t).unwrap().contains('?'), "{t:?}");
         }
         assert_eq!(
             resolve_url(&UrlTarget::DeviceLogin),
-            "https://www.microsoft.com/link"
+            Some("https://www.microsoft.com/link")
         );
     }
 
@@ -448,8 +507,90 @@ mod tests {
         ];
         assert_eq!(want.len(), ALL.len());
         for (target, url) in want {
-            assert_eq!(resolve_url(&target), url, "{target:?}");
+            assert_eq!(resolve_url(&target), Some(url), "{target:?}");
         }
+    }
+
+    #[test]
+    fn project_page_url_is_built_from_a_checked_slug() {
+        let page = |provider, slug: &str| UrlTarget::ProjectPage {
+            provider,
+            slug: slug.into(),
+        };
+        for (target, want) in [
+            (
+                page(ProviderDto::Modrinth, "sodium"),
+                "https://modrinth.com/mod/sodium",
+            ),
+            (
+                page(ProviderDto::CurseForge, "jei"),
+                "https://www.curseforge.com/minecraft/mc-mods/jei",
+            ),
+            (
+                page(ProviderDto::Modrinth, "fabric_api-2"),
+                "https://modrinth.com/mod/fabric_api-2",
+            ),
+            // Modrinth's slug grammar `^[\w!@$()`.+,"\-']{3,64}$`; the two characters a URL path
+            // may not hold as they are, and every non-ASCII one, are percent-encoded.
+            (
+                page(ProviderDto::Modrinth, "sodium-extra.v2"),
+                "https://modrinth.com/mod/sodium-extra.v2",
+            ),
+            (
+                page(ProviderDto::Modrinth, "wow!@$()+,'-mod"),
+                "https://modrinth.com/mod/wow!@$()+,'-mod",
+            ),
+            (
+                page(ProviderDto::Modrinth, "a\"b`c"),
+                "https://modrinth.com/mod/a%22b%60c",
+            ),
+            (
+                page(ProviderDto::Modrinth, "café"),
+                "https://modrinth.com/mod/caf%C3%A9",
+            ),
+        ] {
+            let mut seen = vec![];
+            open_target(&target, |url| {
+                seen.push(url.to_string());
+                Ok::<(), String>(())
+            })
+            .unwrap();
+            assert_eq!(seen, [want]);
+        }
+        let long = "a".repeat(65);
+        for bad in [
+            page(ProviderDto::Modrinth, ""),
+            page(ProviderDto::Modrinth, "../admin"),
+            page(ProviderDto::Modrinth, "a/b"),
+            page(ProviderDto::Modrinth, "a?x=1"),
+            page(ProviderDto::Modrinth, "a#b"),
+            page(ProviderDto::Modrinth, "a%2Fb"),
+            page(ProviderDto::Modrinth, "a b"),
+            page(ProviderDto::CurseForge, "é"),
+            page(ProviderDto::CurseForge, "a.b"),
+            page(ProviderDto::Modrinth, &long),
+            page(ProviderDto::Modrinth, "ab"),
+            page(ProviderDto::Modrinth, "a\\bc"),
+            page(ProviderDto::Modrinth, "a\u{7}bc"),
+            page(ProviderDto::Modrinth, "a\tbc"),
+            page(ProviderDto::Modrinth, "a\u{202e}bc"),
+            page(ProviderDto::Pack, "sodium"),
+        ] {
+            let err = open_target(&bad, |_| -> Result<(), String> {
+                panic!("the opener must not be reached for {bad:?}")
+            })
+            .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "{bad:?}");
+        }
+        // The wire form: the provider and slug, never a URL.
+        let json = serde_json::to_string(&page(ProviderDto::Modrinth, "sodium")).unwrap();
+        assert_eq!(
+            json,
+            r#"{"projectPage":{"provider":"modrinth","slug":"sodium"}}"#
+        );
+        assert!(
+            serde_json::from_str::<UrlTarget>(r#"{"projectPage":{"url":"https://evil"}}"#).is_err()
+        );
     }
 
     #[test]
@@ -461,7 +602,7 @@ mod tests {
                 Ok::<(), String>(())
             })
             .unwrap();
-            assert_eq!(seen, [resolve_url(&t)], "{t:?}");
+            assert_eq!(seen, [resolve_url(&t).unwrap()], "{t:?}");
         }
     }
 

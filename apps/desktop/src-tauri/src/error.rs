@@ -103,6 +103,51 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         }
         Error::InvalidInstanceName(_) => (ErrorCode::InvalidInstanceName, None),
         Error::Cancelled => (ErrorCode::Cancelled, None),
+        Error::RateLimited { provider } => {
+            put("provider", provider.to_string());
+            (ErrorCode::RateLimited, Some(Retry))
+        }
+        Error::ContentNeedsLoader => (ErrorCode::ContentNeedsLoader, None),
+        Error::ContentUnavailable { provider } => {
+            put("provider", provider.to_string());
+            (ErrorCode::ContentUnavailable, None)
+        }
+        Error::NoCompatibleVersion { project } => {
+            put("project", project.clone());
+            (ErrorCode::NoCompatibleVersion, None)
+        }
+        Error::IncompatibleContent { project, with } => {
+            put("project", project.clone());
+            put("with", with.clone());
+            (ErrorCode::IncompatibleContent, None)
+        }
+        Error::DistributionBlocked { project } => {
+            put("project", project.clone());
+            (ErrorCode::DistributionBlocked, None)
+        }
+        Error::TooManyDependencies { project, limit } => {
+            put("project", project.clone());
+            put("limit", limit.to_string());
+            (ErrorCode::TooManyDependencies, None)
+        }
+        Error::ContentFileExists { file } => {
+            put("file", file.clone());
+            (ErrorCode::ContentFileExists, None)
+        }
+        Error::ContentNotFound { file } => {
+            put("file", file.clone());
+            (ErrorCode::ContentNotFound, None)
+        }
+        Error::PackInvalid(_) => (ErrorCode::PackInvalid, None),
+        Error::PackHostRefused { host } => {
+            put("host", host.clone());
+            (ErrorCode::PackHostRefused, None)
+        }
+        Error::PackTooLarge => (ErrorCode::PackTooLarge, None),
+        Error::PackUnsupportedLoader { name } => {
+            put("name", name.clone());
+            (ErrorCode::PackUnsupportedLoader, None)
+        }
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
         Error::Json(_) => (ErrorCode::Internal, None),
@@ -382,6 +427,7 @@ mod mapping_tests {
     use super::*;
     use crate::dto::error::{ErrorAction, ErrorCode, UrlTarget};
     use hengst_core::auth::AuthError;
+    use hengst_core::content::Provider;
     use hengst_core::loaders::LoaderHint;
     use std::path::PathBuf;
 
@@ -843,6 +889,101 @@ mod mapping_tests {
                 None,
                 &[],
             ),
+            row(
+                Error::RateLimited {
+                    provider: Provider::Modrinth,
+                },
+                ErrorCode::RateLimited,
+                Some(Retry),
+                &[("provider", "Modrinth")],
+            ),
+            row(
+                Error::ContentNeedsLoader,
+                ErrorCode::ContentNeedsLoader,
+                None,
+                &[],
+            ),
+            row(
+                Error::ContentUnavailable {
+                    provider: Provider::CurseForge,
+                },
+                ErrorCode::ContentUnavailable,
+                None,
+                &[("provider", "CurseForge")],
+            ),
+            row(
+                Error::NoCompatibleVersion {
+                    project: "Sodium".into(),
+                },
+                ErrorCode::NoCompatibleVersion,
+                None,
+                &[("project", "Sodium")],
+            ),
+            row(
+                Error::IncompatibleContent {
+                    project: "Sodium".into(),
+                    with: "OptiFine".into(),
+                },
+                ErrorCode::IncompatibleContent,
+                None,
+                &[("project", "Sodium"), ("with", "OptiFine")],
+            ),
+            row(
+                Error::DistributionBlocked {
+                    project: "Locked".into(),
+                },
+                ErrorCode::DistributionBlocked,
+                None,
+                &[("project", "Locked")],
+            ),
+            row(
+                Error::TooManyDependencies {
+                    project: "Big".into(),
+                    limit: 64,
+                },
+                ErrorCode::TooManyDependencies,
+                None,
+                &[("limit", "64"), ("project", "Big")],
+            ),
+            row(
+                Error::ContentFileExists {
+                    file: "x.jar".into(),
+                },
+                ErrorCode::ContentFileExists,
+                None,
+                &[("file", "x.jar")],
+            ),
+            row(
+                Error::ContentNotFound {
+                    file: "x.jar".into(),
+                },
+                ErrorCode::ContentNotFound,
+                None,
+                &[("file", "x.jar")],
+            ),
+            row(
+                Error::PackInvalid("the file is not a zip archive".into()),
+                ErrorCode::PackInvalid,
+                None,
+                &[],
+            ),
+            row(
+                Error::PackHostRefused {
+                    host: "evil.example".into(),
+                },
+                ErrorCode::PackHostRefused,
+                None,
+                &[("host", "evil.example")],
+            ),
+            row(Error::PackTooLarge, ErrorCode::PackTooLarge, None, &[]),
+            row(
+                Error::PackUnsupportedLoader {
+                    name: "liteloader".into(),
+                },
+                ErrorCode::PackUnsupportedLoader,
+                None,
+                &[("name", "liteloader")],
+            ),
         ]
     }
 
@@ -1186,10 +1327,23 @@ mod mapping_tests {
             ErrorCode::InstanceRunning => "instanceRunning",
             ErrorCode::JavaInvalid => "javaInvalid",
             ErrorCode::Busy => "busy",
+            ErrorCode::ContentNeedsLoader => "contentNeedsLoader",
+            ErrorCode::ContentUnavailable => "contentUnavailable",
+            ErrorCode::RateLimited => "rateLimited",
+            ErrorCode::NoCompatibleVersion => "noCompatibleVersion",
+            ErrorCode::IncompatibleContent => "incompatibleContent",
+            ErrorCode::DistributionBlocked => "distributionBlocked",
+            ErrorCode::TooManyDependencies => "tooManyDependencies",
+            ErrorCode::ContentFileExists => "contentFileExists",
+            ErrorCode::ContentNotFound => "contentNotFound",
+            ErrorCode::PackInvalid => "packInvalid",
+            ErrorCode::PackHostRefused => "packHostRefused",
+            ErrorCode::PackTooLarge => "packTooLarge",
+            ErrorCode::PackUnsupportedLoader => "packUnsupportedLoader",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 54] = [
+    const ALL_CODES: [ErrorCode; 67] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1244,6 +1398,19 @@ mod mapping_tests {
         ErrorCode::InstanceRunning,
         ErrorCode::JavaInvalid,
         ErrorCode::Busy,
+        ErrorCode::ContentNeedsLoader,
+        ErrorCode::ContentUnavailable,
+        ErrorCode::RateLimited,
+        ErrorCode::NoCompatibleVersion,
+        ErrorCode::IncompatibleContent,
+        ErrorCode::DistributionBlocked,
+        ErrorCode::TooManyDependencies,
+        ErrorCode::ContentFileExists,
+        ErrorCode::ContentNotFound,
+        ErrorCode::PackInvalid,
+        ErrorCode::PackHostRefused,
+        ErrorCode::PackTooLarge,
+        ErrorCode::PackUnsupportedLoader,
     ];
 
     #[test]

@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
+import type { NoticeKeyDto } from "@/ipc/bindings/NoticeKeyDto";
 import type { PlayEvent } from "@/ipc/bindings/PlayEvent";
 
 /** The phase line of the launch panel (DESIGN.md 10.12). */
@@ -29,8 +30,8 @@ export interface LaunchProgress {
   step: { index: number; total: number; name: string } | null;
   /** The install log the core reported, relative to the data folder. */
   installLog: string | null;
-  /** The last two notices. */
-  notices: string[];
+  /** The last two notices, as the core named them (the panel translates them). */
+  notices: { key: NoticeKeyDto; params: Record<string, string> }[];
   outcome: LaunchOutcome | null;
 }
 
@@ -73,7 +74,7 @@ export function reduce(p: LaunchProgress, e: PlayEvent): LaunchProgress {
     case "installLog":
       return { ...p, installLog: e.data.path };
     case "notice":
-      return { ...p, notices: [...p.notices, e.data.message].slice(-2) };
+      return { ...p, notices: [...p.notices, { ...e.data }].slice(-2) };
     case "started":
       return { ...p, outcome: { kind: "started", runId: e.data.runId } };
     case "failed":

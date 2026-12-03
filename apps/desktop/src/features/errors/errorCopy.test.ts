@@ -140,6 +140,19 @@ const ALL_CODES = [
   "instanceRunning",
   "javaInvalid",
   "busy",
+  "contentNeedsLoader",
+  "contentUnavailable",
+  "rateLimited",
+  "noCompatibleVersion",
+  "incompatibleContent",
+  "distributionBlocked",
+  "tooManyDependencies",
+  "contentFileExists",
+  "contentNotFound",
+  "packInvalid",
+  "packHostRefused",
+  "packTooLarge",
+  "packUnsupportedLoader",
 ];
 
 describe("wire codes and copy groups", () => {

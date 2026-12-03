@@ -100,6 +100,34 @@ pub enum Error {
     InstanceMoveUnknown { id: String },
     #[error("the operation was cancelled")]
     Cancelled,
+    #[error("this instance has no mod loader; mods need Fabric, Quilt, Legacy Fabric, Forge or NeoForge")]
+    ContentNeedsLoader,
+    #[error("{provider} is not available in this build")]
+    ContentUnavailable { provider: crate::content::Provider },
+    #[error("{provider} is limiting requests right now; try again in a moment")]
+    RateLimited { provider: crate::content::Provider },
+    #[error("no version of {project} fits the game version and loader of this instance")]
+    NoCompatibleVersion { project: String },
+    #[error("{project} is incompatible with the installed {with}")]
+    IncompatibleContent { project: String, with: String },
+    #[error("{project} may only be downloaded on CurseForge itself")]
+    DistributionBlocked { project: String },
+    #[error(
+        "{project} needs more than {limit} files at once, which the launcher does not install"
+    )]
+    TooManyDependencies { project: String, limit: usize },
+    #[error("a file named {file} is already in the mods folder; it is left as it is")]
+    ContentFileExists { file: String },
+    #[error("{file} is not in the mods folder")]
+    ContentNotFound { file: String },
+    #[error("invalid modpack: {0}")]
+    PackInvalid(String),
+    #[error("the modpack wants a file from {host}, which is not an allowed download host")]
+    PackHostRefused { host: String },
+    #[error("the modpack is larger than the launcher accepts")]
+    PackTooLarge,
+    #[error("the modpack needs {name}, which the launcher does not support")]
+    PackUnsupportedLoader { name: String },
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]

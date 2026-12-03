@@ -21,7 +21,8 @@ import { describeError } from "@/features/errors/errorCopy";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { JavaProblem } from "@/ipc/bindings/JavaProblem";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import type { Lang } from "@/i18n";
 import type { ThemeSetting } from "@/theme/theme";
 import { useApp } from "@/stores/app";
@@ -29,9 +30,6 @@ import { useApp } from "@/stores/app";
 /** DESIGN.md 11.7: the memory range, as Rust checks it too (`MEMORY_MB`). */
 const MEMORY_MIN = 512;
 const MEMORY_MAX = 65536;
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /**
  * A setting that saves when chosen (DESIGN.md 11.7). The chosen value shows at once; if saving fails
@@ -82,22 +80,23 @@ function Section({
   );
 }
 
-/** One line of fixed height under a control: nothing moves when it fills. */
+/**
+ * One line of fixed height under a control: nothing moves when it fills. A status and an alert
+ * region both stay mounted; the text goes into the one it needs (see `FieldLine`).
+ */
 function HelpLine({ failed, slow }: { failed: boolean; slow: boolean }) {
   const { t } = useTranslation();
   return (
-    <p
-      className="mt-2 flex h-5 items-center gap-2 text-small text-muted-foreground"
-      role={failed ? "alert" : "status"}
-    >
-      {failed ? (
-        <span className="flex items-center gap-2 text-danger">
-          <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
-          {t("settings.saveFailed")}
-        </span>
-      ) : slow ? (
-        t("common.saving")
-      ) : null}
+    <p className="mt-2 flex h-5 items-center gap-2 text-small text-muted-foreground">
+      <span role="status">{!failed && slow ? t("common.saving") : null}</span>
+      <span role="alert" className="flex items-center gap-2 text-danger">
+        {failed ? (
+          <>
+            <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+            {t("settings.saveFailed")}
+          </>
+        ) : null}
+      </span>
     </p>
   );
 }

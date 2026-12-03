@@ -33,7 +33,22 @@ macro_rules! with_commands {
             log::log_attach,
             log::log_ack,
             log::log_detach,
-            log::log_copy
+            log::log_copy,
+            content::content_search,
+            content::content_categories,
+            content::content_versions,
+            content::content_plan_install,
+            content::content_install,
+            content::content_list,
+            content::content_set_enabled,
+            content::content_remove,
+            content::content_updates_check,
+            content::content_updates_apply,
+            content::content_cancel,
+            packs::pack_choose,
+            packs::pack_install,
+            packs::pack_cancel,
+            packs::pack_discard
         )
     };
 }

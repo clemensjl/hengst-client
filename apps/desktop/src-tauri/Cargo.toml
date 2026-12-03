@@ -1,6 +1,6 @@
 [package]
 name = "hengst-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 # tauri 2.12 needs Rust 1.90; the core and the CLI keep the workspace value.
 rust-version = "1.90"
@@ -29,10 +29,14 @@ e2e = ["dep:hengst-testkit"]
 tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
+# Random plan and preview ids (content commands).
+getrandom.workspace = true
 hengst-core = { path = "../../../crates/hengst-core" }
 hengst-testkit = { path = "../../../crates/hengst-testkit", optional = true }
 serde.workspace = true
 serde_json.workspace = true
+# The hash of a picked `.mrpack`, checked again before the import.
+sha2.workspace = true
 tauri = { version = "=2.12.7", features = ["tray-icon"] }
 tauri-plugin-dialog = "=2.7.3"
 tauri-plugin-opener = "=2.7.3"

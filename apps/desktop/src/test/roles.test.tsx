@@ -84,6 +84,25 @@ describe("singleByRole", () => {
     expect(find("button", "CopyCopied")).toBeNull();
   });
 
+  it("knows the implicit searchbox and list roles", () => {
+    render(
+      <>
+        <label htmlFor="q">Search mods</label>
+        <input id="q" type="search" />
+        <ul aria-label="Search results">
+          <li>One</li>
+        </ul>
+        <ol aria-label="Installed mods">
+          <li>Two</li>
+        </ol>
+      </>,
+    );
+    expect(find("searchbox", "Search mods")?.getAttribute("type")).toBe("search");
+    expect(find("textbox", "Search mods")).toBeNull();
+    expect(find("list", "Search results")?.tagName).toBe("UL");
+    expect(find("list", "Installed mods")?.tagName).toBe("OL");
+  });
+
   it("finds nothing when the name is ambiguous", () => {
     render(
       <>

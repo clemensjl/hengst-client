@@ -60,12 +60,36 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   instanceRunning: keys("instanceRunning"),
   javaInvalid: keys("javaInvalid"),
   busy: keys("busy"),
+  contentNeedsLoader: keys("contentNeedsLoader"),
+  contentUnavailable: keys("contentUnavailable"),
+  rateLimited: keys("rateLimited"),
+  noCompatibleVersion: keys("noCompatibleVersion"),
+  incompatibleContent: keys("incompatibleContent"),
+  distributionBlocked: keys("distributionBlocked"),
+  tooManyDependencies: keys("tooManyDependencies"),
+  contentFileExists: keys("contentFileExists"),
+  contentNotFound: keys("contentNotFound"),
+  packInvalid: keys("packInvalid"),
+  packHostRefused: keys("packHostRefused"),
+  packTooLarge: keys("packTooLarge"),
+  packUnsupportedLoader: keys("packUnsupportedLoader"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];
 
 /** The params the copy interpolates; everything else in `params` is technical and stays in the details. */
-const COPY_PARAMS = ["loader", "game", "version", "name"] as const;
+const COPY_PARAMS = [
+  "loader",
+  "game",
+  "version",
+  "name",
+  "provider",
+  "project",
+  "with",
+  "file",
+  "limit",
+  "host",
+] as const;
 
 /**
  * Where an error shows up, for codes whose wording depends on it: `errors.<code>.<context>.title`
@@ -116,7 +140,9 @@ function actionLabel(action: ErrorDto["action"], t: TFunction): string | undefin
     case "openSettings":
       return t("errors.action.openSettings");
     case "openUrl":
-      return t(`errors.action.openUrl.${action.target}`);
+      return typeof action.target === "string"
+        ? t(`errors.action.openUrl.${action.target}`)
+        : t("errors.action.openUrl.projectPage");
     case "openLog":
       return t("errors.action.openLog");
     default:

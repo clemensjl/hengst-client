@@ -10,6 +10,8 @@ pub enum DataScope {
     Settings,
     Accounts,
     Instances,
+    /// The mods of an instance changed (install, switch, remove, update).
+    Content,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

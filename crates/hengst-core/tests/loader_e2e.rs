@@ -808,6 +808,7 @@ fn shape(events: &[Progress]) -> Vec<String> {
         Transfer::GameFiles => "files",
         Transfer::Assets => "assets",
         Transfer::Java => "java",
+        Transfer::Content => "content",
     };
     events
         .iter()
@@ -826,7 +827,7 @@ fn shape(events: &[Progress]) -> Vec<String> {
             Progress::VerifyingInstall => "verifying".to_string(),
             Progress::InstallFinished { .. } => "finished".to_string(),
             Progress::InstallReused => "reused".to_string(),
-            Progress::Notice { message } => format!("notice {message}"),
+            Progress::Notice { kind, params } => format!("notice {}", kind.english(params)),
         })
         .collect()
 }

@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { initI18n } from "@/i18n";
 import type { GameStateDto } from "@/ipc/bindings/GameStateDto";
 import type { LastExit } from "@/ipc/bindings/LastExit";
+import type { PlayEvent } from "@/ipc/bindings/PlayEvent";
 import { useApp } from "@/stores/app";
 import { account } from "@/test/fakeBackend";
 import { instance } from "@/test/instancesBackend";
@@ -14,6 +15,10 @@ import { AccountChip } from "@/features/accounts/AccountChip";
 import { resetLog, useLog } from "@/features/log/logStore";
 import { PlayView } from "./PlayView";
 
+const lockWait = (game: string): PlayEvent => ({
+  event: "notice",
+  data: { key: "installLockWait", params: { loader: "Forge", game } },
+});
 const initial = useApp.getState();
 const running = (runId = 1, since = Date.UTC(2026, 10, 23, 13, 5)): GameStateDto => ({
   state: "running",
@@ -543,16 +548,30 @@ describe("review fixes", () => {
     expect(panel.innerHTML).not.toContain("NaN");
     // Log link, two notices and a failed open: the failure takes a notice's place.
     act(() => b.play({ event: "installLog", data: { path: "logs/i.log" } }));
-    act(() => b.play({ event: "notice", data: { message: "first" } }));
-    act(() => b.play({ event: "notice", data: { message: "second" } }));
+    act(() => b.play(lockWait("1.20.1")));
+    act(() => b.play(lockWait("1.21.1")));
     b.openFails = { code: "openFailed", params: {}, action: null, detail: "d" };
     fireEvent.click(screen.getByRole("button", { name: "Open install log" }));
     await flush();
     const bottom = panel.querySelector('[data-slot="launch-notes"]')!;
     expect(bottom.children).toHaveLength(2);
     expect(bottom.textContent).toContain("The install log could not be opened.");
-    expect(bottom.textContent).toContain("second");
-    expect(bottom.textContent).not.toContain("first");
+    expect(bottom.textContent).toContain("game version 1.21.1");
+    expect(bottom.textContent).not.toContain("1.20.1");
+  });
+
+  it("a notice from the core shows in the UI language, not in English", async () => {
+    initI18n("de", "de-AT");
+    const b = await setup();
+    fireEvent.click(screen.getByRole("button", { name: "Spielen" }));
+    await flush();
+    act(() => b.play({ event: "preparing", data: { op: 1 } }));
+    act(() => b.play(lockWait("1.20.1")));
+    const note = document.querySelector('[data-slot="launch-notes"]')!;
+    expect(note.textContent).toBe(
+      "Eine andere Installation von Forge für Spielversion 1.20.1 läuft. Warte, bis sie fertig ist.",
+    );
+    expect(note.querySelector("[lang]")).toBeNull();
   });
 
   it("a warm start without any phase from the core says Preparing, never an empty panel", async () => {

@@ -109,6 +109,7 @@ pub async fn ensure_runtime(
         path: manifest_path.clone(),
         sha1: Some(entry.manifest.sha1.clone()),
         sha1_from_cache: false,
+        sha512: None,
     })
     .await?;
     let manifest: RuntimeManifest =
@@ -124,6 +125,7 @@ pub async fn ensure_runtime(
                 path: target,
                 sha1: Some(d.raw.sha1.clone()),
                 sha1_from_cache: false,
+                sha512: None,
             }),
             // Links only matter on macOS/Linux, which are out of MVP scope.
             _ => {}

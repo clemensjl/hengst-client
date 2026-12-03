@@ -21,7 +21,8 @@ import type { ErrorAction } from "@/ipc/bindings/ErrorAction";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { GameStateDto } from "@/ipc/bindings/GameStateDto";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import { isolate } from "@/lib/bidi";
 import { useApp, type Launch, type Resource } from "@/stores/app";
 import type { AccountsDto } from "@/ipc/bindings/AccountsDto";
@@ -31,9 +32,6 @@ import { ProgressPanel } from "./ProgressPanel";
 
 /** DESIGN.md 10.2: "Force stop" joins the stopping button this long after stopping began. */
 export const FORCE_STOP_AFTER_MS = 10_000;
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /** The account the game would start with. A failed account list does not block: the backend decides. */
 function accountOf(accounts: Resource<AccountsDto>): PlayAccount {

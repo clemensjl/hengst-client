@@ -13,6 +13,8 @@
 //! use the reserved `.invalid` top-level domain.
 
 pub mod auth;
+pub mod curseforge;
+pub mod modrinth;
 pub mod mojang;
 
 pub use auth::{
@@ -157,8 +159,8 @@ pub fn fake_java_exe() -> std::path::PathBuf {
     .clone()
 }
 
-/// One mock server with both the sign-in chain (accounts A and B) and the Mojang services
-/// mounted: what the end-to-end binary `hengst-mock` serves.
+/// One mock server with the sign-in chain (accounts A and B), the Mojang services and the
+/// Modrinth and CurseForge mocks mounted: what the end-to-end binary `hengst-mock` serves.
 pub struct Services {
     server: MockServer,
     /// Control and inspection of the sign-in mock.
@@ -174,6 +176,8 @@ impl Services {
     pub async fn start_with(scenario: AuthScenario, mojang_delay: std::time::Duration) -> Services {
         let server = MockServer::builder().start().await;
         mojang::mount_mojang_delayed(&server, mojang_delay).await;
+        modrinth::mount_modrinth(&server).await;
+        curseforge::mount_curseforge(&server).await;
         let auth = mount_auth(&server, scenario, &[PLAYER_A, PLAYER_B]).await;
         Services { server, auth }
     }

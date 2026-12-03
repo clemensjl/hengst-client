@@ -63,6 +63,7 @@ export function Shell({ view, onSelect, devBuild, action, fill = false, children
         </header>
         <div
           ref={scroller}
+          data-slot="content-scroller"
           className={cn(
             "flex-1 overflow-x-hidden overflow-y-auto px-6 pb-6 wide:px-8 wide:pb-8",
             fill && "flex flex-col",

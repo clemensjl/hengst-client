@@ -60,6 +60,8 @@ pub(crate) struct Download {
     /// Set by `fill_missing_sha1` when `sha1` came from the hash cache. Only such a hash may be
     /// replaced by a freshly fetched sidecar; one from metadata never is.
     pub sha1_from_cache: bool,
+    /// When set, the file is checked against this SHA-512 instead of `sha1`.
+    pub sha512: Option<String>,
 }
 
 #[derive(Clone)]
@@ -186,7 +188,7 @@ impl Downloader {
     }
 
     async fn fetch_attempts(&self, item: &Download) -> Result<bool> {
-        if is_valid(&item.path, item.sha1.as_deref()).await? {
+        if is_valid(&item.path, item.sha1.as_deref(), item.sha512.as_deref()).await? {
             return Ok(false);
         }
         let mut attempt = 0;
@@ -211,7 +213,7 @@ impl Downloader {
     }
 
     /// `get_bytes_limited` with the downloader's retry policy for transient failures.
-    async fn get_with_retries(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
+    pub(crate) async fn get_with_retries(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
         let mut attempt = 0;
         loop {
             match get_bytes_limited(&self.client, url, limit).await {
@@ -226,16 +228,12 @@ impl Downloader {
 
     async fn try_fetch(&self, item: &Download) -> Result<()> {
         let bytes = get_bytes_limited(&self.client, &item.url, MAX_FILE_BYTES).await?;
-        if let Some(expected) = &item.sha1 {
-            let actual = sha1_hex(&bytes);
-            if !actual.eq_ignore_ascii_case(expected) {
-                return Err(Error::Checksum {
-                    path: item.path.clone(),
-                    expected: expected.clone(),
-                    actual,
-                });
-            }
-        }
+        verify(
+            &bytes,
+            item.sha1.as_deref(),
+            item.sha512.as_deref(),
+            &item.path,
+        )?;
         remove_stale_temps(&item.path);
         // One blocking task from temp file to rename: an aborted download leaves no temp file.
         write_atomic_owned(item.path.clone(), bytes).await?;
@@ -376,22 +374,70 @@ fn is_retryable(e: &Error) -> bool {
     }
 }
 
-async fn is_valid(path: &Path, sha1: Option<&str>) -> Result<bool> {
+/// Checks `bytes` (meant for `path`) against `sha512` when it is given, else against `sha1`;
+/// with neither, anything passes (callers that require a hash refuse that case earlier).
+pub(crate) fn verify(
+    bytes: &[u8],
+    sha1: Option<&str>,
+    sha512: Option<&str>,
+    path: &Path,
+) -> Result<()> {
+    let (expected, actual) = match (sha512, sha1) {
+        (Some(expected), _) => (expected, sha512_hex(bytes)),
+        (None, Some(expected)) => (expected, sha1_hex(bytes)),
+        (None, None) => return Ok(()),
+    };
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(Error::Checksum {
+            path: path.to_path_buf(),
+            expected: expected.to_string(),
+            actual,
+        })
+    }
+}
+
+async fn is_valid(path: &Path, sha1: Option<&str>, sha512: Option<&str>) -> Result<bool> {
     if !path.is_file() {
         return Ok(false);
     }
-    let Some(expected) = sha1 else {
-        return Ok(true);
+    let (expected, long) = match (sha512, sha1) {
+        (Some(h), _) => (h.to_string(), true),
+        (None, Some(h)) => (h.to_string(), false),
+        (None, None) => return Ok(true),
     };
     let p = path.to_owned();
-    let actual = tokio::task::spawn_blocking(move || sha1_file(&p))
-        .await
-        .expect("hash task panicked")?;
-    Ok(actual.eq_ignore_ascii_case(expected))
+    let actual =
+        tokio::task::spawn_blocking(move || if long { sha512_file(&p) } else { sha1_file(&p) })
+            .await
+            .expect("hash task panicked")?;
+    Ok(actual.eq_ignore_ascii_case(&expected))
 }
 
 pub fn sha1_hex(data: &[u8]) -> String {
     hex::encode(Sha1::digest(data))
+}
+
+pub fn sha512_hex(data: &[u8]) -> String {
+    use sha2::Digest as _;
+    hex::encode(sha2::Sha512::digest(data))
+}
+
+pub(crate) fn sha512_file(path: &Path) -> Result<String> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = sha2::Sha512::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub(crate) fn sha1_file(path: &Path) -> Result<String> {
@@ -413,6 +459,7 @@ mod tests {
             path: dir.join("sub").join(name),
             sha1,
             sha1_from_cache: false,
+            sha512: None,
         }
     }
 
@@ -557,6 +604,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sha512_wins_over_sha1_when_both_are_given() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"hello".to_vec()))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let dl = Downloader::new(http_client());
+        // Right SHA-1, wrong SHA-512: refused.
+        let mut d = item(&server, dir.path(), "x.jar", Some(HELLO_SHA1.into()));
+        d.sha512 = Some(sha512_hex(b"evil"));
+        assert!(matches!(
+            dl.fetch_one(&d).await,
+            Err(Error::Checksum { .. })
+        ));
+        assert!(!d.path.exists());
+        // Right SHA-512, wrong SHA-1: accepted, and the file on disk is checked by SHA-512.
+        d.sha1 = Some(sha1_hex(b"evil"));
+        d.sha512 = Some(sha512_hex(b"hello"));
+        assert!(dl.fetch_one(&d).await.unwrap());
+        assert!(!dl.fetch_one(&d).await.unwrap());
+        assert_eq!(sha512_file(&d.path).unwrap(), sha512_hex(b"hello"));
+    }
+
+    #[tokio::test]
     async fn retries_server_errors() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -693,6 +765,7 @@ mod tests {
             path: dest.clone(),
             sha1: None,
             sha1_from_cache: false,
+            sha512: None,
         };
         let mut first = [mk(&a, "/a/lib.jar")];
         fill_missing_sha1(&dl, &mut first).await.unwrap();
@@ -882,6 +955,7 @@ mod tests {
             path: dir.path().join("lib.jar"),
             sha1: None,
             sha1_from_cache: false,
+            sha512: None,
         };
         std::fs::write(&it.path, b"hello").unwrap();
         // No cache entry, then a corrupt one.
@@ -910,6 +984,7 @@ mod tests {
             path: dir.path().join("a.bin"),
             sha1: Some(HELLO_SHA1.into()),
             sha1_from_cache: false,
+            sha512: None,
         };
         let err = Downloader::new(http_client())
             .fetch_one(&it)

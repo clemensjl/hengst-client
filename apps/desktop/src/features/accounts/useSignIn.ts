@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { api, IpcError } from "@/ipc/client";
-import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import type { Language } from "@/ipc/bindings/Language";
 import type { LoginEvent } from "@/ipc/bindings/LoginEvent";
 import type { LoginMethod } from "@/ipc/bindings/LoginMethod";
 import { isActive, signInReducer, type SignInState } from "./signIn";
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 export interface SignIn {
   state: SignInState;

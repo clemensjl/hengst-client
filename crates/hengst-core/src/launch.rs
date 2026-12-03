@@ -181,6 +181,7 @@ pub async fn prepare_with_progress(
             path: vanilla_jar.clone(),
             sha1: Some(client.sha1.clone()),
             sha1_from_cache: false,
+            sha512: None,
         });
         client_sha1 = Some(client.sha1.clone());
         classpath.push(merged_jar.clone());
@@ -194,6 +195,7 @@ pub async fn prepare_with_progress(
                 path: p.clone(),
                 sha1: Some(c.file.sha1.clone()),
                 sha1_from_cache: false,
+                sha512: None,
             });
             Some(p)
         }

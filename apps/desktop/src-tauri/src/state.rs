@@ -1,9 +1,12 @@
 use crate::accounts::{Accounts, Operations};
+use crate::content::ContentService;
 use crate::events::EventHub;
 use crate::log::LiveLog;
 use crate::play::Game;
 use crate::settings::{load_settings, SettingsHandle};
 use hengst_core::auth::unix_now;
+use hengst_core::content::curseforge::curseforge_key;
+use hengst_core::content::ContentEndpoints;
 use hengst_core::launch::Endpoints;
 use hengst_core::manifest::{load_cached, VersionManifest};
 use hengst_core::paths::Paths;
@@ -26,7 +29,11 @@ pub struct AppState {
     pub operations: Operations,
     /// The one lock of `instances_list` (with its adoption of CLI folders), `instance_create` and
     /// `instance_delete`: a list never adopts a folder that a create has made but not yet filled.
-    pub instance_lock: tokio::sync::Mutex<()>,
+    /// A `.mrpack` import holds it (owned, from its task) for the whole import, so no list shows
+    /// and no command touches the half-made instance.
+    pub instance_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The `.mrpack` file dialog: one at a time.
+    pub pack_dialog: JavaDialog,
     /// The instance the app is preparing or running. A game of an earlier session of the app is not
     /// in here; its run lock (`hengst_core::runlock`) covers it in `play` and `instance_delete`. A
     /// game the CLI started is invisible to the app and not covered. Only `game` changes it, together with its state; a start sets it
@@ -40,6 +47,9 @@ pub struct AppState {
     pub trasher: Trasher,
     /// The Java file dialog: one at a time.
     pub java_dialog: JavaDialog,
+    /// Mods: the platform clients (with the CurseForge key, which never leaves them) and the
+    /// content operations (`content.rs`).
+    pub content: Arc<ContentService>,
 }
 
 /// The log line for a settings file that cannot be read; folders are cut (`strip_paths`).
@@ -50,7 +60,8 @@ fn blocked_message(reason: &str) -> String {
     )
 }
 
-/// Allows one Java file dialog at a time: a second "Choose Java" while one is open is `busy`.
+/// Allows one file dialog of a kind at a time: a second "Choose Java" (or "Import modpack") while
+/// one is open is `busy`.
 #[derive(Default)]
 pub struct JavaDialog(Arc<AtomicBool>);
 
@@ -99,10 +110,15 @@ impl AppState {
             versions: VersionsCache::default(),
             accounts: Arc::new(accounts),
             operations: Operations::default(),
-            instance_lock: tokio::sync::Mutex::new(()),
+            instance_lock: Arc::new(tokio::sync::Mutex::new(())),
+            pack_dialog: JavaDialog::default(),
             active_instance,
             trasher: Arc::new(crate::recycle::move_to_recycle_bin),
             java_dialog: JavaDialog::default(),
+            content: Arc::new(ContentService::new(
+                ContentEndpoints::default(),
+                curseforge_key(),
+            )),
         }
     }
 }

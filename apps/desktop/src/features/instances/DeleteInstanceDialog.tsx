@@ -15,13 +15,11 @@ import { describeError } from "@/features/errors/errorCopy";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import { isolate } from "@/lib/bidi";
 import { useApp, type InstanceFocus } from "@/stores/app";
 import { effectiveSelection } from "./selection";
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
 
 /**
  * Outcomes after which the folder is gone or changed: there is nothing left to move, so the

@@ -173,13 +173,16 @@ async fn write_atomic_hooked(
     .map_err(|e| std::io::Error::other(format!("the write task failed: {e}")))?
 }
 
-/// The pauses between the attempts of `replace_file`, under a second in all.
-const REPLACE_PAUSES: [std::time::Duration; 5] = [
+/// The pauses between the attempts of `replace_file`, about 3.2 s in all. Under a second was not
+/// enough: a scanner held a freshly written file for longer (test C6, about 1 in 300 runs).
+const REPLACE_PAUSES: [std::time::Duration; 7] = [
     std::time::Duration::from_millis(25),
     std::time::Duration::from_millis(50),
     std::time::Duration::from_millis(100),
     std::time::Duration::from_millis(200),
     std::time::Duration::from_millis(400),
+    std::time::Duration::from_millis(800),
+    std::time::Duration::from_millis(1600),
 ];
 
 /// Renames `from` over `to` (the last step of every atomic write). On Windows another program that
@@ -321,6 +324,8 @@ pub(crate) fn is_windows_reserved(name: &str) -> bool {
     matches!(
         stem.as_str(),
         "CON"
+            | "CONIN$"
+            | "CONOUT$"
             | "PRN"
             | "AUX"
             | "NUL"
@@ -332,7 +337,7 @@ pub(crate) fn is_windows_reserved(name: &str) -> bool {
             | "LPT\u{b3}"
     ) || (stem.len() == 4
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+        && stem.as_bytes()[3].is_ascii_digit())
 }
 
 /// Version, asset index, runtime and instance ids end up in file names: ASCII alphanumerics and
@@ -462,7 +467,7 @@ mod tests {
             assert_eq!(pauses, REPLACE_PAUSES);
         }
         assert!(
-            REPLACE_PAUSES.iter().sum::<std::time::Duration>() < std::time::Duration::from_secs(1)
+            REPLACE_PAUSES.iter().sum::<std::time::Duration>() < std::time::Duration::from_secs(4)
         );
         // Any other error is final at once.
         let mut pauses = Vec::new();
@@ -473,6 +478,35 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         assert!(pauses.is_empty());
+    }
+
+    /// C6 (`a_panic_in_the_update_closure_writes_nothing_and_releases_the_lock`, about 1 in 300
+    /// runs): the target of the rename stayed held for the whole first window (780 ms). A holder
+    /// for 1.5 s must be waited out.
+    #[cfg(windows)]
+    #[test]
+    fn a_replace_waits_out_a_holder_of_one_and_a_half_seconds() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (
+            dir.path().join("new.part"),
+            dir.path().join("instance.json"),
+        );
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&to)
+            .unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            drop(held);
+        });
+        replace_file(&from, &to).unwrap();
+        holder.join().unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
     }
 
     /// The flake this fixes: a program that opens the target without delete sharing (as a virus
@@ -579,6 +613,10 @@ mod tests {
             "a/b/",
             "COM\u{b9}",
             "lpt\u{b3}.txt",
+            "a/COM0",
+            "a/lpt0.txt",
+            "a/CONIN$",
+            "a/conout$.log",
         ] {
             assert!(
                 matches!(join_relative(base, bad), Err(Error::UnsafePath(_))),
@@ -588,7 +626,6 @@ mod tests {
         for ok in [
             "a/console.jar",
             "a/COM10",
-            "a/COM0",
             "a/com.x",
             "a/lpt",
             "a/.hidden",

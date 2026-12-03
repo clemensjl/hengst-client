@@ -173,14 +173,35 @@ pub fn load_accounts_file(path: &std::path::Path) -> Result<AccountsFile> {
     Ok(file)
 }
 
+/// The lock file next to `accounts.json` (`accounts.json.lock`).
+fn lock_path(file: &std::path::Path) -> PathBuf {
+    let mut lock = file.as_os_str().to_owned();
+    lock.push(".lock");
+    PathBuf::from(lock)
+}
+
+/// How long a change waits for another process holding the account lock.
+const LOCK_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct AccountStore<S: SecretStore> {
     file: PathBuf,
     secrets: S,
+    lock_limit: std::time::Duration,
 }
 
 impl<S: SecretStore> AccountStore<S> {
     pub fn new(file: PathBuf, secrets: S) -> Self {
-        Self { file, secrets }
+        Self {
+            file,
+            secrets,
+            lock_limit: LOCK_LIMIT,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_lock_limit(mut self, limit: std::time::Duration) -> Self {
+        self.lock_limit = limit;
+        self
     }
 
     /// A missing file is an empty list; an unreadable, malformed or foreign
@@ -189,25 +210,42 @@ impl<S: SecretStore> AccountStore<S> {
         load_accounts_file(&self.file)
     }
 
-    /// Temp file next to the target, then rename over it.
+    /// The exclusive lock every read-modify-write of the file runs under, across processes (the
+    /// app and the CLI): `accounts.json.lock` next to the file, held until the returned file is
+    /// dropped. It is the only lock these paths take, so there is no lock order to get wrong. A
+    /// process that dies while holding it loses it to the OS at once; one that hangs makes the
+    /// others fail with `LockTimeout` after `LOCK_LIMIT` instead of overwriting its change.
+    fn lock(&self) -> Result<std::fs::File> {
+        crate::loaders::forge::lock_file(
+            &lock_path(&self.file),
+            "the account list",
+            crate::loaders::forge::LockTiming {
+                notice_after: self.lock_limit,
+                limit: self.lock_limit,
+            },
+            &|_| {},
+        )
+    }
+
+    /// Temp file next to the target (a name unique to this process and call), flushed, then
+    /// renamed over it. Call with the lock held.
     fn write(&self, file: &AccountsFile) -> Result<()> {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut tmp = self.file.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, serde_json::to_vec_pretty(file)?)?;
-        if let Err(e) = crate::paths::replace_file(&tmp, &self.file) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.into());
-        }
+        crate::paths::remove_stale_temps(&self.file);
+        crate::paths::write_atomic_sync(
+            &self.file,
+            &serde_json::to_vec_pretty(file)?,
+            crate::paths::Replace::Always,
+        )?;
         Ok(())
     }
 
     /// Upsert by UUID. The file is parsed first, then the tokens are stored,
     /// then the metadata is written. The first account becomes the default.
     pub fn save_session(&self, s: &LoginSession) -> Result<StoredAccount> {
+        let _lock = self.lock()?;
         let mut file = self.load()?;
         let account = StoredAccount {
             uuid: s.profile.id.clone(),
@@ -242,6 +280,7 @@ impl<S: SecretStore> AccountStore<S> {
     }
 
     pub fn set_default(&self, selector: &str) -> Result<StoredAccount> {
+        let _lock = self.lock()?;
         let mut file = self.load()?;
         let account = pick(&file, Some(selector))?.clone();
         file.default = Some(account.uuid.clone());
@@ -252,6 +291,7 @@ impl<S: SecretStore> AccountStore<S> {
     /// Records that this account has to sign in again (see `StoredAccount::sign_in_required`).
     /// Touches the file only; a new `save_session` clears the flag.
     pub fn mark_sign_in_required(&self, selector: &str) -> Result<StoredAccount> {
+        let _lock = self.lock()?;
         let mut file = self.load()?;
         let uuid = pick(&file, Some(selector))?.uuid.clone();
         let account = file
@@ -274,6 +314,7 @@ impl<S: SecretStore> AccountStore<S> {
     /// flagged) and the original error is returned. A secret that is already missing counts as
     /// deleted, so calling `remove` again completes the job.
     pub fn remove(&self, selector: &str) -> Result<StoredAccount> {
+        let _lock = self.lock()?;
         let before = self.load()?;
         let account = pick(&before, Some(selector))?.clone();
         self.secrets
@@ -393,8 +434,12 @@ mod tests {
         // A folder where the file belongs: the rename over it fails.
         std::fs::create_dir_all(&file).unwrap();
         assert!(store.write(&AccountsFile::default()).is_err());
-        let tmp = file.with_file_name("accounts.json.tmp");
-        assert!(!tmp.exists(), "{} left behind", tmp.display());
+        let left: Vec<String> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n != "accounts.json")
+            .collect();
+        assert!(left.is_empty(), "{left:?} left behind");
     }
 
     fn has_secret(store: &AccountStore<MemorySecretStore>, uuid: &str, kind: SecretKind) -> bool {
@@ -699,23 +744,165 @@ mod tests {
         assert!(!has(&secrets, UUID_B, SecretKind::Minecraft));
     }
 
+    // Windows refuses to rename over a read-only file; that is how the write is made to fail.
+    #[cfg(windows)]
     #[test]
     fn remove_whose_write_fails_after_both_deletes_is_reported_and_completes_later() {
-        let (dir, file, secrets, store) = refusing(0);
-        // The temp file of the atomic write cannot be created: a folder sits in its place.
-        let tmp = dir.path().join("accounts.json.tmp");
-        std::fs::create_dir(&tmp).unwrap();
+        let (_dir, file, secrets, store) = refusing(0);
+        let read_only = |on: bool| {
+            let mut perms = std::fs::metadata(&file).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(on);
+            std::fs::set_permissions(&file, perms).unwrap();
+        };
+        read_only(true);
         let e = store.remove(UUID_B).unwrap_err();
         assert!(matches!(e, Error::Io(_)), "the original error: {e}");
         assert!(!has(&secrets, UUID_B, SecretKind::Refresh));
         assert!(!has(&secrets, UUID_B, SecretKind::Minecraft));
-        // The entry is still listed (the flag write needs the same temp file and failed too).
+        // The entry is still listed (the flag write fails for the same reason).
         assert_eq!(load_accounts_file(&file).unwrap().accounts.len(), 2);
-        std::fs::remove_dir(&tmp).unwrap();
+        read_only(false);
         store.remove(UUID_B).unwrap();
         let listed = load_accounts_file(&file).unwrap();
         assert_eq!(listed.accounts.len(), 1);
         assert_eq!(listed.default.as_deref(), Some(UUID_A));
+    }
+
+    const CHILD_ENV: &str = "HENGST_TEST_ACCOUNTS_CHILD";
+
+    /// Does nothing unless started by `two_processes_writing_accounts_keep_both_changes`, which
+    /// runs the test binary again with `CHILD_ENV` = `<file>|<prefix>`: then saves 40 accounts.
+    #[test]
+    fn accounts_writer_child() {
+        let Ok(spec) = std::env::var(CHILD_ENV) else {
+            return;
+        };
+        let (file, prefix) = spec.rsplit_once('|').unwrap();
+        let store = AccountStore::new(PathBuf::from(file), MemorySecretStore::default());
+        for i in 0..40 {
+            let uuid = format!("{prefix}{i:030}");
+            store
+                .save_session(&session(&format!("{prefix}{i}"), &uuid, "mc", "rt"))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn two_processes_writing_accounts_keep_both_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("accounts.json");
+        let exe = std::env::current_exe().unwrap();
+        let children: Vec<std::process::Child> = ["aa", "bb"]
+            .iter()
+            .map(|prefix| {
+                std::process::Command::new(&exe)
+                    .args([
+                        "--exact",
+                        "auth::store::tests::accounts_writer_child",
+                        "--test-threads=1",
+                    ])
+                    .env(CHILD_ENV, format!("{}|{prefix}", file.display()))
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for child in children {
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                "the child test ran"
+            );
+        }
+        let listed = load_accounts_file(&file).unwrap();
+        assert_eq!(
+            listed.accounts.len(),
+            80,
+            "no change of either process is lost"
+        );
+        // No temp file of either process is left next to the file.
+        let left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n != "accounts.json" && n != "accounts.json.lock")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn stale_lock_times_out() {
+        let (_d, file, store) = fresh();
+        let store = store.with_lock_limit(std::time::Duration::from_millis(300));
+        let held = crate::loaders::forge::lock_file(
+            &lock_path(&file),
+            "test",
+            crate::loaders::forge::LockTiming {
+                notice_after: std::time::Duration::from_secs(1),
+                limit: std::time::Duration::from_secs(1),
+            },
+            &|_| {},
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let err = store
+            .save_session(&session("Steve", UUID_A, "mc-a", "rt-a"))
+            .unwrap_err();
+        assert!(matches!(err, Error::LockTimeout { .. }), "{err}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!file.exists(), "nothing was written");
+        assert!(matches!(
+            store.set_default(UUID_A),
+            Err(Error::LockTimeout { .. })
+        ));
+        // The holder goes (as when its process dies, the OS frees the lock): writing works again.
+        drop(held);
+        store
+            .save_session(&session("Steve", UUID_A, "mc-a", "rt-a"))
+            .unwrap();
+        assert_eq!(load_accounts_file(&file).unwrap().accounts.len(), 1);
+    }
+
+    #[test]
+    fn marking_and_removing_wait_for_the_account_lock() {
+        let (_d, file, store) = fresh();
+        store
+            .save_session(&session("Steve", UUID_A, "mc-a", "rt-a"))
+            .unwrap();
+        let store = store.with_lock_limit(std::time::Duration::from_millis(300));
+        let held = crate::loaders::forge::lock_file(
+            &lock_path(&file),
+            "test",
+            crate::loaders::forge::LockTiming {
+                notice_after: std::time::Duration::from_secs(1),
+                limit: std::time::Duration::from_secs(1),
+            },
+            &|_| {},
+        )
+        .unwrap();
+        assert!(matches!(
+            store.mark_sign_in_required(UUID_A),
+            Err(Error::LockTimeout { .. })
+        ));
+        assert!(matches!(
+            store.remove(UUID_A),
+            Err(Error::LockTimeout { .. })
+        ));
+        let after = load_accounts_file(&file).unwrap();
+        assert_eq!(after.accounts.len(), 1, "nothing removed under a held lock");
+        assert!(!after.accounts[0].sign_in_required, "nothing marked");
+        assert!(has_secret(&store, UUID_A, SecretKind::Refresh));
+        drop(held);
+        store.mark_sign_in_required(UUID_A).unwrap();
+        store.remove(UUID_A).unwrap();
+        assert!(load_accounts_file(&file).unwrap().accounts.is_empty());
     }
 
     #[test]

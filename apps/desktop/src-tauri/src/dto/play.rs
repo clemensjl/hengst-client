@@ -2,6 +2,7 @@ use crate::dto::accounts::OperationId;
 use crate::dto::error::ErrorDto;
 use crate::dto::instances::LoaderKindDto;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// Names one game run. Unique within one run of the app, never reused; the live log (Task 18)
@@ -19,6 +20,15 @@ pub enum TransferDto {
     Assets,
     /// The managed Java runtime.
     Java,
+}
+
+/// What a notice says (the core's `NoticeKey`); the web view has a text for each in both
+/// languages and fills it with the notice's params.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NoticeKeyDto {
+    /// Another install of the same loader build runs; params `loader` and `game`.
+    InstallLockWait,
 }
 
 /// The progress of one game start, on the channel of that start only. `Preparing` is always
@@ -74,9 +84,10 @@ pub enum PlayEvent {
     },
     /// The recorded install is still valid; the installer steps are skipped.
     InstallReused,
-    /// A fact in plain English (a lock wait, say), paths shortened like error details.
+    /// A fact the user should know (a lock wait, say); the web view translates it by key.
     Notice {
-        message: String,
+        key: NoticeKeyDto,
+        params: BTreeMap<String, String>,
     },
     /// The game process runs; from here on `AppEvent::GameState` tells the rest.
     #[serde(rename_all = "camelCase")]

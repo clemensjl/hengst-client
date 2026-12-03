@@ -124,6 +124,28 @@ describe("SettingsView", () => {
     expect(useApp.getState().settings.data?.theme).toBe("system");
   });
 
+  // A node that flips between role status and alert is not announced reliably: the help line holds
+  // one fixed status region and one fixed alert region, and the failure text goes into the alert.
+  it("the help line under a segment group keeps fixed status and alert regions", async () => {
+    backend(() => {
+      throw { code: "internal", params: {}, action: null, detail: "disk full" };
+    });
+    view();
+    const line = screen.getByRole("radiogroup", { name: "Theme" }).nextElementSibling!;
+    expect(line.getAttribute("role")).toBeNull();
+    const status = line.querySelector('[role="status"]');
+    const alert = line.querySelector('[role="alert"]');
+    expect(status).not.toBeNull();
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toBe("");
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    await waitFor(() => expect(alert!.textContent).toBe("The setting could not be saved."));
+    expect(line.getAttribute("role")).toBeNull();
+    expect(line.querySelector('[role="alert"]')).toBe(alert);
+    expect(line.querySelector('[role="status"]')).toBe(status);
+    expect(status!.textContent).toBe("");
+  });
+
   it("shows the data folder and the about block", async () => {
     backend(() => saved);
     view();

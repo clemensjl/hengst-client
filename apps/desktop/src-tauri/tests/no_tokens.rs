@@ -342,6 +342,122 @@ fn every_error_with_message_containing(token: &str) -> Vec<Error> {
     ]
 }
 
+/// Searches, lists, plans and installs from both platforms with a CurseForge key, and returns
+/// every answer and event as serialized for the web view.
+async fn run_mock_content_with_key() -> Vec<String> {
+    use hengst_core::instances::{InstanceLoader, NewInstance};
+    use hengst_desktop_lib::content::{self, ContentService};
+    use hengst_desktop_lib::dto::content::{ContentEvent, ContentQueryDto, ProviderDto};
+    use hengst_testkit::curseforge::{mount_curseforge, MOD, TEST_KEY};
+    use hengst_testkit::modrinth::{content_endpoints, mount_modrinth, MOD_PROJECT};
+    let server = MockServer::builder().start().await;
+    mount_modrinth(&server).await;
+    mount_curseforge(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    let mut state = AppState::new(paths.clone(), Endpoints::default());
+    state.content = Arc::new(ContentService::new(
+        content_endpoints(&server.uri()),
+        Some(Secret::new(TEST_KEY)),
+    ));
+    state.trasher = Arc::new(|_| Err(Error::Io(std::io::Error::other("no bin in this test"))));
+    let id = hengst_core::instances::create(
+        &paths,
+        &NewInstance {
+            name: "Mods".into(),
+            game: "9.9".into(),
+            loader: Some(InstanceLoader {
+                kind: hengst_core::loaders::LoaderKind::Fabric,
+                version: Some("0.1".into()),
+            }),
+        },
+        1,
+    )
+    .unwrap()
+    .id;
+    let query = ContentQueryDto {
+        text: String::new(),
+        category: None,
+        offset: 0,
+        limit: 20,
+    };
+    let mut seen = Vec::new();
+    let json = |v: &dyn erased::Ser| v.json();
+    for (provider, project) in [
+        (ProviderDto::Modrinth, MOD_PROJECT.to_string()),
+        (ProviderDto::CurseForge, MOD.to_string()),
+    ] {
+        let page = content::search(&state, id.clone(), provider, query.clone())
+            .await
+            .unwrap();
+        seen.push(json(&page));
+        seen.push(json(&content::categories(&state, provider).await.unwrap()));
+        let versions = content::versions(&state, id.clone(), provider, project)
+            .await
+            .unwrap();
+        seen.push(json(&versions));
+        let plan = content::plan_install(&state, id.clone(), provider, versions[0].id.clone())
+            .await
+            .unwrap();
+        seen.push(json(&plan));
+        let events: Arc<Mutex<Vec<ContentEvent>>> = Arc::default();
+        let sink = events.clone();
+        content::install(
+            &state,
+            plan.plan_id,
+            Arc::new(move |e| sink.lock().unwrap().push(e)),
+        )
+        .await
+        .unwrap();
+        let start = Instant::now();
+        while !events.lock().unwrap().iter().any(|e| {
+            matches!(
+                e,
+                ContentEvent::Installed { .. } | ContentEvent::Failed { .. }
+            )
+        }) {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "install timed out"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let events = events.lock().unwrap().clone();
+        assert!(
+            matches!(events.last(), Some(ContentEvent::Installed { .. })),
+            "{events:?}"
+        );
+        seen.extend(events.iter().map(|e| json(e)));
+    }
+    seen.push(json(&content::list(&state, id.clone()).await.unwrap()));
+    seen.push(json(
+        &content::updates_check(&state, id.clone()).await.unwrap(),
+    ));
+    // The key is the test kit's fake one: the check below only means something if it was used.
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.headers.get("x-api-key").is_some_and(|v| v == TEST_KEY)));
+    for s in &seen {
+        assert!(!s.contains(TEST_KEY), "the CurseForge key leaked into: {s}");
+    }
+    seen
+}
+
+/// `serde_json::to_string` behind one object-safe call, for answers of different types.
+mod erased {
+    pub trait Ser {
+        fn json(&self) -> String;
+    }
+    impl<T: serde::Serialize> Ser for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap()
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn no_dto_or_event_contains_a_token() {
     let dir = tempfile::tempdir().unwrap();
@@ -402,6 +518,34 @@ async fn no_dto_or_event_contains_a_token() {
     seen.extend(run_mock_login_with_token(LoginMethod::Browser).await);
     seen.extend(run_mock_login_with_token(LoginMethod::DeviceCode).await);
     seen.extend(run_mock_play_with_token().await);
+    // A modpack whose index carries the fake token in fields the app does not know.
+    let pack = dir.path().join("p.mrpack");
+    {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+        z.start_file(
+            "modrinth.index.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        let index = serde_json::json!({"formatVersion": 1, "game": "minecraft",
+            "versionId": "1", "name": "Mira_K pack", "summary": FAKE, "token": FAKE,
+            "files": [], "dependencies": {"minecraft": "1.21.11"}});
+        z.write_all(index.to_string().as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let choice =
+        hengst_desktop_lib::commands::packs::preview_from(&state, Some(pack.clone())).unwrap();
+    let preview = serde_json::to_string(&choice).unwrap();
+    assert!(preview.contains("Mira_K pack"), "{preview}");
+    assert!(!preview.contains("p.mrpack"), "no path: {preview}");
+    seen.push(preview);
+    let content = run_mock_content_with_key().await;
+    assert!(
+        content.iter().any(|s| s.contains("CF Mod 1001")),
+        "CurseForge is covered"
+    );
+    seen.extend(content);
     for err in every_error_with_message_containing(FAKE) {
         seen.push(serde_json::to_string(&error_dto(&err)).unwrap());
     }

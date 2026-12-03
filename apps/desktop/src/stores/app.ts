@@ -2,8 +2,9 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { START_VIEW, type View } from "@/app/views";
 import i18n from "@/i18n";
-import { api, IpcError } from "@/ipc/client";
-import { subscribeEvents } from "@/ipc/events";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
+import { contentListeners, subscribeEvents } from "@/ipc/events";
 import { setDialogOpener } from "@/features/accounts/dialogReturn";
 import type { AccountDto } from "@/ipc/bindings/AccountDto";
 import type { AccountsDto } from "@/ipc/bindings/AccountsDto";
@@ -27,11 +28,6 @@ export type Resource<T> = {
 };
 
 const idle = <T>(): Resource<T> => ({ status: "idle" });
-
-function errorOf(e: unknown): ErrorDto {
-  if (e instanceof IpcError) return e.dto;
-  return { code: "internal", params: {}, action: null, detail: String(e) };
-}
 
 /** Marks a resource as loading without dropping what it already holds (no flicker on a reload). */
 function loading<T>(r: Resource<T>): Resource<T> {
@@ -534,6 +530,7 @@ export const useApp = create<AppState>()((set, get) => ({
             })
             .catch(() => {});
         if (event.data.scope === "accounts") void get().loadAccounts();
+        if (event.data.scope === "content") contentListeners.forEach((listener) => listener());
         // Only a list somebody has loaded is kept current.
         if (event.data.scope === "instances" && get().instances.status !== "idle")
           void get().loadInstances();

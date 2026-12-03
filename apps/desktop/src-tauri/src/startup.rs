@@ -203,6 +203,7 @@ pub fn cancel_operations_on<R: tauri::Runtime>(app: &AppHandle<R>, event: &Windo
     if let WindowEvent::Destroyed = event {
         let state = app.state::<AppState>();
         state.operations.cancel_all();
+        state.content.cancel_all();
         state.log.detach();
     }
 }
@@ -220,6 +221,10 @@ pub fn cancel_operations_on_page_load<R: tauri::Runtime>(app: &AppHandle<R>, eve
         let state = app.state::<AppState>();
         state.events.unsubscribe();
         state.operations.cancel_all();
+        // Their channels went with the old page; they end on their own after the cancel. The new
+        // page may start operations again.
+        state.content.cancel_all();
+        state.content.reopen();
         state.log.page_reset();
     }
 }
@@ -349,13 +354,24 @@ fn create_window(
                 // The commit flag before the state (`tray::snapshot` says why).
                 let (state, committing) = crate::tray::game_snapshot(&app_state);
                 let mut action = crate::tray::on_close_requested(&state, committing);
+                let content = app_state.content.clone();
                 if action == CloseAction::Close {
                     // What is being prepared is cancelled with the window anyway; cancelled now, no
                     // start can begin its commit any more, and one that already did holds the close.
                     // Both are read again: the start may also have finished meanwhile.
                     ops.cancel_all();
+                    // Content operations end on their own after the cancel; one still running
+                    // holds the close (`close_with_content`).
+                    content.cancel_all();
                     let (state, committing) = crate::tray::game_snapshot(&app_state);
-                    action = crate::tray::on_close_requested(&state, committing);
+                    action = crate::tray::close_with_content(
+                        crate::tray::on_close_requested(&state, committing),
+                        content.is_busy(),
+                    );
+                    // A game started meanwhile: the window only hides and the app goes on.
+                    if action == CloseAction::HideToTray {
+                        content.reopen();
+                    }
                 }
                 match action {
                     // Never hide into a tray icon that could not be shown: the window would be lost.
@@ -368,8 +384,15 @@ fn create_window(
                     CloseAction::Wait => {
                         api.prevent_close();
                         let again = hidden.clone();
+                        let exit = handle.clone();
                         tauri::async_runtime::spawn(async move {
                             crate::tray::commit_settled(&ops).await;
+                            if !content.settled(crate::tray::CONTENT_SHUTDOWN_WAIT).await {
+                                // Closing quits the app; a hung operation must not hold it.
+                                eprintln!("content: an operation did not end in time; quitting");
+                                exit.exit(0);
+                                return;
+                            }
                             if let Err(e) = again.close() {
                                 eprintln!("could not close the main window: {e}");
                             }
@@ -474,7 +497,21 @@ pub fn run() {
     let args = StartupArgs::from_env();
     let paths = Paths::new(args.home.clone().unwrap_or_else(Paths::default_root));
     let (endpoints, accounts) = services(&paths, &args);
-    let state = AppState::with_accounts(paths.clone(), endpoints, accounts);
+    #[allow(unused_mut)]
+    let mut state = AppState::with_accounts(paths.clone(), endpoints, accounts);
+    // The `e2e` build: Modrinth and CurseForge are the test kit's mocks too.
+    #[cfg(feature = "e2e")]
+    {
+        let base = args
+            .e2e_base_url
+            .clone()
+            .or_else(|| std::env::var("HENGST_E2E_BASE_URL").ok())
+            .expect("the e2e build needs --e2e-base-url or HENGST_E2E_BASE_URL");
+        state.content = std::sync::Arc::new(crate::content::ContentService::new(
+            hengst_testkit::modrinth::content_endpoints(&base),
+            hengst_core::content::curseforge::curseforge_key(),
+        ));
+    }
     let theme = state.settings.get().theme;
     let mut context = tauri::generate_context!();
     let debug = cfg!(debug_assertions);

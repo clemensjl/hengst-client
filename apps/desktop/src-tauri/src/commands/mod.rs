@@ -1,8 +1,10 @@
 pub mod accounts;
 pub mod app;
+pub mod content;
 pub mod instances;
 pub mod log;
 pub mod open;
+pub mod packs;
 pub mod play;
 pub mod settings;
 pub mod versions;

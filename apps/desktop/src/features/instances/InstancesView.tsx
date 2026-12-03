@@ -8,7 +8,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
-import { api, IpcError } from "@/ipc/client";
+import { api } from "@/ipc/client";
+import { errorOf } from "@/ipc/errors";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useApp, type InstanceFocus } from "@/stores/app";
@@ -16,9 +17,7 @@ import { useCreateDialogHost } from "./CreateDialogHost";
 import { DeleteInstanceDialog } from "./DeleteInstanceDialog";
 import { InstanceRow, NARROW_GRID, ROW_GRID } from "./InstanceRow";
 import { effectiveSelection } from "./selection";
-
-const errorOf = (e: unknown): ErrorDto =>
-  e instanceof IpcError ? e.dto : { code: "internal", params: {}, action: null, detail: String(e) };
+import { ImportPackButton, LazyImportPackHost } from "@/features/packs/ImportPackButton";
 
 /** Below 880 CSS px (zoom or a narrow work area): the narrow layout of DESIGN.md 7.3. */
 const useNarrow = () => useMediaQuery("(width < 880px)");
@@ -47,29 +46,35 @@ export function InstancesHeaderAction() {
   const label = t("instances.create");
   if (narrow) {
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              ref={setCreateButton}
-              variant="primary"
-              size="icon"
-              aria-label={label}
-              onClick={openCreate}
-            />
-          }
-        >
-          <PlusIcon aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label}</TooltipContent>
-      </Tooltip>
+      <>
+        <ImportPackButton narrow />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                ref={setCreateButton}
+                variant="primary"
+                size="icon"
+                aria-label={label}
+                onClick={openCreate}
+              />
+            }
+          >
+            <PlusIcon aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{label}</TooltipContent>
+        </Tooltip>
+      </>
     );
   }
   return (
-    <Button ref={setCreateButton} variant="primary" onClick={openCreate}>
-      <PlusIcon aria-hidden="true" />
-      {label}
-    </Button>
+    <>
+      <ImportPackButton />
+      <Button ref={setCreateButton} variant="primary" onClick={openCreate}>
+        <PlusIcon aria-hidden="true" />
+        {label}
+      </Button>
+    </>
   );
 }
 
@@ -131,10 +136,13 @@ function EmptyState() {
     <div className="flex max-w-120 flex-col items-start">
       <h2 className="text-heading">{t("instances.empty.title")}</h2>
       <p className="text-small text-muted-foreground">{t("instances.empty.body")}</p>
-      <Button ref={setCreateButton} variant="primary" className="mt-4" onClick={openCreate}>
-        <PlusIcon aria-hidden="true" />
-        {t("instances.create")}
-      </Button>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <ImportPackButton />
+        <Button ref={setCreateButton} variant="primary" onClick={openCreate}>
+          <PlusIcon aria-hidden="true" />
+          {t("instances.create")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -247,6 +255,7 @@ export function InstancesView() {
           />
         )}
         {create.failure}
+        <LazyImportPackHost />
         {incomplete && (
           <p className="flex items-center gap-2 text-small text-muted-foreground">
             <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />

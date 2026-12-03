@@ -2,9 +2,11 @@
 
 pub mod accounts;
 pub mod app;
+pub mod content;
 pub mod error;
 pub mod instances;
 pub mod log;
+pub mod packs;
 pub mod play;
 pub mod settings;
 pub mod versions;
@@ -56,6 +58,7 @@ pub const ALL_TYPES: &[Export] = &[
     settings::SettingsPatch::export_all,
     play::RunId::export_all,
     play::TransferDto::export_all,
+    play::NoticeKeyDto::export_all,
     play::PlayEvent::export_all,
     play::LastExit::export_all,
     play::GameStateDto::export_all,
@@ -70,4 +73,22 @@ pub const ALL_TYPES: &[Export] = &[
     log::LogRunDto::export_all,
     log::LogFilter::export_all,
     log::LogCopyDto::export_all,
+    content::ProviderDto::export_all,
+    content::ContentQueryDto::export_all,
+    content::ProjectHitDto::export_all,
+    content::SearchPageDto::export_all,
+    content::SearchResultDto::export_all,
+    content::CategoryDto::export_all,
+    content::ContentVersionDto::export_all,
+    content::PlannedFileDto::export_all,
+    content::InstallPlanDto::export_all,
+    content::OriginDto::export_all,
+    content::InstalledItemDto::export_all,
+    content::RemoveResultDto::export_all,
+    content::UpdateCandidateDto::export_all,
+    content::UpdateResultDto::export_all,
+    content::ContentEvent::export_all,
+    packs::PackPreviewDto::export_all,
+    packs::PackChoice::export_all,
+    packs::PackEvent::export_all,
 ];

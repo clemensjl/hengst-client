@@ -175,7 +175,8 @@ Priorität: **M** = MVP (v0.1), **1** = v1.0, **S** = später.
 - Alle Downloads mit Hash-Prüfung. Mods nur von Modrinth/CurseForge/Maven-Quellen der Loader.
 - Malware-Lage: 2023 gab es den "fractureiser"-Wurm über CurseForge-Mods. Gegenmaßnahme: Hash-Abgleich mit Plattformdaten, Warnung bei Mods ohne Plattform-Herkunft, optionaler Scan-Hinweis.
 - Keine Telemetrie. Absturzberichte nur manuell.
-- CurseForge-API-Key wird nicht im Klartext ins Repo gelegt (Build-Secret in GitHub Actions); Forks müssen eigenen Key beantragen.
+- CurseForge-API-Key wird nicht im Klartext ins Repo gelegt (Build-Secret in GitHub Actions); Forks müssen eigenen Key beantragen. Ein Build ohne Key bietet nur Modrinth an und sagt das in der Ansicht „Inhalte“.
+- Inhalte (seit Phase 5): Der `.mrpack`-Import zeigt vor dem Installieren eine Warnung, wenn das Pack Mod-Dateien ohne Plattform-Herkunft mitbringt (Mods in seinen Overrides). Grenzen der Downloads und des Imports siehe 11, Stand Phase 5.
 
 ### Spielausgabe und Schwärzung (Phase 4)
 
@@ -190,7 +191,7 @@ Der Kern (`game.rs`) liest stdout und stderr des Spiels zeilenweise und schwärz
 - Live-Log (Desktop-App): Im Speicher liegen nur die schon geschwärzten Zeilen des aktuellen und des vorigen Laufs, je Lauf höchstens 10.000 Zeilen und 16 MiB (die ältesten fallen zuerst weg; ein log4j-Ereignis kann bis 512 KiB groß sein), zusammen also rund 32 MiB. Die Web-Ansicht bekommt Bündel, deren JSON unter 8 KiB bleibt (also höchstens rund 46 Zeilen); eine längere Zeile kommt in Teilen. Tauri 2.12.7 gibt solche Nachrichten sofort an die Seite weiter und legt nichts in seiner Warteschlange ab, deshalb bleibt auch bei beliebig vielen Neuladungen nichts liegen. Jedes Bündel muss bestätigt werden; höchstens 16 sind unbestätigt unterwegs (zusammen also unter 128 KiB). Liest die Seite nicht mehr, bekommt sie nichts mehr, und was inzwischen aus dem Puffer fällt, meldet das nächste Bündel als ausgelassen. Ein Bündel, das voll war, zieht das nächste sofort nach; ein nicht volles wartet 100 ms. „Kopieren“ läuft einzeln (ein zweites gleichzeitiges wird abgelehnt), liefert höchstens 4 MiB, dann die neuesten Zeilen, mit den Uhrzeiten wie in der Launcher-Logdatei (Zeitzonenversatz vom Start des Laufs).
 - Das Spiel läuft in einem eigenen Job-Objekt ohne kill-on-close und überlebt das Schließen des Launchers. Läuft der Launcher selbst in einem äußeren Job mit kill-on-close (etwa in manchen Terminals), endet das Spiel trotzdem mit dem Launcher.
 - Schließen und Beenden, während ein Start gerade den Spielprozess anlegt (zwischen dem Festschreiben des Starts und dem Zustand „läuft“, der Prozess ist dabei noch angehalten), warten auf das Ergebnis: Läuft das Spiel danach, gilt das Übliche (Schließen versteckt das Fenster im Infobereich, Beenden fragt nach); scheitert der Start, schließt bzw. beendet sich die App. Nicht abzudecken ist ein hartes Ende des Launchers genau in diesem Moment (Absturz, Task-Manager): Dann kann der angehaltene Spielprozess in seinem Job liegen bleiben, nie laufen und die Laufsperre seiner Instanz halten, bis er von Hand beendet wird oder der PC neu startet.
-- Desktop-App und CLI sperren `accounts.json` nicht gegeneinander. Melden sich beide gleichzeitig an oder ab (oder erneuert die eine gerade eine Anmeldung), kann der Schreibvorgang der einen den der anderen überschreiben. Bekannte Grenze; eine Dateisperre über Prozesse hinweg folgt in Phase 5.
+- Desktop-App und CLI sperren `accounts.json` gegeneinander (seit Phase 5): Jedes Lesen-Ändern-Schreiben (Anmelden, Abmelden, Erneuern, Standardkonto wählen, „Neu anmelden nötig“ markieren) läuft unter der Dateisperre `accounts.json.lock` neben der Datei, geschrieben wird über eine Temp-Datei mit eindeutigem Namen. Stirbt der Prozess mit der Sperre, gibt das Betriebssystem sie sofort frei; hängt er, bricht der andere nach 10 s mit einem Sperrfehler ab, statt dessen Änderung zu überschreiben.
 - Spiel aus einer früheren Sitzung: Stürzt der Launcher ab oder wird er beendet, läuft das Spiel weiter. Es hält die Run-Lock-Datei seiner Instanz (`<Datenordner>/tmp/run-<Instanz>.lock`): Der Launcher öffnet sie ohne Freigabe für andere und gibt das Handle an den Java-Prozess weiter, bevor dieser seinen ersten Befehl ausführt; sein eigenes Handle schließt er. Windows schließt das Handle des Spiels erst, wenn der Java-Prozess endet. Solange die Datei so geöffnet ist, lehnen Starten und Löschen dieser Instanz ab („Läuft gerade“), auch in einer neu gestarteten Launcher-Sitzung. Eine liegengebliebene Datei (etwa nach einem Neustart des PCs) sperrt nichts: Es zählt nur, ob sie geöffnet ist. Kindprozesse des Spiels erben das Handle nicht und halten die Sperre nicht.
 - Auch `hengst launch` (CLI) nimmt die Run-Lock-Datei vor dem Start und gibt sie direkt nach dem Start an den Java-Prozess weiter; bis dahin hält sie die CLI selbst. Läuft ein Spiel der Instanz, bricht die CLI mit „the game of instance … is running; close it first“ ab.
 - Weiterhin nicht abgedeckt: Die neue Sitzung zeigt ein solches Spiel nicht als laufend an (Startseite und Instanzliste zeigen „Bereit“, erst der Klick auf Spielen oder Löschen meldet es), und sie kann es weder beenden noch sein Log zeigen. Zeigt ein von Hand gesetzter Java-Pfad auf ein Startprogramm, das Java neu startet und sich selbst beendet, endet die Sperre mit diesem Startprogramm und damit zu früh: Das eigentliche Spiel läuft dann ohne Sperre.
@@ -239,6 +240,58 @@ Stand 21.11.2026: Phase 3 (Loader) umgesetzt: `hengst launch --loader` und `heng
 - Klicksperre in den E2E-Tests: `play` (zweiter Klick auf „Spielen“ nach dem Abbrechen) und `tray` (zweiter Klick auf „Sofort beenden und schließen“) waren in allen Läufen nach den Spec-Korrekturen grün (Zahlen im Bericht task-22-part2-report.md, Teil 2b). Ein grüner Lauf zeigt, dass der zweite Klick nichts ausgelöst hat; ob ihn die Sperre verworfen hat oder ob er nie ankam, ist über WebDriver nicht zu unterscheiden.
 - Rest von Task 22 Teil 2: das Infobereich-Symbol selbst, sein Menü, wie Windows es zeichnet, und „Beenden“ ohne laufendes Spiel (die E2E-Tests rufen dieselben Handler über die Anfragedatei auf); Schließen genau im Moment des Festschreibens eines Starts (Zeitfenster zu kurz für einen Handgriff); Darstellung bei 125 % Skalierung, Zoom 150 % und unter 880 CSS-Pixeln (Zoom-Tasten erreichen die WebView2 über agentfenster nicht, die Mindestgröße 960 × 600 liegt über der Schmal-Grenze); Tastensperre (F5, Strg+R, F12 …) im Release-Build; Titelleiste im Systemdesign; Schwärzung mit einem echten Microsoft-Token.
 - Beim Projektinhaber: Redirect-URI `http://localhost` unter "Mobile and desktop applications" in der Azure-App eintragen; Mojang-Freigabe der App-ID (bis dahin ist keine echte Anmeldung geprüft); endgültiges Logo statt des Platzhalters `apps/desktop/brand/mark.svg`; Code-Signing (nicht in Phase 4, ungesignierte Builds lösen SmartScreen-Warnungen aus, siehe 12); Entscheidung über Push und Merge der Phase-Branches; Papierkorb-Sonderfälle (Netzlaufwerk, FAT32, Richtlinien) an Testvolumes.
+
+### Stand Phase 5 (03.12.2026)
+
+Version 0.2.0 (Desktop-App und Rust-Crates; der Begleitmod bleibt unverändert). Kein Release und kein Tag.
+
+**Umgesetzt** (Kern `crates/hengst-core`, Desktop-App `apps/desktop`):
+
+- Suche nach Mods auf Modrinth und CurseForge (Filter nach Spielversion und Loader der Instanz, Kategorie, „Mehr laden“).
+- Installieren mit Abhängigkeiten über einen Installationsplan (Dateien, Größen, Abhängigkeiten), mit Fortschritt und Abbrechen.
+- Aktivieren und Deaktivieren, Entfernen (in den Papierkorb).
+- Updates suchen und gesammelt einspielen.
+- `.mrpack`-Import aus einer lokalen Datei mit Vorschau, Warnung vor Dateien ohne Plattform-Herkunft und Fortschritt.
+- Oberfläche: Ansicht „Inhalte“ („Installiert“ und „Entdecken“) und Import-Dialog „Modpack importieren“ in der Instanzliste.
+- Dateisperre für `accounts.json` zwischen Desktop-App und CLI (siehe 8).
+- Hinweise des Kerns im Fortschrittsfeld sind jetzt Übersetzungsschlüssel und erscheinen in der Sprache der Oberfläche; die CLI druckt weiter Englisch.
+
+**Wie geprüft:**
+
+- Automatisch: Rust-Tests des Workspace (997 mit allen Features, 21 ignoriert; Dienste gemockt über `hengst-mock` und wiremock), 936 Frontend-Tests (Vitest), Clippy und Formatprüfung. Das sind Tests gegen Mocks.
+- E2E über WebDriver gegen die echte App mit `hengst-mock` (auf dem normalen Desktop des freigegebenen Rechners, eigene Temp-Daten): alle 13 Spec-Dateien (die elf der Phase 4 plus `content.e2e.ts` und `pack.e2e.ts`) mit 49 Tests liefen auf dem Endstand der Phase dreimal hintereinander grün, je etwa 2 min 20 s. Der erste Lauf der neuen Specs fand zwei Produktfehler (siehe unten), die übrigen Fehler lagen in Specs und Testhilfen.
+- Echt gegen Modrinth (03.12.2026, Debug-Build mit `dev-offline`, Entwicklungskonto, eigener Datenordner, Ton aus, unsichtbarer Agent-Desktop), Instanz Fabric 1.21.11 mit Fabric Loader 0.20.1:
+  - Suche in „Inhalte“ > „Entdecken“ mit echten Treffern, „Mehr laden“ („20 von 137 angezeigt“ für „mod menu“).
+  - Installationsplan für Mod Menu mit zwei Abhängigkeiten (Placeholder API, Fabric API), Dateien und Größen; Installieren legte die drei Dateien in `mods` ab, die Liste zeigte sie mit Herkunft „Modrinth“.
+  - Deaktivieren und Aktivieren (Datei wird zu `.jar.disabled` und zurück), Updates suchen („Alle Mods sind aktuell.“).
+  - Spielstart mit den Mods: Fabric lud 50 Mods samt Mod Menu, Placeholder API und Fabric API, Texturen geladen, kein Crash-Report, sauber beendet.
+  - `.mrpack`-Import von Fabulously Optimized 12.3.0 für 1.21.11: Auswahl im Windows-Dateidialog, Vorschau (Name, Pack-Version, Spielversion, Loader Fabric 0.19.3, 50 Dateien, 45,9 MB), neue Instanz mit 48 Mods, Spielstart mit 149 geladenen Mods ohne Crash-Report.
+  - Abbrechen direkt nach „Importieren“: Dialog zu, kein Instanzordner, keine halben Dateien.
+  - CurseForge ohne Key zeigt „CurseForge ist in diesem Build nicht verfügbar“.
+- Sicht am echten Fenster: „Installiert“ mit 500 Mods (davon ein Titel aus 200 Zeichen) bei 1366 × 768 Deutsch hell und 960 × 600 Englisch dunkel, Installationsplan bei 960 × 600 Englisch dunkel: nichts abgeschnitten, Spalten bleiben stehen, die Liste ist virtualisiert.
+- Gefundene und behobene Produktfehler: Entfernen lehnte jede einzelne Mod-Datei ab (die Papierkorb-Vorprüfung konnte nur Ordner messen); die Logansicht blieb nach dem Wechsel des Laufs über dem Ende stehen; die Versionsauswahl im Installationsplan war leer; „Inhalte“ zeigte nach dem Import und Start eines Modpacks weiter die vorige Instanz (die Ansicht folgt jetzt der Auswahl der App, sobald sich diese ändert); von Hand hinzugefügte Mods zeigten ihren Dateinamen doppelt.
+
+**Nicht geprüft:**
+
+- Entfernen einer Mod in der echten App gegen echte Daten (nur der E2E-Test gegen den Mock).
+- Ein Forge- oder NeoForge-Modpack.
+- Der Warnbereich des Imports mit einem echten Pack (Fabulously Optimized bringt keine Dateien ohne Plattform-Herkunft mit; abgedeckt nur durch `pack.e2e.ts`).
+- CurseForge mit einem Key.
+- Tastaturreihenfolge, sichtbarer Fokus und Live-Regionen von Hand; Scrollen der Liste mit 500 Mods von Hand.
+- Ein Update von Anfang bis Ende gegen echte Daten (nur Updates suchen, ohne Treffer).
+
+**Bekannte Grenzen:**
+
+- Abhängigkeiten werden mit ihrem Versionsnamen statt mit dem Projekttitel benannt (etwa „2.8.2+1.21.10“ für Placeholder API), im Installationsplan und in der Liste.
+
+- Weiterleitungen eines Downloads werden nur für die erste URL gegen die erlaubten Hosts geprüft; der Hash legt den Inhalt fest.
+- Updates prüfen nicht, ob die gefundene Version neuer ist als die installierte.
+- `replace_file` versucht es bis zu 3,2 s erneut und blockiert in dieser Zeit einen Arbeitsthread.
+- Keine Symbole aus dem Netz (die CSP erlaubt keine fremden Bildquellen).
+- CurseForge nur mit einem API-Key, der beim Bauen eingebunden wird; ohne Key gibt es nur Modrinth.
+- Legacy Fabric hat keine CurseForge-Suche.
+- Nur Mods, keine Resourcepacks und Shaderpacks.
+- Modpacks nur aus einer lokalen `.mrpack`-Datei, nicht aus der Suche und nicht von CurseForge.
 
 | Phase | Inhalt | Ergebnis |
 |---|---|---|

@@ -40,7 +40,9 @@
 use crate::accounts::{internal, Accounts, OpKind, OpOut, Operations};
 use crate::dto::accounts::OperationId;
 use crate::dto::error::{ErrorAction, ErrorCode, ErrorDto};
-use crate::dto::play::{GameStateDto, LastExit, PlayEvent, RunId, StopResult, TransferDto};
+use crate::dto::play::{
+    GameStateDto, LastExit, NoticeKeyDto, PlayEvent, RunId, StopResult, TransferDto,
+};
 use crate::error::{error_dto, instance_id_error, redact, strip_paths};
 use crate::events::{AppEvent, DataScope, EventHub, EventSink};
 use crate::log::{LiveLog, RunCloser};
@@ -52,7 +54,7 @@ use hengst_core::instances::{self, Instance};
 use hengst_core::launch::{prepare_with_progress, Endpoints, LaunchOptions, Prepared};
 use hengst_core::paths::Paths;
 use hengst_core::process::{CancelFlag, JobRunner};
-use hengst_core::progress::{Progress, ProgressSink, Transfer};
+use hengst_core::progress::{NoticeKey, Progress, ProgressSink, Transfer};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Component, Path};
@@ -259,6 +261,9 @@ impl From<Transfer> for TransferDto {
             Transfer::GameFiles => TransferDto::GameFiles,
             Transfer::Assets => TransferDto::Assets,
             Transfer::Java => TransferDto::Java,
+            // A game start never sends it (only a content install does, which has its own
+            // channel from Task 6 on); shown as game files rather than growing the play DTO.
+            Transfer::Content => TransferDto::GameFiles,
         }
     }
 }
@@ -316,10 +321,27 @@ pub fn play_event(p: Progress, root: &Path) -> Option<PlayEvent> {
             elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         },
         Progress::InstallReused => PlayEvent::InstallReused,
-        Progress::Notice { message } => PlayEvent::Notice {
-            message: strip_paths(&redact(&message)),
+        Progress::Notice { kind, params } => PlayEvent::Notice {
+            key: kind.into(),
+            params: notice_params(params),
         },
     })
+}
+
+impl From<NoticeKey> for NoticeKeyDto {
+    fn from(k: NoticeKey) -> NoticeKeyDto {
+        match k {
+            NoticeKey::InstallLockWait => NoticeKeyDto::InstallLockWait,
+        }
+    }
+}
+
+/// The params of a notice, paths shortened like error details.
+pub fn notice_params(params: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    params
+        .into_iter()
+        .map(|(k, v)| (k, strip_paths(&redact(&v))))
+        .collect()
 }
 
 /// The web view's form of a failed start: `error_dto`, and for a failed installer step the action
@@ -765,6 +787,10 @@ pub async fn play(
     sink: EventSink<PlayEvent>,
 ) -> Result<OperationId, ErrorDto> {
     let _instances = state.instance_lock.lock().await;
+    // A content operation changes this instance's mods right now (claimed under the same lock).
+    if state.content.busy_on(&instance_id) {
+        return Err(crate::content::busy());
+    }
     let (paths, id) = (state.paths.clone(), instance_id.clone());
     let (instance, running_elsewhere) = tokio::task::spawn_blocking(move || {
         let instance = instances::load(&paths, &id)?;

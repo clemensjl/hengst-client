@@ -47,6 +47,20 @@ pub fn take(root: &Path) -> Option<Request> {
     request
 }
 
+/// The file that stands in for the `.mrpack` dialog: `<root>/e2e-pick.txt` holding the path of
+/// the pack. WebDriver cannot drive the native file dialog.
+pub const PICK_FILE: &str = "e2e-pick.txt";
+
+/// The path in the pick file, which is removed; `None` when there is none (then the real dialog
+/// opens). Only `e2e` builds have this module at all.
+pub fn take_pick(root: &Path) -> Option<std::path::PathBuf> {
+    let file = root.join(PICK_FILE);
+    let text = std::fs::read_to_string(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    let path = text.trim();
+    (!path.is_empty()).then(|| std::path::PathBuf::from(path))
+}
+
 /// Starts the poll for the request file of the data folder `root`. Call once, after the window
 /// and the tray exist.
 pub fn install<R: Runtime>(app: &AppHandle<R>, root: std::path::PathBuf) {

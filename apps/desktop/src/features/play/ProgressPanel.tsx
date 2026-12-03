@@ -104,9 +104,8 @@ export function ProgressPanel({ progress }: { progress: LaunchProgress | null })
             </p>
           )}
           {notices.map((n, i) => (
-            // The core writes notices in English (like error details).
-            <p key={i} lang="en" className="truncate text-caption text-muted-foreground">
-              {n}
+            <p key={i} className="truncate text-caption text-muted-foreground">
+              {t(`play.notice.${n.key}`, n.params)}
             </p>
           ))}
         </div>

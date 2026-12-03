@@ -87,13 +87,40 @@ pub enum ErrorCode {
     /// `openSettings`). The path itself is never in the error.
     JavaInvalid,
     /// Another create or delete of an instance is in progress, or (`play`) a game is already being
-    /// prepared or running: one game at a time.
+    /// prepared or running: one game at a time. Also: a content operation already runs on this
+    /// instance (one at a time per instance), or `play` while one does.
     Busy,
+    /// The instance has no mod loader: no mod search or install.
+    ContentNeedsLoader,
+    /// This build has no access to the provider (CurseForge without API key); `params.provider`.
+    ContentUnavailable,
+    /// The platform limits requests right now; `params.provider`. Action `retry`.
+    RateLimited,
+    /// No version of `params.project` fits the instance's game version and loader.
+    NoCompatibleVersion,
+    /// `params.project` is incompatible with the installed or planned `params.with`.
+    IncompatibleContent,
+    /// `params.project` may only be downloaded on CurseForge itself.
+    DistributionBlocked,
+    /// `params.project` needs more than `params.limit` files at once.
+    TooManyDependencies,
+    /// A file named `params.file` is already in the mods folder and is left as it is.
+    ContentFileExists,
+    /// `params.file` is not in the mods folder (or not in the list the web view was given).
+    ContentNotFound,
+    /// The `.mrpack` file is damaged, not a modpack, or changed since its preview.
+    PackInvalid,
+    /// The modpack wants a file from `params.host`, which is not an allowed download host.
+    PackHostRefused,
+    /// The modpack is larger than the launcher accepts.
+    PackTooLarge,
+    /// The modpack needs `params.name` (a loader), which the launcher does not support.
+    PackUnsupportedLoader,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);
 /// JavaScript never supplies a URL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum UrlTarget {
     Repository,
@@ -102,6 +129,12 @@ pub enum UrlTarget {
     MinecraftProfile,
     DeviceLogin,
     BuildHelp,
+    /// The page of a project on Modrinth or CurseForge; the address is built in Rust from the
+    /// checked slug (`open::project_page_url`).
+    ProjectPage {
+        provider: crate::dto::content::ProviderDto,
+        slug: String,
+    },
 }
 
 /// The one thing the user can do about an error, besides trying again on their own.

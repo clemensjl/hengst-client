@@ -1,0 +1,71 @@
+{
+  "data": [
+    {
+      "id": 5000001,
+      "gameId": 432,
+      "modId": 394468,
+      "isAvailable": true,
+      "displayName": "Sodium 0.7.0",
+      "fileName": "sodium-fabric-0.7.0+mc1.21.11.jar",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        { "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "algo": 1 },
+        { "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "algo": 2 }
+      ],
+      "fileDate": "2025-10-01T12:00:00.000Z",
+      "fileLength": 1000000,
+      "downloadCount": 10,
+      "downloadUrl": "https://edge.forgecdn.net/files/5000/1/sodium-fabric-0.7.0+mc1.21.11.jar",
+      "gameVersions": ["1.21.11", "Fabric", "Client"],
+      "dependencies": [],
+      "fileFingerprint": 123
+    },
+    {
+      "id": 5000002,
+      "gameId": 432,
+      "modId": 394468,
+      "isAvailable": true,
+      "displayName": "Sodium 0.8.0",
+      "fileName": "sodium-fabric-0.8.0+mc1.21.11.jar",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        { "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "algo": 1 }
+      ],
+      "fileDate": "2025-11-20T12:00:00.000Z",
+      "fileLength": 1100000,
+      "downloadCount": 20,
+      "downloadUrl": "https://edge.forgecdn.net/files/5000/2/sodium-fabric-0.8.0+mc1.21.11.jar",
+      "gameVersions": ["1.21.11", "Fabric"],
+      "dependencies": [
+        { "modId": 306612, "relationType": 3 },
+        { "modId": 455508, "relationType": 2 },
+        { "modId": 361579, "relationType": 5 },
+        { "modId": 100001, "relationType": 1 },
+        { "modId": 100002, "relationType": 4 },
+        { "modId": 100003, "relationType": 6 }
+      ],
+      "fileFingerprint": 456
+    },
+    {
+      "id": 5000003,
+      "gameId": 432,
+      "modId": 394468,
+      "isAvailable": true,
+      "displayName": "Sodium 0.8.0 for 1.21.10",
+      "fileName": "sodium-fabric-0.8.0+mc1.21.10.jar",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [],
+      "fileDate": "2025-11-21T12:00:00.000Z",
+      "fileLength": 1100000,
+      "downloadCount": 20,
+      "downloadUrl": null,
+      "gameVersions": ["1.21.10", "Fabric"],
+      "dependencies": [],
+      "fileFingerprint": 789
+    }
+  ],
+  "pagination": { "index": 0, "pageSize": 50, "resultCount": 3, "totalCount": 3 }
+}

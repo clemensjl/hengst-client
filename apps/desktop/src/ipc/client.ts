@@ -1,7 +1,17 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AccountsDto } from "./bindings/AccountsDto";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { CategoryDto } from "./bindings/CategoryDto";
+import type { ContentEvent } from "./bindings/ContentEvent";
+import type { ContentQueryDto } from "./bindings/ContentQueryDto";
+import type { ContentVersionDto } from "./bindings/ContentVersionDto";
 import type { CreateInstanceRequest } from "./bindings/CreateInstanceRequest";
+import type { InstallPlanDto } from "./bindings/InstallPlanDto";
+import type { InstalledItemDto } from "./bindings/InstalledItemDto";
+import type { ProviderDto } from "./bindings/ProviderDto";
+import type { RemoveResultDto } from "./bindings/RemoveResultDto";
+import type { SearchResultDto } from "./bindings/SearchResultDto";
+import type { UpdateCandidateDto } from "./bindings/UpdateCandidateDto";
 import type { ErrorDto } from "./bindings/ErrorDto";
 import type { GameStateDto } from "./bindings/GameStateDto";
 import type { GameVersionsDto } from "./bindings/GameVersionsDto";
@@ -20,6 +30,8 @@ import type { LogFilter } from "./bindings/LogFilter";
 import type { LogRunDto } from "./bindings/LogRunDto";
 import type { LoginMethod } from "./bindings/LoginMethod";
 import type { OpenTarget } from "./bindings/OpenTarget";
+import type { PackChoice } from "./bindings/PackChoice";
+import type { PackEvent } from "./bindings/PackEvent";
 import type { PlayEvent } from "./bindings/PlayEvent";
 import type { SettingsDto } from "./bindings/SettingsDto";
 import type { SettingsPatch } from "./bindings/SettingsPatch";
@@ -217,4 +229,97 @@ export const api = {
     guard(invoke<LogCopyDto>("log_copy", { runId, filter })),
   /** Quits the app; `false` (and nothing happens) while a game still runs. */
   appQuit: (): Promise<boolean> => guard(invoke<boolean>("app_quit")),
+  /**
+   * One page of mods from one platform. Game version and loader come from the instance in Rust.
+   * `unavailable` when this build cannot reach the platform (CurseForge without a key). Text at
+   * most 200 characters, `limit` 1 to 50, `offset` at most 10,000 (`invalidInput` otherwise).
+   */
+  contentSearch: (
+    instance: string,
+    provider: ProviderDto,
+    query: ContentQueryDto,
+  ): Promise<SearchResultDto> =>
+    guard(invoke<SearchResultDto>("content_search", { instance, provider, query })),
+  /** The mod categories of a platform; empty when it is unavailable. */
+  contentCategories: (provider: ProviderDto): Promise<CategoryDto[]> =>
+    guard(invoke<CategoryDto[]>("content_categories", { provider })),
+  /** The versions of a project (`id` of a search hit) that fit the instance, newest first. */
+  contentVersions: (
+    instance: string,
+    provider: ProviderDto,
+    project: string,
+  ): Promise<ContentVersionDto[]> =>
+    guard(invoke<ContentVersionDto[]>("content_versions", { instance, provider, project })),
+  /**
+   * What installing a version (`id` from `contentVersions` for the same instance) would add, with
+   * its required dependencies. The plan id is valid once, for 15 minutes.
+   */
+  contentPlanInstall: (
+    instance: string,
+    provider: ProviderDto,
+    version: string,
+  ): Promise<InstallPlanDto> =>
+    guard(invoke<InstallPlanDto>("content_plan_install", { instance, provider, version })),
+  /**
+   * Installs a plan; `onEvent` gets `started` with the operation id first (it can arrive before
+   * this resolves), then progress and one of `installed`, `failed`, `cancelled`. `busy` while
+   * another content operation runs on the instance, `instanceRunning` while its game runs.
+   */
+  contentInstall: (planId: string, onEvent: (e: ContentEvent) => void): Promise<number> => {
+    const channel = new Channel<ContentEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("content_install", { planId, channel }));
+  },
+  /** The mods folder of the instance: platform files, files added by hand, missing ones. */
+  contentList: (instance: string): Promise<InstalledItemDto[]> =>
+    guard(invoke<InstalledItemDto[]>("content_list", { instance })),
+  /** `file` is the `fileName` of an entry of `contentList`. */
+  contentSetEnabled: (instance: string, file: string, enabled: boolean): Promise<void> =>
+    guard(invoke<void>("content_set_enabled", { instance, file, enabled })),
+  /** Moves listed files to the Recycle Bin; `dependents` names mods that needed one of them. */
+  contentRemove: (instance: string, files: string[]): Promise<RemoveResultDto> =>
+    guard(invoke<RemoveResultDto>("content_remove", { instance, files })),
+  /** Newer versions of the instance's platform files (never of files added by hand). */
+  contentUpdatesCheck: (instance: string): Promise<UpdateCandidateDto[]> =>
+    guard(invoke<UpdateCandidateDto[]>("content_updates_check", { instance })),
+  /**
+   * Applies candidates of the last `contentUpdatesCheck` by `fileName`; events as for
+   * `contentInstall`, ending with `updated` (the result per file), `failed` or `cancelled`.
+   */
+  contentUpdatesApply: (
+    instance: string,
+    fileNames: string[],
+    onEvent: (e: ContentEvent) => void,
+  ): Promise<number> => {
+    const channel = new Channel<ContentEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("content_updates_apply", { instance, fileNames, channel }));
+  },
+  /** `true` if the operation was running; it ends with `cancelled` unless it was moving files. */
+  contentCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("content_cancel", { op })),
+  /**
+   * "Import modpack": opens the Windows file dialog in Rust and reads the chosen `.mrpack`. No
+   * path travels from or to here: the answer is a preview with an id. `cancelled` when the dialog
+   * was closed; `busy` while one is open.
+   */
+  packChoose: (): Promise<PackChoice> => guard(invoke<PackChoice>("pack_choose")),
+  /**
+   * Imports a preview into a new instance; `includeOptional` is a subset of the preview's
+   * `optionalFiles`. `onEvent` gets `started` with the operation id first, then progress and one
+   * of `imported`, `failed`, `cancelled`. The preview id works once.
+   */
+  packInstall: (
+    previewId: string,
+    includeOptional: string[],
+    onEvent: (e: PackEvent) => void,
+  ): Promise<number> => {
+    const channel = new Channel<PackEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("pack_install", { previewId, includeOptional, channel }));
+  },
+  /** `true` if the import was running; it ends with `cancelled` and leaves no instance. */
+  packCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("pack_cancel", { op })),
+  /** Forgets a preview the user did not import. */
+  packDiscard: (previewId: string): Promise<boolean> =>
+    guard(invoke<boolean>("pack_discard", { previewId })),
 };

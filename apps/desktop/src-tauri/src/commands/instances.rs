@@ -68,7 +68,7 @@ fn with_id(code: ErrorCode, id: &str, detail: String) -> ErrorDto {
     }
 }
 
-fn loader_dto(l: &InstanceLoader) -> InstanceLoaderDto {
+pub(crate) fn loader_dto(l: &InstanceLoader) -> InstanceLoaderDto {
     InstanceLoaderDto {
         kind: l.kind.into(),
         display_name: l.kind.display_name().to_string(),
@@ -76,7 +76,7 @@ fn loader_dto(l: &InstanceLoader) -> InstanceLoaderDto {
     }
 }
 
-fn ready_dto(i: &Instance, selected: Option<&str>) -> InstanceDto {
+pub(crate) fn ready_dto(i: &Instance, selected: Option<&str>) -> InstanceDto {
     let c = &i.config;
     InstanceDto {
         id: i.id.clone(),
@@ -399,6 +399,10 @@ pub async fn instance_delete_impl(state: &AppState, id: String) -> Result<(), Er
             &id,
             format!("instance {id} is being prepared or runs"),
         ));
+    }
+    // A content operation writes into this instance right now.
+    if state.content.busy_on(&id) {
+        return Err(crate::content::busy());
     }
     let (paths, trasher, wanted) = (state.paths.clone(), state.trasher.clone(), id.clone());
     // What the trasher itself reported, if it failed: its typed failure (if it is one of ours) and

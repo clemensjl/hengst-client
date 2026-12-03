@@ -609,9 +609,13 @@ mod platform {
 }
 
 /// The size of the files under `root` in bytes, counting without following links, and stopping
-/// as soon as the sum is above `limit` (the result is then only a lower bound). `None` when
-/// anything cannot be read.
+/// as soon as the sum is above `limit` (the result is then only a lower bound). A `root` that is
+/// not a folder (one mod file) is its own length. `None` when anything cannot be read.
 pub fn folder_bytes_up_to(root: &Path, limit: u64) -> Option<u64> {
+    let meta = std::fs::symlink_metadata(root).ok()?;
+    if !meta.is_dir() {
+        return Some(meta.len());
+    }
     let mut total = 0u64;
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -936,6 +940,16 @@ mod tests {
         let capped = folder_bytes_up_to(dir.path(), 120).unwrap();
         assert!(capped > 120);
         assert_eq!(folder_bytes_up_to(&dir.path().join("missing"), 10), None);
+    }
+
+    #[test]
+    fn the_size_of_a_single_file_is_its_length() {
+        // The content view moves one mod file at a time to the bin.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mod.jar");
+        std::fs::write(&file, vec![0u8; 42]).unwrap();
+        assert_eq!(folder_bytes_up_to(&file, 10_000), Some(42));
+        assert_eq!(folder_bytes_up_to(&file, 10), Some(42));
     }
 
     /// MANUAL, not part of the normal run: opens a real dialog on the screen for a moment.
