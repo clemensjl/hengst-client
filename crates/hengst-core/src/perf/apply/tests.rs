@@ -2,6 +2,7 @@ use super::*;
 use crate::content::book::{Book, BOOK_FILE};
 use crate::content::curseforge::CurseForge;
 use crate::content::modrinth::Modrinth;
+use crate::content::VersionType;
 use crate::download::http_client;
 use crate::instances::{create, InstanceLoader, NewInstance};
 use crate::manifest::{Latest, VersionEntry, VersionKind};
@@ -207,6 +208,7 @@ async fn max_fps_resolves_every_slot_to_one_plan() {
     let r = e.resolve(&catalog(), ProfileId::MaxFps).await.unwrap();
     assert_eq!(r.range.as_deref(), Some("1.20.5-1.21.11"));
     assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert!(r.prereleases.is_empty(), "{:?}", r.prereleases);
     assert_eq!(r.plans.len(), 1);
     assert_eq!(r.plans[0].instance, e.id);
     // Titles come from the catalogue; the shared dependency comes last, once.
@@ -244,6 +246,109 @@ async fn first_available_candidate_wins() {
     let asked = requested(&e.server).await;
     assert!(!asked.iter().any(|p| p.contains("EMBEDD01")), "{asked:?}");
     assert!(asked.iter().any(|p| p.contains("STARLIG1")), "{asked:?}");
+}
+
+/// The fixture version of `project`, made a newer or older build of type `kind`.
+fn variant(e: &Env, project: &str, id: &str, kind: &str, date: &str) -> serde_json::Value {
+    let text = VERSIONS.replace("{{BASE}}", &e.server.uri());
+    let map: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut v = map[project][0].clone();
+    v["id"] = id.into();
+    v["name"] = format!("{id} build").into();
+    v["version_type"] = kind.into();
+    v["date_published"] = date.into();
+    v["files"][0]["filename"] = format!("{id}.jar").into();
+    v
+}
+
+#[tokio::test]
+async fn a_release_is_preferred_over_newer_prereleases() {
+    let e = Env::fabric().await;
+    // Sodium: a newer beta and an older release. ScalableLux: a newer alpha and an older beta,
+    // no release. These answers take precedence over the fixture's.
+    let lists = [
+        (
+            "SODIUM01",
+            vec![
+                variant(&e, "SODIUM01", "SODbeta1", "beta", "2025-12-01T00:00:00Z"),
+                variant(
+                    &e,
+                    "SODIUM01",
+                    "SODrel01",
+                    "release",
+                    "2025-10-01T00:00:00Z",
+                ),
+            ],
+        ),
+        (
+            "SCALABL1",
+            vec![
+                variant(&e, "SCALABL1", "SCLalph1", "alpha", "2025-12-01T00:00:00Z"),
+                variant(&e, "SCALABL1", "SCLbeta1", "beta", "2025-10-01T00:00:00Z"),
+            ],
+        ),
+    ];
+    for (project, list) in &lists {
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/project/{project}/version")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(list))
+            .with_priority(1)
+            .mount(&e.server)
+            .await;
+    }
+    e.serve(&[], &[]).await;
+
+    // The ordinary content listing is unchanged: newest first, whatever its type.
+    let listed = e
+        .modrinth()
+        .versions("SODIUM01", "1.21.11", LoaderKind::Fabric)
+        .await
+        .unwrap();
+    assert_eq!(listed[0].id, "SODbeta1");
+
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    let picked: Vec<&str> = r.plans[0]
+        .files
+        .iter()
+        .map(|f| f.version.id.as_str())
+        .collect();
+    assert_eq!(picked, ["SODrel01", "LITv0001", "SCLbeta1"]);
+    // Only the slot that had to fall back carries a note.
+    assert_eq!(
+        r.prereleases,
+        [Prerelease {
+            slot: "starlight".into(),
+            title: "ScalableLux".into(),
+            version: "SCLbeta1 build".into(),
+            version_type: VersionType::Beta,
+        }]
+    );
+    assert_eq!(
+        serde_json::to_value(&r.prereleases[0]).unwrap(),
+        json!({ "slot": "starlight", "title": "ScalableLux", "version": "SCLbeta1 build",
+                "versionType": "beta" })
+    );
+
+    // Only an alpha left: it is taken, and named as an alpha.
+    let e = Env::fabric().await;
+    let only_alpha = vec![variant(
+        &e,
+        "SCALABL1",
+        "SCLalph1",
+        "alpha",
+        "2025-12-01T00:00:00Z",
+    )];
+    Mock::given(method("GET"))
+        .and(path("/v2/project/SCALABL1/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(only_alpha))
+        .with_priority(1)
+        .mount(&e.server)
+        .await;
+    e.serve(&[], &[]).await;
+    let r = e.resolve(&catalog(), ProfileId::Balanced).await.unwrap();
+    assert_eq!(r.prereleases.len(), 1);
+    assert_eq!(r.prereleases[0].version_type, VersionType::Alpha);
+    assert!(r.plans[0].files.iter().any(|f| f.version.id == "SCLalph1"));
 }
 
 #[tokio::test]

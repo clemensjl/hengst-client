@@ -23,7 +23,9 @@ use hengst_core::loaders::{
 };
 use hengst_core::manifest::{fetch_manifest, VersionKind, MANIFEST_URL};
 use hengst_core::paths::Paths;
-use hengst_core::perf::apply::{record, resolve as resolve_profile, SkipReason, Skipped};
+use hengst_core::perf::apply::{
+    record, resolve as resolve_profile, Prerelease, SkipReason, Skipped,
+};
 use hengst_core::perf::profiles::{Catalog, ProfileId};
 use hengst_core::process::CancelFlag;
 use hengst_core::process::SystemRunner;
@@ -559,6 +561,9 @@ async fn profile_apply(
             ))
         );
     }
+    for p in &r.prereleases {
+        println!("{}", prerelease_line(p));
+    }
     for s in &r.skipped {
         println!("{}", skipped_line(s));
     }
@@ -634,6 +639,14 @@ fn skipped_line(s: &Skipped) -> String {
     printable(&format!("  skipped {}: {why}", s.title))
 }
 
+/// The note for a slot that takes a beta or alpha, `printable`.
+fn prerelease_line(p: &Prerelease) -> String {
+    printable(&format!(
+        "  note: {} has no stable release for this game version and loader; using {} {}",
+        p.title, p.version_type, p.version
+    ))
+}
+
 /// 1572864 -> "1.5 MB".
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_048_576.0)
@@ -699,6 +712,7 @@ fn progress_line(event: &Progress) -> Option<String> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use hengst_core::content::VersionType;
 
     #[test]
     fn progress_events_become_plain_lines() {
@@ -876,6 +890,24 @@ mod tests {
             "  skipped Sodium: its author allows downloads on CurseForge only"
         );
         assert_eq!(megabytes(1_572_864), "1.5 MB");
+    }
+
+    #[test]
+    fn prerelease_slots_get_a_note() {
+        let p = |version_type| Prerelease {
+            slot: "starlight".into(),
+            title: "ScalableLux".into(),
+            version: "0.3.0-alpha\u{1b}[2J".into(),
+            version_type,
+        };
+        assert_eq!(
+            prerelease_line(&p(VersionType::Alpha)),
+            "  note: ScalableLux has no stable release for this game version and loader; using alpha 0.3.0-alpha\u{fffd}[2J"
+        );
+        assert_eq!(
+            prerelease_line(&p(VersionType::Beta)),
+            "  note: ScalableLux has no stable release for this game version and loader; using beta 0.3.0-alpha\u{fffd}[2J"
+        );
     }
 
     #[test]

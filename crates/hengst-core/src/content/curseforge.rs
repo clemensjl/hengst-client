@@ -11,7 +11,7 @@
 
 use super::{
     api_get, hex_hash, Category, ContentProvider, ContentVersion, Dependency, DependencyKind,
-    ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery,
+    ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery, VersionType,
 };
 use crate::loaders::LoaderKind;
 use crate::secret::Secret;
@@ -244,6 +244,9 @@ struct File {
     dependencies: Vec<Dep>,
     #[serde(default)]
     game_versions: Vec<String>,
+    /// 1 release, 2 beta, 3 alpha.
+    #[serde(default)]
+    release_type: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -315,6 +318,11 @@ impl File {
             },
             dependencies,
             published: self.file_date,
+            version_type: match self.release_type {
+                Some(1) => VersionType::Release,
+                Some(2) => VersionType::Beta,
+                _ => VersionType::Alpha,
+            },
         }
     }
 }
@@ -691,6 +699,50 @@ mod tests {
         let v = cf(&server).version("7").await.unwrap();
         assert_eq!(v.file.url, None);
         assert_eq!(v.project_id, "394468");
+    }
+
+    #[tokio::test]
+    async fn release_types_map_to_version_types() {
+        let server = MockServer::start().await;
+        let file = |id: u64, release: Value| {
+            json!({"id": id, "modId": 394468, "displayName": format!("x {id}"),
+                "fileName": format!("x-{id}.jar"), "fileDate": format!("2025-01-0{id}T00:00:00Z"),
+                "fileLength": 1, "downloadUrl": "https://edge.forgecdn.net/files/x.jar",
+                "hashes": [], "gameVersions": ["1.21.11"], "releaseType": release})
+        };
+        // 1 release, 2 beta, 3 alpha; anything else counts as the least stable one.
+        let files = json!({"data": [
+            file(1, json!(1)), file(2, json!(2)), file(3, json!(3)), file(4, json!(9)),
+            file(5, Value::Null)
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/394468"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(mod_json(json!(true))))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/394468/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(files))
+            .mount(&server)
+            .await;
+        let list = cf(&server)
+            .versions("394468", "1.21.11", LoaderKind::Fabric)
+            .await
+            .unwrap();
+        let types: Vec<(&str, VersionType)> = list
+            .iter()
+            .map(|v| (v.id.as_str(), v.version_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("5", VersionType::Alpha),
+                ("4", VersionType::Alpha),
+                ("3", VersionType::Alpha),
+                ("2", VersionType::Beta),
+                ("1", VersionType::Release),
+            ]
+        );
     }
 
     #[tokio::test]

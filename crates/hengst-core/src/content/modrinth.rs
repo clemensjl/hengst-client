@@ -3,7 +3,7 @@
 
 use super::{
     api_get, check_remote_id, hex_hash, Category, ContentProvider, ContentVersion, Dependency,
-    DependencyKind, ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery,
+    DependencyKind, ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery, VersionType,
 };
 use crate::loaders::LoaderKind;
 use crate::{Error, Result};
@@ -124,6 +124,9 @@ struct Version {
     loaders: Vec<String>,
     #[serde(default)]
     date_published: String,
+    /// `release`, `beta` or `alpha`.
+    #[serde(default)]
+    version_type: Option<String>,
     #[serde(default)]
     dependencies: Vec<Dep>,
     #[serde(default)]
@@ -204,6 +207,11 @@ impl Version {
             },
             dependencies,
             published: self.date_published,
+            version_type: match self.version_type.as_deref() {
+                Some("release") => VersionType::Release,
+                Some("beta") => VersionType::Beta,
+                _ => VersionType::Alpha,
+            },
         })
     }
 
@@ -515,6 +523,60 @@ mod tests {
         assert!(!got.is_empty());
         assert!(got.iter().all(|v| v.project_id == "AANobbMI"));
         assert!(got.iter().all(|v| v.id != first));
+    }
+
+    #[tokio::test]
+    async fn versions_carry_their_type_and_keep_their_order() {
+        let server = MockServer::start().await;
+        let mut list: Vec<serde_json::Value> = serde_json::from_str(VERSIONS).unwrap();
+        // The newest build becomes an alpha: the list stays newest first, nothing is preferred.
+        for v in list.iter_mut().filter(|v| v["id"] == "NEWv0002") {
+            v["version_type"] = "alpha".into();
+        }
+        serve(
+            &server,
+            "/v2/project/AANobbMI/version",
+            &serde_json::to_string(&list).unwrap(),
+        )
+        .await;
+        serve(&server, "/v2/version/NOHASH01", NO_HASHES).await;
+        let c = client(&server);
+        let got = c
+            .versions("AANobbMI", "1.21.11", LoaderKind::Fabric)
+            .await
+            .unwrap();
+        let types: Vec<(&str, VersionType)> = got
+            .iter()
+            .map(|v| (v.id.as_str(), v.version_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("NEWv0002", VersionType::Alpha),
+                ("OLDv0001", VersionType::Release)
+            ]
+        );
+        assert_eq!(
+            c.version("NOHASH01").await.unwrap().version_type,
+            VersionType::Beta
+        );
+        // A missing or unknown type counts as the least stable one.
+        let mut one: serde_json::Value = serde_json::from_str(NO_HASHES).unwrap();
+        for (id, value) in [("MISSING1", None), ("UNKNOWN1", Some("nightly"))] {
+            one["id"] = id.into();
+            match value {
+                Some(v) => one["version_type"] = v.into(),
+                None => {
+                    one.as_object_mut().unwrap().remove("version_type");
+                }
+            }
+            serve(&server, &format!("/v2/version/{id}"), &one.to_string()).await;
+            assert_eq!(
+                c.version(id).await.unwrap().version_type,
+                VersionType::Alpha,
+                "{id}"
+            );
+        }
     }
 
     #[tokio::test]

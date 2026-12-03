@@ -11,7 +11,7 @@
 use super::profiles::{Catalog, ProfileId};
 use crate::content::book::{self, BookEntry, Origin};
 use crate::content::install::{plan_many, refuse_running, InstallPlan};
-use crate::content::{ContentProvider, ContentVersion, Provider};
+use crate::content::{ContentProvider, ContentVersion, Provider, VersionType};
 use crate::instances::{load, update, Instance};
 use crate::loaders::LoaderKind;
 use crate::manifest::VersionManifest;
@@ -56,18 +56,33 @@ pub struct ProfileRecord {
     pub skipped: Vec<Skipped>,
 }
 
+/// A slot that is installed with a beta or alpha because its project has no release for the
+/// instance's game version and loader. `slot` as in [`Skipped`], `title` the chosen project,
+/// `version` the version's name as the platform sends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prerelease {
+    pub slot: String,
+    pub title: String,
+    pub version: String,
+    pub version_type: VersionType,
+}
+
 /// What applying a profile would do: one plan per provider (Modrinth first), in the order the
 /// plans are to be installed, and the slots that are left out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileResolution {
     pub plans: Vec<InstallPlan>,
     pub skipped: Vec<Skipped>,
+    /// The planned slots that had to take a beta or alpha, in slot order.
+    pub prereleases: Vec<Prerelease>,
     /// The id of the range the profile was taken from; `None` for Vanilla without a loader.
     pub range: Option<String>,
 }
 
 /// Resolves `profile` for instance `id`: the range of the instance's game version and loader, then
-/// per slot the first candidate with a fitting Modrinth version (newest first), else, only when a
+/// per slot the first candidate with a fitting Modrinth version (its newest release; a beta, then
+/// an alpha, only when it has no fitting release, named in `prereleases`), else, only when a
 /// `curseforge` client is given (that is, a key is set) and the candidate has a CurseForge id, the
 /// first with a CurseForge file. A slot whose candidate is in the book already is `Installed`
 /// without a request; a chosen project that conflicts with the book, an earlier slot or an enabled
@@ -88,6 +103,7 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
     let empty = |range: Option<String>| ProfileResolution {
         plans: Vec::new(),
         skipped: Vec::new(),
+        prereleases: Vec::new(),
         range,
     };
     let Some(loader) = instance.config.loader.as_ref().map(|l| l.kind) else {
@@ -138,6 +154,7 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
     let mut modrinth_roots: Vec<(ContentVersion, String)> = Vec::new();
     let mut curseforge_roots: Vec<(ContentVersion, String)> = Vec::new();
     let mut skipped = Vec::new();
+    let mut prereleases = Vec::new();
     for slot in slots {
         let Some(first) = slot.first() else { continue };
         let skip = |title: String, reason: SkipReason| Skipped {
@@ -165,6 +182,14 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
             continue;
         }
         chosen.push(key);
+        if version.version_type != VersionType::Release {
+            prereleases.push(Prerelease {
+                slot: first.clone(),
+                title: title(key),
+                version: version.name.clone(),
+                version_type: version.version_type,
+            });
+        }
         // `pick` asks only these two; `plan_many` refuses a version of another provider anyway.
         if version.provider == Provider::CurseForge {
             curseforge_roots.push((*version, title(key)));
@@ -183,6 +208,7 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
     Ok(ProfileResolution {
         plans,
         skipped,
+        prereleases,
         range: Some(range.id.clone()),
     })
 }
@@ -210,8 +236,18 @@ async fn fitting<P: ContentProvider>(
     }
 }
 
-/// The first candidate of `slot` with a fitting version: all candidates on Modrinth first, then
-/// on CurseForge (only with a client and an id).
+/// The most stable fetchable version of a newest-first list: the newest release, else the newest
+/// beta, else the newest alpha.
+fn most_stable(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
+    versions
+        .into_iter()
+        .filter(|v| v.file.url.is_some())
+        // `min_by_key` keeps the first (newest) of equally stable versions.
+        .min_by_key(|v| v.version_type)
+}
+
+/// The first candidate of `slot` with a fitting version (`most_stable`): all candidates on
+/// Modrinth first, then on CurseForge (only with a client and an id).
 async fn pick<'a, M: ContentProvider, C: ContentProvider>(
     catalog: &Catalog,
     slot: &'a [String],
@@ -224,11 +260,7 @@ async fn pick<'a, M: ContentProvider, C: ContentProvider>(
         let Some(project) = catalog.project(key).and_then(|p| p.modrinth.as_deref()) else {
             continue;
         };
-        if let Some(v) = fitting(modrinth, project, game, loader)
-            .await?
-            .into_iter()
-            .find(|v| v.file.url.is_some())
-        {
+        if let Some(v) = most_stable(fitting(modrinth, project, game, loader).await?) {
             return Ok(Pick::Found(key, Box::new(v)));
         }
     }
@@ -245,7 +277,7 @@ async fn pick<'a, M: ContentProvider, C: ContentProvider>(
         if blocked.is_none() && !versions.is_empty() {
             blocked = Some(key.as_str());
         }
-        if let Some(v) = versions.into_iter().find(|v| v.file.url.is_some()) {
+        if let Some(v) = most_stable(versions) {
             return Ok(Pick::Found(key, Box::new(v)));
         }
     }

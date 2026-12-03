@@ -112,6 +112,31 @@ pub struct ContentVersion {
     pub dependencies: Vec<Dependency>,
     /// As the platform sends it (ISO 8601).
     pub published: String,
+    /// How stable its author calls the version. Informational for searching and installing one
+    /// mod; profile resolution prefers releases (`perf::apply`).
+    pub version_type: VersionType,
+}
+
+/// The stability a platform gives a version. A type the platform does not send, or one this
+/// build does not know, is `Alpha`, the least stable. Ordered from most to least stable.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VersionType {
+    Release,
+    Beta,
+    Alpha,
+}
+
+impl fmt::Display for VersionType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            VersionType::Release => "release",
+            VersionType::Beta => "beta",
+            VersionType::Alpha => "alpha",
+        })
+    }
 }
 
 /// The file of a version. Hashes are lower-case hex and only kept when well formed.
