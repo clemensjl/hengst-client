@@ -20,7 +20,8 @@ const saved: SettingsDto = {
   selectedInstance: null,
   devAccount: false,
   notice: null,
-  memoryAuto: true,
+  // The memory field's own tests need it active; the automatic switch has its own tests.
+  memoryAuto: false,
   gc: "auto",
   priority: "normal",
   gpuHighPerformance: false,
@@ -206,6 +207,90 @@ describe("memory", () => {
     fireEvent.blur(field);
     expect(await screen.findByText("The setting could not be saved.")).toBeTruthy();
     expect((field as HTMLInputElement).value).toBe("2048");
+  });
+});
+
+describe("automatic memory", () => {
+  const autoSwitch = () => screen.getByRole("switch", { name: "Choose memory automatically" });
+  const withAuto = () =>
+    useApp.setState({ settings: { status: "ready", data: { ...saved, memoryAuto: true } } });
+
+  it("sits in the Performance section above the memory field", () => {
+    view();
+    const section = screen.getByRole("region", { name: "Performance" });
+    expect(within(section).getByRole("switch", { name: "Choose memory automatically" })).toBe(
+      autoSwitch(),
+    );
+    expect(within(section).getByRole("textbox", { name: "Memory" })).toBe(memory());
+  });
+
+  it("on: the field is disabled, shows the range a start will use and says why", async () => {
+    withAuto();
+    view();
+    expect(autoSwitch().getAttribute("aria-checked")).toBe("true");
+    const field = memory() as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    await waitFor(() => expect(field.value).toBe("2048 to 8192"));
+    const line = document.getElementById(field.getAttribute("aria-describedby")!)!;
+    expect(line.textContent).toBe(
+      "Set at each start from the number of mods, at most half of the installed memory.",
+    );
+  });
+
+  // The same rule as `perf::memory::auto_mb`: 2048 without mods up to 8192, never more than half
+  // of the installed memory (rounded down to 512), at most 4096 when unknown, never below 1024.
+  it.each([
+    [4096, "2048"],
+    [2048, "1024"],
+    [12000, "2048 to 5632"],
+    [null, "2048 to 4096"],
+  ])("on: with %s MB installed the field shows %s", async (installed, shown) => {
+    withAuto();
+    installedMemoryMb = installed;
+    view();
+    await waitFor(() => expect((memory() as HTMLInputElement).value).toBe(shown));
+  });
+
+  it("German range text", async () => {
+    setLanguage("de");
+    withAuto();
+    view();
+    const field = screen.getByRole("textbox", { name: "Arbeitsspeicher" }) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe("2048 bis 8192"));
+    expect(screen.getByRole("switch", { name: "Arbeitsspeicher automatisch wählen" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Leistung" })).toBeTruthy();
+  });
+
+  it("switching off saves once and makes the field editable with the saved value", async () => {
+    withAuto();
+    view();
+    fireEvent.click(autoSwitch());
+    fireEvent.click(autoSwitch());
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ memoryAuto: false }]));
+    await waitFor(() => expect((memory() as HTMLInputElement).disabled).toBe(false));
+    expect((memory() as HTMLInputElement).value).toBe("2048");
+    expect(
+      await screen.findByText("Recommended: 2048 to 4096 MB. Installed: 16.0 GB."),
+    ).toBeTruthy();
+  });
+
+  it("switching on saves and disables the field", async () => {
+    view();
+    expect(autoSwitch().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(autoSwitch());
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ memoryAuto: true }]));
+    await waitFor(() => expect((memory() as HTMLInputElement).disabled).toBe(true));
+  });
+
+  it("a failed switch returns to the saved state and says so", async () => {
+    update = () => {
+      throw { code: "internal", params: {}, action: null, detail: "disk full" };
+    };
+    view();
+    fireEvent.click(autoSwitch());
+    expect(await screen.findByText("The setting could not be saved.")).toBeTruthy();
+    expect(autoSwitch().getAttribute("aria-checked")).toBe("false");
+    expect((memory() as HTMLInputElement).disabled).toBe(false);
   });
 });
 

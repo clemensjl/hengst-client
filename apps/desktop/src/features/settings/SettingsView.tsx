@@ -153,6 +153,17 @@ function FieldLine({
   );
 }
 
+/**
+ * The memory an automatic start can pick, the same rule as `perf::memory::auto_mb`: 2048 without
+ * mods up to 8192 for large packs, never more than half of the installed memory (rounded down to
+ * 512), at most 4096 when it is unknown, never below 1024.
+ */
+function autoRange(installed: number | null): [number, number] {
+  const cap = installed === null ? 4096 : Math.floor(installed / 2 / 512) * 512;
+  const pick = (wanted: number) => Math.max(Math.min(wanted, cap), 1024);
+  return [pick(2048), pick(8192)];
+}
+
 /** Digits only, inside the range; anything else is out of range (DESIGN.md 11.7). */
 function parseMemory(text: string): number | null {
   if (!/^\d{1,6}$/.test(text.trim())) return null;
@@ -164,8 +175,9 @@ function parseMemory(text: string): number | null {
  * DESIGN.md 11.7 "Memory" and 10.7: validated on blur, then live until fixed; saved on blur and on
  * Enter, Escape restores the saved value. Above the installed memory it is saved with a warning.
  */
-function MemoryField({ titleId, saved }: { titleId: string; saved: number }) {
+function MemoryField({ saved, auto }: { saved: number; auto: boolean }) {
   const { t, i18n } = useTranslation();
+  const labelId = useId();
   const lineId = useId();
   const info = useApp((s) => s.info.data);
   const update = useApp((s) => s.updateSettings);
@@ -219,8 +231,17 @@ function MemoryField({ titleId, saved }: { titleId: string; saved: number }) {
   };
 
   const installed = info?.installedMemoryMb ?? null;
+  // Automatic: the field is off and shows what a start will pick; the line under it is the reason.
+  const [low, high] = autoRange(installed);
+  const autoText = !info
+    ? ""
+    : low === high
+      ? String(low)
+      : t("settings.memory.autoRange", { min: low, max: high });
   let line: { tone: "help" | "warning" | "error"; text: string };
-  if (invalid) {
+  if (auto) {
+    line = { tone: "help", text: t("settings.memory.autoHelp") };
+  } else if (invalid) {
     line = {
       tone: "error",
       text: t("settings.memory.range", { min: number(MEMORY_MIN), max: number(MEMORY_MAX) }),
@@ -241,14 +262,18 @@ function MemoryField({ titleId, saved }: { titleId: string; saved: number }) {
   }
 
   return (
-    <div>
-      <div className="flex w-40 items-center gap-2">
+    <div className="mt-4">
+      <p id={labelId} className="mb-2 text-label">
+        {t("settings.memory.title")}
+      </p>
+      <div className="flex w-48 items-center gap-2">
         <Input
-          aria-labelledby={titleId}
+          aria-labelledby={labelId}
           aria-describedby={lineId}
-          aria-invalid={invalid || undefined}
+          aria-invalid={(!auto && invalid) || undefined}
           inputMode="numeric"
-          value={text}
+          disabled={auto}
+          value={auto ? autoText : text}
           onChange={(e) => {
             setText(e.target.value);
             setFailed(false);
@@ -417,6 +442,22 @@ function Advanced({ forced, children }: { forced: boolean; children: ReactNode }
   );
 }
 
+/** DESIGN.md 11.7 "Performance": automatic memory; on, the memory field below is off. */
+function AutoMemorySwitch({ saved }: { saved: boolean }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const choice = useChoice<boolean>(saved, (v) => update({ memoryAuto: v }));
+  return (
+    <>
+      <label className="flex min-h-10 cursor-pointer items-center gap-3 text-small">
+        <Switch checked={choice.value} onCheckedChange={(v) => void choice.choose(v)} />
+        {t("settings.memory.auto")}
+      </label>
+      <HelpLine failed={choice.failed} slow={choice.slow} />
+    </>
+  );
+}
+
 /** DESIGN.md 11.7 "Launch": the whole 40 px row (label and switch) toggles. */
 function MinimizeSwitch({ saved }: { saved: boolean }) {
   const { t } = useTranslation();
@@ -554,8 +595,9 @@ export function SettingsView() {
         />
         <HelpLine failed={theme.failed} slow={theme.slow} />
       </Section>
-      <Section title={t("settings.memory.title")} titleId={ids[2]}>
-        <MemoryField titleId={ids[2]} saved={settings.memoryMb} />
+      <Section title={t("settings.performance.title")} titleId={ids[2]}>
+        <AutoMemorySwitch saved={settings.memoryAuto} />
+        <MemoryField saved={settings.memoryMb} auto={settings.memoryAuto} />
         <Advanced forced={Boolean(settings.javaOverride?.problem)}>
           <JavaSetting />
         </Advanced>
