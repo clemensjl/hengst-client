@@ -208,7 +208,7 @@ export function InstallPlanDialog({
                 {t("content.plan.version")}
               </span>
               {versions.status === "loading" ? (
-                <Select disabled>
+                <Select key="loading" disabled>
                   <SelectTrigger aria-labelledby={ids.version}>
                     {t("content.plan.loadingVersions")}
                   </SelectTrigger>
@@ -217,6 +217,8 @@ export function InstallPlanDialog({
                 <p className="text-small text-muted-foreground">{t("content.plan.noVersions")}</p>
               ) : (
                 <Select<string>
+                  // Its own instance: the loading select above is uncontrolled.
+                  key="ready"
                   items={versions.data.map((v) => ({ value: v.id, label: stripBidi(v.name) }))}
                   value={chosen}
                   disabled={running !== null}

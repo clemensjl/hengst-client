@@ -392,6 +392,15 @@ describe("Discover", () => {
     expect(toast).toHaveBeenCalledWith("⁨Sodium⁩ installed");
   });
 
+  it("the version select shows the chosen version, the newest first", async () => {
+    show();
+    await discover();
+    fireEvent.click(await screen.findByRole("button", { name: "Install Sodium" }));
+    await within(dialog()).findByText("Fabric API");
+    const select = within(dialog()).getByRole("combobox", { name: /Version/ });
+    await waitFor(() => expect(select.textContent).toContain("Version V2"));
+  });
+
   it("another version plans again", async () => {
     const b = show();
     await discover();
