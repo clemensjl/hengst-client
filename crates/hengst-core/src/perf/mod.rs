@@ -2,6 +2,7 @@
 //! applying a profile, and the start flags (memory, garbage collector, process priority).
 
 pub mod apply;
+pub mod bench;
 pub mod gpu;
 pub mod jvm;
 pub mod memory;

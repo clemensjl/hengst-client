@@ -20,6 +20,9 @@
 //!   keeps running until it is killed.
 //! - `priority <file>`: writes its own priority class (`GetPriorityClass`, decimal) to `<file>` in
 //!   the working directory.
+//! - `bench <file>`: plays the companion mod's bench mode: reads the configuration named by
+//!   `-Dhengst.bench=<path>` and copies `<file>` (a recorded result in the working directory) to
+//!   its `resultFile`, next to the configuration.
 //! - `exit <code>`.
 //!
 //! Whatever the script does, fake-java exits with 124 after 120 s.
@@ -75,6 +78,7 @@ fn main() {
             }
             "window" => window(rest == "ignore-close"),
             "priority" => priority(rest),
+            "bench" => bench(&args, rest),
             "exit" => std::process::exit(rest.parse().unwrap_or(0)),
             "" => {}
             other => err(&format!("fake-java: unknown command {other:?}")),
@@ -86,6 +90,25 @@ fn out(text: &str) {
     let mut o = std::io::stdout().lock();
     let _ = writeln!(o, "{text}");
     let _ = o.flush();
+}
+
+fn bench(args: &[String], recorded: &str) {
+    let Some(config) = args.iter().find_map(|a| a.strip_prefix("-Dhengst.bench=")) else {
+        err("fake-java: no -Dhengst.bench");
+        return;
+    };
+    let config = std::path::Path::new(config);
+    let parsed: Option<serde_json::Value> = std::fs::read(config)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let Some(result) = parsed.as_ref().and_then(|v| v["resultFile"].as_str()) else {
+        err("fake-java: unreadable bench configuration");
+        return;
+    };
+    let target = config.parent().unwrap_or(config).join(result);
+    if std::fs::copy(recorded, target).is_err() {
+        err("fake-java: bench result not written");
+    }
 }
 
 fn burst(n: usize, len: usize) {

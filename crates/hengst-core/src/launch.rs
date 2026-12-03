@@ -386,6 +386,12 @@ pub fn ensure_launch_allowed(kind: AccountKind, dev_offline: bool) -> Result<()>
 /// even if the CLI is killed. A hand-over that fails ends the game again, unless
 /// the game has already exited: then its exit code is returned as before.
 pub async fn run(p: &Prepared) -> Result<i32> {
+    Ok(run_until(p, None).await?.unwrap_or(-1))
+}
+
+/// `run` with a time limit: when the game has not ended after `limit`, the process this call
+/// started is killed (nothing else) and the answer is `None`.
+pub async fn run_until(p: &Prepared, limit: Option<std::time::Duration>) -> Result<Option<i32>> {
     ensure_launch_allowed(p.account.kind(), DEV_OFFLINE)?;
     #[cfg(windows)]
     let lock = {
@@ -414,8 +420,18 @@ pub async fn run(p: &Prepared) -> Result<i32> {
             }
         }
     }
-    let status = child.wait().await?;
-    Ok(status.code().unwrap_or(-1))
+    let status = match limit {
+        None => child.wait().await?,
+        Some(limit) => match tokio::time::timeout(limit, child.wait()).await {
+            Ok(status) => status?,
+            Err(_) => {
+                // Our own child only (its handle); waiting reaps it and frees the run lock.
+                let _ = child.kill().await;
+                return Ok(None);
+            }
+        },
+    };
+    Ok(Some(status.code().unwrap_or(-1)))
 }
 
 /// Clears the natives directory of a version. A running game keeps its libraries loaded, which
