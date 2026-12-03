@@ -19,6 +19,7 @@ export const instance = (id: string, extra: Partial<InstanceDto> = {}): Instance
   status: "ready",
   reason: null,
   selected: false,
+  profile: null,
   ...extra,
 });
 

@@ -12,6 +12,7 @@ const i = (id: string, extra: Partial<InstanceDto> = {}): InstanceDto => ({
   status: "ready",
   reason: null,
   selected: false,
+  profile: null,
   ...extra,
 });
 

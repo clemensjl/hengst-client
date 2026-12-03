@@ -580,6 +580,7 @@ fn instance_dtos_carry_neither_the_path_nor_unknown_fields_nor_the_java_path() {
             "loader",
             "memoryMb",
             "name",
+            "profile",
             "reason",
             "selected",
             "status"

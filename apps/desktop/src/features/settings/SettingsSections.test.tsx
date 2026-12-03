@@ -20,6 +20,10 @@ const saved: SettingsDto = {
   selectedInstance: null,
   devAccount: false,
   notice: null,
+  memoryAuto: true,
+  gc: "auto",
+  priority: "normal",
+  gpuHighPerformance: false,
 };
 
 let installedMemoryMb: number | null = 16384;

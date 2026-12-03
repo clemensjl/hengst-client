@@ -5,11 +5,13 @@
 use super::*;
 use crate::commands::instances::instance_delete_impl;
 use crate::commands::play::{play_cancel_impl, play_impl};
+use crate::gpu::GpuService;
 use crate::state::AppState;
 use hengst_core::auth::flow::LoginSession;
 use hengst_core::auth::store::{AccountStore, MemorySecretStore, SecretStore};
 use hengst_core::auth::{MicrosoftAuth, Profile};
 use hengst_core::instances::NewInstance;
+use hengst_core::perf::gpu::{GpuStore, MemoryStore};
 use hengst_core::secret::Secret;
 use hengst_core::Error;
 use hengst_testkit::{
@@ -1533,6 +1535,7 @@ async fn the_java_and_memory_gate_runs_before_the_account_is_renewed() {
             .update(|s| {
                 s.java_override = java.clone();
                 s.memory_mb = memory;
+                s.memory_auto = false;
                 Ok(())
             })
             .unwrap();
@@ -1568,6 +1571,7 @@ async fn a_stored_memory_value_outside_the_range_is_refused() {
         .settings
         .update(|s| {
             s.memory_mb = 100;
+            s.memory_auto = false;
             Ok(())
         })
         .unwrap();
@@ -1579,6 +1583,169 @@ async fn a_stored_memory_value_outside_the_range_is_refused() {
     assert_eq!(error.params["field"], "memoryMb");
     assert_eq!(error.action, Some(ErrorAction::OpenSettings));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+/// The options the preparer got from each of `n` starts.
+fn capturing_preparer() -> (Preparer, Seen<LaunchOptions>) {
+    let seen: Seen<LaunchOptions> = Arc::default();
+    let kept = seen.clone();
+    let preparer: Preparer = Arc::new(move |job: PrepareJob| {
+        kept.lock().unwrap().push(job.opts.clone());
+        Box::pin(async { Err(Error::Cancelled) })
+    });
+    (preparer, seen)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn play_uses_instance_then_auto_then_setting_memory() {
+    use hengst_core::perf::jvm::{GcMode, Priority};
+    use hengst_core::perf::memory::Memory;
+    let fx = fixture(Login::Valid).await;
+    let (preparer, seen) = capturing_preparer();
+    fx.state.game.set_preparer(preparer);
+    async fn start(fx: &Fx) {
+        let (_, events) = fx.play().await;
+        ended(&events).await;
+        fx.idle().await;
+    }
+    // Defaults: automatic memory, GC auto, normal priority.
+    start(&fx).await;
+    // A fixed app value, with the other choices.
+    fx.state
+        .settings
+        .update(|s| {
+            s.memory_auto = false;
+            s.memory_mb = 4096;
+            s.gc = crate::settings::GcSetting::Zgc;
+            s.priority = crate::settings::PrioritySetting::AboveNormal;
+            Ok(())
+        })
+        .unwrap();
+    start(&fx).await;
+    // The instance's own value wins over both.
+    let file = fx.state.paths.instance(ID).join("instance.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    json["memoryMb"] = serde_json::json!(3000);
+    std::fs::write(&file, json.to_string()).unwrap();
+    start(&fx).await;
+    fx.state
+        .settings
+        .update(|s| {
+            s.memory_auto = true;
+            Ok(())
+        })
+        .unwrap();
+    start(&fx).await;
+    let seen = seen.lock().unwrap();
+    let got: Vec<_> = seen.iter().map(|o| (o.memory, o.gc, o.priority)).collect();
+    assert_eq!(
+        got,
+        [
+            (Memory::Auto, GcMode::Auto, Priority::Normal),
+            (Memory::Mb(4096), GcMode::Zgc, Priority::AboveNormal),
+            (Memory::Mb(3000), GcMode::Zgc, Priority::AboveNormal),
+            (Memory::Mb(3000), GcMode::Zgc, Priority::AboveNormal),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_memory_ignores_a_stored_value_outside_the_range() {
+    let fx = fixture(Login::Valid).await;
+    let (preparer, seen) = capturing_preparer();
+    fx.state.game.set_preparer(preparer);
+    // Hand-edited: out of range, but not used while the choice is automatic.
+    fx.state
+        .settings
+        .update(|s| {
+            s.memory_mb = 100;
+            Ok(())
+        })
+        .unwrap();
+    let (_, events) = fx.play().await;
+    ended(&events).await;
+    assert_eq!(seen.lock().unwrap().len(), 1, "the start was prepared");
+}
+
+/// A store that fails every call, as a registry that refuses access would.
+struct FailingStore;
+
+impl GpuStore for FailingStore {
+    fn get(&self, _: &str) -> hengst_core::Result<Option<String>> {
+        Err(Error::GpuPreference("registry error 5".into()))
+    }
+    fn set(&self, _: &str, _: &str) -> hengst_core::Result<()> {
+        Err(Error::GpuPreference("registry error 5".into()))
+    }
+    fn remove(&self, _: &str) -> hengst_core::Result<()> {
+        Err(Error::GpuPreference("registry error 5".into()))
+    }
+}
+
+fn gpu_switch(fx: &Fx, on: bool) {
+    fx.state
+        .settings
+        .update(|s| {
+            s.gpu_high_performance = on;
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Starts the instance (fake-java exits at once) and returns the play events.
+async fn start_and_exit(fx: &Fx) -> Vec<PlayEvent> {
+    fx.script("exit 0\n");
+    let (_, events) = fx.play().await;
+    assert!(
+        matches!(ended(&events).await, PlayEvent::Started { .. }),
+        "{:?}",
+        events.lock().unwrap()
+    );
+    fx.idle().await;
+    let seen = events.lock().unwrap().clone();
+    seen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gpu_is_set_only_with_the_switch_on() {
+    let mut fx = fixture(Login::Valid).await;
+    let store = Arc::new(MemoryStore::new());
+    fx.state.gpu = Arc::new(GpuService::new(store.clone(), &fx.state.paths));
+    start_and_exit(&fx).await;
+    assert!(store.values().is_empty(), "off by default");
+    gpu_switch(&fx, true);
+    start_and_exit(&fx).await;
+    // Exactly the Java that was started, nothing else.
+    let java = crate::java::validate_java(&fake_java_exe()).unwrap();
+    assert_eq!(
+        store.values(),
+        BTreeMap::from([(
+            java.to_str().unwrap().to_string(),
+            "GpuPreference=2;".to_string()
+        )])
+    );
+    start_and_exit(&fx).await;
+    assert_eq!(store.sets(), 1, "written once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gpu_failure_does_not_block_the_start() {
+    let mut fx = fixture(Login::Valid).await;
+    fx.state.gpu = Arc::new(GpuService::new(Arc::new(FailingStore), &fx.state.paths));
+    gpu_switch(&fx, true);
+    let events = start_and_exit(&fx).await;
+    let notices: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayEvent::Notice { key, params } => Some((*key, params.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [(NoticeKeyDto::GpuPreferenceFailed, BTreeMap::new())]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

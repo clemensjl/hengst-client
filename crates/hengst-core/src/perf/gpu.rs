@@ -122,7 +122,11 @@ fn state(current: Option<&str>, noted: Option<&str>) -> GpuState {
 /// Writes "high performance" for `exe` unless a value is there already: `Set` when written now,
 /// `Ours` when Hengst's value is there, `Foreign` when another value is there (left alone). The
 /// book notes the value before it is written; a failed write takes the note back.
-pub fn ensure_high_performance(store: &impl GpuStore, book: &Path, exe: &Path) -> Result<GpuState> {
+pub fn ensure_high_performance(
+    store: &(impl GpuStore + ?Sized),
+    book: &Path,
+    exe: &Path,
+) -> Result<GpuState> {
     let name = value_name(exe)?;
     let mut noted = Book::load(book)?.unwrap_or_else(Book::empty);
     let current = store.get(name)?;
@@ -144,7 +148,7 @@ pub fn ensure_high_performance(store: &impl GpuStore, book: &Path, exe: &Path) -
 }
 
 /// The state of `exe`'s preference, without writing anything.
-pub fn status(store: &impl GpuStore, book: &Path, exe: &Path) -> Result<GpuState> {
+pub fn status(store: &(impl GpuStore + ?Sized), book: &Path, exe: &Path) -> Result<GpuState> {
     let name = value_name(exe)?;
     let noted = Book::load(book)?.unwrap_or_else(Book::empty);
     Ok(state(
@@ -156,7 +160,7 @@ pub fn status(store: &impl GpuStore, book: &Path, exe: &Path) -> Result<GpuState
 /// Removes every value Hengst wrote that still holds what it wrote; values changed since are
 /// left and reported, and no longer count as Hengst's. When a removal fails, the book keeps the
 /// entries not yet handled and the error is returned.
-pub fn revert_all(store: &impl GpuStore, book: &Path) -> Result<Reverted> {
+pub fn revert_all(store: &(impl GpuStore + ?Sized), book: &Path) -> Result<Reverted> {
     let Some(mut noted) = Book::load(book)? else {
         return Ok(Reverted::default());
     };
@@ -722,7 +726,8 @@ mod tests {
     /// be added to `ALLOWED` here, where a reviewer sees it.
     #[test]
     fn the_real_key_is_named_in_this_file_only() {
-        const ALLOWED: &[&str] = &[];
+        // The desktop app's real run builds its store there (`gpu_store`), in no test build.
+        const ALLOWED: &[&str] = &["apps/desktop/src-tauri/src/startup.rs"];
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let this = Path::new("crates/hengst-core/src/perf/gpu.rs");
         let mut found = Vec::new();

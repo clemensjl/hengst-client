@@ -114,6 +114,10 @@ struct Inner {
     /// (provider, project id) -> title, from search hits.
     titles: HashMap<(Provider, String), String>,
     plans: HashMap<String, (InstallPlan, Instant)>,
+    /// Plan ids whose install ended successfully in this run (`profile_record` asks).
+    installed_plans: HashSet<String>,
+    /// profile plan id -> what `profile_plan` resolved (`profiles.rs`).
+    profile_plans: HashMap<String, (crate::profiles::ProfilePlanEntry, Instant)>,
     /// preview id -> the picked pack.
     previews: HashMap<String, (PackPick, Instant)>,
     /// instance -> the candidates of its last `updates_check`.
@@ -445,7 +449,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
 }
 
 /// The instance behind an id from the web view, through the core's lookup (id grammar, no link).
-async fn load_instance(state: &AppState, id: &str) -> Result<Instance, ErrorDto> {
+pub(crate) async fn load_instance(state: &AppState, id: &str) -> Result<Instance, ErrorDto> {
     let (paths, wanted) = (state.paths.clone(), id.to_string());
     blocking(move || instances::load(&paths, &wanted))
         .await?
@@ -462,7 +466,7 @@ fn loader_of(i: &Instance) -> Result<LoaderKind, ErrorDto> {
 
 /// Takes the instance for one operation, under the instance lock that `play` and
 /// `instance_delete` take too.
-async fn claim(state: &AppState, id: &str) -> Result<Claim, ErrorDto> {
+pub(crate) async fn claim(state: &AppState, id: &str) -> Result<Claim, ErrorDto> {
     let _instances = state.instance_lock.lock().await;
     // The app prepares or runs this instance's game: refused with its own code.
     let active = state
@@ -735,26 +739,88 @@ pub async fn plan_install(
     }
     .map_err(|e| error_dto(&e))?;
     drop(permit);
-    let id = random_id();
-    let dto = plan_dto(id.clone(), &plan);
-    let mut inner = svc.lock();
-    let now = Instant::now();
-    inner
-        .plans
-        .retain(|_, (_, at)| now.duration_since(*at) < PLAN_TTL);
-    while inner.plans.len() >= MAX_PLANS {
-        let oldest = inner
-            .plans
+    Ok(svc.store_plan(plan))
+}
+
+/// Keeps `map` below `MAX_PLANS` entries younger than `PLAN_TTL`, dropping the oldest first.
+fn make_room<T>(map: &mut HashMap<String, (T, Instant)>, now: Instant) {
+    map.retain(|_, (_, at)| now.duration_since(*at) < PLAN_TTL);
+    while map.len() >= MAX_PLANS {
+        let oldest = map
             .iter()
             .min_by_key(|(_, (_, at))| *at)
             .map(|(k, _)| k.clone());
         match oldest {
-            Some(k) => inner.plans.remove(&k),
+            Some(k) => map.remove(&k),
             None => break,
         };
     }
-    inner.plans.insert(id, (plan, now));
-    Ok(dto)
+}
+
+impl ContentService {
+    /// Keeps a plan under a new random id for `install` and returns its answer.
+    pub(crate) fn store_plan(&self, plan: InstallPlan) -> InstallPlanDto {
+        let id = random_id();
+        let dto = plan_dto(id.clone(), &plan);
+        let mut inner = self.lock();
+        let now = Instant::now();
+        make_room(&mut inner.plans, now);
+        inner.plans.insert(id, (plan, now));
+        dto
+    }
+
+    /// Keeps a resolved profile under a new random id for `profile_record`.
+    pub(crate) fn store_profile_plan(&self, entry: crate::profiles::ProfilePlanEntry) -> String {
+        let id = random_id();
+        let mut inner = self.lock();
+        let now = Instant::now();
+        make_room(&mut inner.profile_plans, now);
+        inner.profile_plans.insert(id.clone(), (entry, now));
+        id
+    }
+
+    /// The resolved profile behind an id of this run, if not expired. Not taken.
+    pub(crate) fn peek_profile_plan(&self, id: &str) -> Option<crate::profiles::ProfilePlanEntry> {
+        match self.lock().profile_plans.get(id) {
+            Some((entry, at)) if at.elapsed() < PLAN_TTL => Some(entry.clone()),
+            _ => None,
+        }
+    }
+
+    /// Takes the resolved profile out (it works once) and forgets its installed plans.
+    pub(crate) fn take_profile_plan(&self, id: &str) -> Option<crate::profiles::ProfilePlanEntry> {
+        let mut inner = self.lock();
+        let (entry, _) = inner.profile_plans.remove(id)?;
+        for plan in &entry.plan_ids {
+            inner.installed_plans.remove(plan);
+        }
+        Some(entry)
+    }
+
+    /// The plan with this id was installed successfully in this run.
+    pub(crate) fn plan_installed(&self, plan_id: &str) -> bool {
+        self.lock().installed_plans.contains(plan_id)
+    }
+
+    /// The Modrinth client and, with a key, the CurseForge client, each with a request permit
+    /// (Modrinth first, the order every caller takes them in).
+    pub(crate) async fn clients(
+        &self,
+    ) -> (
+        &Modrinth,
+        Option<&CurseForge>,
+        (
+            tokio::sync::SemaphorePermit<'_>,
+            tokio::sync::SemaphorePermit<'_>,
+        ),
+    ) {
+        let permits = (
+            self.permit(Provider::Modrinth).await,
+            self.permit(Provider::CurseForge).await,
+        );
+        let cf = self.curseforge.is_available().then_some(&self.curseforge);
+        (&self.modrinth, cf, permits)
+    }
 }
 
 /// The plan behind an id, if it is one of this session's and not expired. Not taken yet.
@@ -782,10 +848,11 @@ pub async fn install(
     let (op, cancel, guard) = state.content.register(ContentOp::Mods).ok_or_else(busy)?;
     let (out, _forwarder) = OpOut::new(sink);
     out.progress(ContentEvent::Started { op });
-    let (paths, trasher, events) = (
+    let (paths, trasher, events, svc) = (
         state.paths.clone(),
         state.trasher.clone(),
         state.events.clone(),
+        state.content.clone(),
     );
     tokio::spawn(async move {
         let end = EndGuard(out.clone());
@@ -800,6 +867,13 @@ pub async fn install(
             unix_now(),
         )
         .await;
+        if result.is_ok() {
+            let mut inner = svc.lock();
+            if inner.installed_plans.len() >= MAX_REMEMBERED {
+                inner.installed_plans.clear();
+            }
+            inner.installed_plans.insert(plan_id);
+        }
         // Free the instance before the end is told, so the next operation can start at once.
         drop((guard, held));
         changed(&events);

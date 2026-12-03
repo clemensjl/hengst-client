@@ -15,6 +15,7 @@ import type { UpdateCandidateDto } from "./bindings/UpdateCandidateDto";
 import type { ErrorDto } from "./bindings/ErrorDto";
 import type { GameStateDto } from "./bindings/GameStateDto";
 import type { GameVersionsDto } from "./bindings/GameVersionsDto";
+import type { GpuStatusDto } from "./bindings/GpuStatusDto";
 import type { InstanceDto } from "./bindings/InstanceDto";
 import type { InstancesDto } from "./bindings/InstancesDto";
 import type { JavaChoice } from "./bindings/JavaChoice";
@@ -33,6 +34,9 @@ import type { OpenTarget } from "./bindings/OpenTarget";
 import type { PackChoice } from "./bindings/PackChoice";
 import type { PackEvent } from "./bindings/PackEvent";
 import type { PlayEvent } from "./bindings/PlayEvent";
+import type { ProfileIdDto } from "./bindings/ProfileIdDto";
+import type { ProfilePlanDto } from "./bindings/ProfilePlanDto";
+import type { ProfilesDto } from "./bindings/ProfilesDto";
 import type { SettingsDto } from "./bindings/SettingsDto";
 import type { SettingsPatch } from "./bindings/SettingsPatch";
 import type { StopResult } from "./bindings/StopResult";
@@ -322,4 +326,22 @@ export const api = {
   /** Forgets a preview the user did not import. */
   packDiscard: (previewId: string): Promise<boolean> =>
     guard(invoke<boolean>("pack_discard", { previewId })),
+  /**
+   * Whether "high-performance graphics" is on and how many known Java files carry a preference
+   * written by Hengst (`ours`) or by someone else (`foreign`, never changed).
+   */
+  gpuStatus: (): Promise<GpuStatusDto> => guard(invoke<GpuStatusDto>("gpu_status")),
+  /** The profiles the instance can take (`vanilla` always) and the one applied last. */
+  profilesFor: (instance: string): Promise<ProfilesDto> =>
+    guard(invoke<ProfilesDto>("profiles_for", { instance })),
+  /**
+   * Resolves a profile without installing anything: install each `plans[i].planId` with
+   * `contentInstall`, then call `profileRecord` with `profilePlanId`. `skipped` and
+   * `prereleases` are the notes to show.
+   */
+  profilePlan: (instance: string, profile: ProfileIdDto): Promise<ProfilePlanDto> =>
+    guard(invoke<ProfilePlanDto>("profile_plan", { instance, profile })),
+  /** Keeps the profile as applied once all its plans were installed in this run. Works once. */
+  profileRecord: (profilePlanId: string): Promise<void> =>
+    guard(invoke<void>("profile_record", { profilePlanId })),
 };

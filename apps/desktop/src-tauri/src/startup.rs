@@ -493,12 +493,48 @@ fn services(paths: &Paths, args: &StartupArgs) -> (Endpoints, Accounts) {
     (hengst_testkit::endpoints(&base), accounts)
 }
 
+/// The file that stands in for the registry in `e2e` builds and in this crate's tests.
+pub const E2E_GPU_FILE: &str = "e2e-gpu-store.json";
+
+/// The graphics preferences of a real run: the per-user Windows key. Compiled only into builds
+/// that are neither tests nor `e2e`, and called only by `run`: no test can reach the key.
+#[cfg(not(any(test, feature = "e2e")))]
+fn gpu_store(_paths: &Paths) -> crate::gpu::GpuBackend {
+    std::sync::Arc::new(hengst_core::perf::gpu::RegistryStore::user_gpu_preferences())
+}
+
+/// `e2e` builds and this crate's tests: a file in the data folder, never the registry.
+#[cfg(any(test, feature = "e2e"))]
+fn gpu_store(paths: &Paths) -> crate::gpu::GpuBackend {
+    std::sync::Arc::new(hengst_core::perf::gpu::FileStore::new(
+        paths.root().join(E2E_GPU_FILE),
+    ))
+}
+
+/// The profile catalogue of an `e2e` run: `<root>/e2e-profiles.json` if the harness put one
+/// there (projects of the test kit's mock), else the shipped one.
+#[cfg(feature = "e2e")]
+fn e2e_catalog(paths: &Paths) -> Option<std::sync::Arc<hengst_core::perf::profiles::Catalog>> {
+    match std::fs::read_to_string(paths.root().join("e2e-profiles.json")) {
+        Ok(text) => hengst_core::perf::profiles::Catalog::from_json(&text)
+            .ok()
+            .map(std::sync::Arc::new),
+        Err(_) => hengst_core::perf::profiles::Catalog::shipped()
+            .ok()
+            .map(|c| std::sync::Arc::new(c.clone())),
+    }
+}
+
 pub fn run() {
     let args = StartupArgs::from_env();
     let paths = Paths::new(args.home.clone().unwrap_or_else(Paths::default_root));
     let (endpoints, accounts) = services(&paths, &args);
-    #[allow(unused_mut)]
     let mut state = AppState::with_accounts(paths.clone(), endpoints, accounts);
+    state.gpu = std::sync::Arc::new(crate::gpu::GpuService::new(gpu_store(&paths), &paths));
+    #[cfg(feature = "e2e")]
+    {
+        state.catalog = e2e_catalog(&paths);
+    }
     // The `e2e` build: Modrinth and CurseForge are the test kit's mocks too.
     #[cfg(feature = "e2e")]
     {
@@ -562,6 +598,32 @@ mod tests {
 
     fn url(text: &str) -> Url {
         text.parse().unwrap()
+    }
+
+    /// Test builds and `e2e` builds get the same store: a file in the data folder. The registry
+    /// constructor sits behind `not(any(test, feature = "e2e"))`.
+    #[test]
+    fn e2e_build_never_uses_the_registry_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let gpu = crate::gpu::GpuService::new(gpu_store(&paths), &paths);
+        let java = dir.path().join("jdk").join("bin").join("java.exe");
+        assert_eq!(
+            gpu.before_start(&java, || true).unwrap(),
+            Some(hengst_core::perf::gpu::GpuState::Set)
+        );
+        let file = std::fs::read_to_string(dir.path().join(E2E_GPU_FILE)).unwrap();
+        assert!(file.contains("GpuPreference=2;"), "{file}");
+        let source = include_str!("startup.rs");
+        let real = source
+            .find("RegistryStore::user_gpu_preferences()")
+            .unwrap();
+        let gate = source[..real].rfind("#[cfg(").unwrap();
+        assert!(
+            source[gate..real].starts_with("#[cfg(not(any(test, feature = \"e2e\")))]"),
+            "{}",
+            &source[gate..real]
+        );
     }
 
     #[test]
