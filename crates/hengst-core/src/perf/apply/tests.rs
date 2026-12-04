@@ -183,6 +183,7 @@ fn entry(project: &str, title: &str, file: &str) -> BookEntry {
         explicit: true,
         installed_at: 1,
         requires: Vec::new(),
+        published: None,
     }
 }
 

@@ -45,6 +45,10 @@ pub struct BookEntry {
     /// Projects (same provider) this file needs, to warn before one of them is removed.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// When the provider published this version (RFC 3339, as the platform sent it), kept at
+    /// install so an update check offers only newer files. Missing in entries written earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
 }
 
 impl BookEntry {

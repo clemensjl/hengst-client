@@ -50,6 +50,36 @@ fn differs(entry: &BookEntry, to: &ContentVersion) -> bool {
         && !same_hash(&entry.sha1, &to.file.sha1)
 }
 
+/// A UTC RFC 3339 time (`2026-01-01T00:00:00Z`, with or without fractional seconds) as a key that
+/// orders like the time: the seconds part and the fraction padded to nine digits. `None` for
+/// anything else (another offset, another shape): such a date decides nothing.
+fn time_key(s: &str) -> Option<(&str, String)> {
+    let s = s.strip_suffix('Z')?;
+    let (secs, frac) = s.split_once('.').unwrap_or((s, ""));
+    let shape = secs.len() == 19
+        && secs.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b'T',
+            13 | 16 => b == b':',
+            _ => b.is_ascii_digit(),
+        });
+    let frac_ok = frac.len() <= 9 && frac.bytes().all(|b| b.is_ascii_digit());
+    (shape && frac_ok).then(|| (secs, format!("{frac:0<9}")))
+}
+
+/// `to` may replace the entry's file: published later than it, judged by the provider's dates.
+/// An entry without a date (written before dates were kept) or a date that does not parse keeps
+/// the behaviour from before: any other file is an update.
+fn newer(entry: &BookEntry, to: &ContentVersion) -> bool {
+    match (
+        entry.published.as_deref().and_then(time_key),
+        time_key(&to.published),
+    ) {
+        (Some(have), Some(offered)) => offered > have,
+        _ => true,
+    }
+}
+
 /// The updates for the files in the book of instance `id` (never for files added by hand).
 /// Every entry with a SHA-512 that is not from CurseForge (Modrinth files and pack files) is
 /// looked up in one Modrinth request by its hash; each CurseForge entry by its project, only when
@@ -95,7 +125,7 @@ pub async fn check(
         // A Modrinth entry only updates within its project; a pack file takes the project its
         // hash belongs to.
         let fits = e.provider == Provider::Pack || e.same_project(to.provider, &to.project_id);
-        if fits && differs(e, to) {
+        if fits && differs(e, to) && newer(e, to) {
             out.push(candidate(e, to.clone()));
         }
     }
@@ -110,7 +140,7 @@ pub async fn check(
                 continue;
             };
             // Blocked distribution (no URL): skipped, never offered for download.
-            if to.file.url.is_some() && differs(e, &to) {
+            if to.file.url.is_some() && differs(e, &to) && newer(e, &to) {
                 out.push(candidate(e, to));
             }
         }

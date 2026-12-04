@@ -469,6 +469,7 @@ pub async fn install(
             explicit: f.explicit || old.iter().any(|e| e.explicit),
             installed_at: now,
             requires: f.requires.clone(),
+            published: Some(v.published.clone()),
         };
         book.entries
             .retain(|e| !e.same_project(v.provider, &v.project_id));

@@ -188,6 +188,7 @@ fn entry(provider: Provider, project: &str, version: &str, file: &str) -> BookEn
         explicit: true,
         installed_at: 1,
         requires: vec![],
+        published: None,
     }
 }
 
@@ -275,6 +276,59 @@ async fn check_sends_one_hash_request_for_modrinth() {
         hashes, want,
         "only book entries with a SHA-512, the manual file not"
     );
+}
+
+/// The Modrinth answer for `project` with another publish date.
+fn published(mut v: Value, date: &str) -> Value {
+    v["date_published"] = json!(date);
+    v
+}
+
+#[tokio::test]
+async fn older_candidate_is_not_an_update() {
+    let s = Setup::new().await;
+    let dated = |project: &str, version: &str, file: &str, date: &str| BookEntry {
+        published: Some(date.into()),
+        ..entry(Provider::Modrinth, project, version, file)
+    };
+    s.seed(vec![
+        // The platform answers with an older file than the one installed: not offered.
+        dated("a", "a5", "a-5.jar", "2026-06-01T00:00:00Z"),
+        // Newer (fractional seconds as Modrinth sends them): offered.
+        dated("b", "b1", "b-1.jar", "2026-01-01T00:00:00Z"),
+        // The same second: not newer.
+        dated("c", "c1", "c-1.jar", "2026-03-01T12:00:00Z"),
+    ]);
+    s.hash_answer(json!({
+        hash("a-5.jar"): published(s.mr_json("a", "a4", "a-4.jar", json!([])), "2026-05-31T23:59:59.999999Z"),
+        hash("b-1.jar"): published(s.mr_json("b", "b2", "b-2.jar", json!([])), "2026-01-01T00:00:00.000001Z"),
+        hash("c-1.jar"): published(s.mr_json("c", "c2", "c-2.jar", json!([])), "2026-03-01T12:00:00Z"),
+    }))
+    .await;
+    let found = check(&s.paths, &s.id, &s.modrinth(), &s.curseforge())
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.iter().map(|c| c.to.id.as_str()).collect();
+    assert_eq!(ids, ["b2"]);
+}
+
+#[tokio::test]
+async fn entry_without_date_keeps_todays_behavior() {
+    let s = Setup::new().await;
+    // Written before the date was kept: any other file is offered, as before.
+    s.seed(vec![entry(Provider::Modrinth, "a", "a5", "a-5.jar")]);
+    s.hash_answer(json!({
+        hash("a-5.jar"): published(s.mr_json("a", "a4", "a-4.jar", json!([])), "2001-01-01T00:00:00Z"),
+    }))
+    .await;
+    let found = check(&s.paths, &s.id, &s.modrinth(), &s.curseforge())
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].to.id, "a4");
+    // An entry without the date is stored without the field (books of earlier versions read alike).
+    let text = String::from_utf8(s.book_bytes()).unwrap();
+    assert!(!text.contains("published"), "{text}");
 }
 
 #[tokio::test]

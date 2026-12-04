@@ -293,6 +293,8 @@ async fn install_fetches_required_dependencies_once() {
     assert_eq!(a.title, "A");
     assert_eq!(a.requires, ["b", "c"]);
     assert_eq!(a.installed_at, 7);
+    // The provider's publish date is kept: updates are judged by it (C2).
+    assert_eq!(a.published.as_deref(), Some("2099-01-01T00:00:00Z"));
     assert_eq!(a.sha512, Some(sha512_hex(&body("a.jar"))));
     assert_eq!(
         *events.lock().unwrap(),

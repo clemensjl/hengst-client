@@ -654,6 +654,8 @@ async fn fill(
             explicit: true,
             installed_at: now,
             requires: Vec::new(),
+            // A pack names no publish date: updates behave as before for its files.
+            published: None,
         });
     }
     if !book.entries.is_empty() {
