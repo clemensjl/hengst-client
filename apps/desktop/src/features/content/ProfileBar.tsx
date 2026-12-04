@@ -2,7 +2,6 @@ import { CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { ProfilesDto } from "@/ipc/bindings/ProfilesDto";
 import { api } from "@/ipc/client";
@@ -43,12 +42,9 @@ export function ProfileBar({ instance, lock }: { instance: InstanceDto; lock: Lo
     void read();
   }, [read]);
 
-  if (load.status === "loading")
-    return (
-      <div aria-busy="true" className="h-10">
-        <Skeleton className="h-5 w-40" />
-      </div>
-    );
+  // Nothing while reading: whether a range covers the instance is known only from the answer, and
+  // a placeholder would collapse again for the instances without one (the toolbar would jump).
+  if (load.status === "loading") return null;
   if (load.status === "error")
     return (
       <div className="flex flex-wrap items-center gap-x-4">

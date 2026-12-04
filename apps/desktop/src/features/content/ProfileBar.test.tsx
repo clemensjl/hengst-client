@@ -87,6 +87,33 @@ describe("profile line in Content", () => {
     expect(screen.queryByText(/^Profile:/)).toBeNull();
   });
 
+  it("while the profile is read, nothing holds space that could collapse", async () => {
+    const gate = deferred();
+    const b = show(undefined, (b) => {
+      b.profilesGate = gate.promise;
+      b.profiles = () => ({ range: null, available: ["vanilla"], current: null });
+    });
+    expect(await screen.findByRole("heading", { name: "No mods yet" })).toBeTruthy();
+    await waitFor(() => expect(b.count("profiles_for")).toBe(1));
+    // Past the 200 ms after which a skeleton would show.
+    await act(() => new Promise((r) => setTimeout(r, 250)));
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    await act(async () => gate.resolve());
+    expect(screen.queryByText(/^Profile:/)).toBeNull();
+  });
+
+  it("a covered instance shows its line once the profile is read", async () => {
+    const gate = deferred();
+    show(undefined, (b) => {
+      b.profilesGate = gate.promise;
+    });
+    expect(await screen.findByRole("heading", { name: "No mods yet" })).toBeTruthy();
+    expect(screen.queryByText("Profile: none")).toBeNull();
+    await act(async () => gate.resolve());
+    expect(await screen.findByText("Profile: none")).toBeTruthy();
+  });
+
   it("a failed read says so with Try again", async () => {
     let fail = true;
     show(undefined, (b) => {

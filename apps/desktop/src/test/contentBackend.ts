@@ -172,6 +172,8 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
       current: null,
     }),
     profilesFails: null as ErrorDto | null,
+    /** Held until resolved: `profiles_for` answers only then. */
+    profilesGate: null as Promise<void> | null,
     /** What `profile_plan` answers; a thrown `ErrorDto` is a refusal. */
     profilePlan: (instance: string, profile: ProfileIdDto): ProfilePlanDto => ({
       profilePlanId: `pp-${profile}`,
@@ -249,6 +251,7 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
       case "pack_discard":
         return true;
       case "profiles_for":
+        if (b.profilesGate) await b.profilesGate;
         if (b.profilesFails) throw b.profilesFails;
         return b.profiles(args.instance as string);
       case "profile_plan":
