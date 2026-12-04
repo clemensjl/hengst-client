@@ -379,6 +379,9 @@ fn create_window(
                         api.prevent_close();
                         if let Err(e) = hidden.hide() {
                             eprintln!("could not hide the main window: {e}");
+                        } else {
+                            // Hidden into the tray while a game runs.
+                            crate::webview_memory::follow(&hidden, true, true);
                         }
                     }
                     CloseAction::Wait => {
