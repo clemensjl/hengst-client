@@ -13,6 +13,9 @@ import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { PackChoice } from "@/ipc/bindings/PackChoice";
 import type { PackEvent } from "@/ipc/bindings/PackEvent";
 import type { PackPreviewDto } from "@/ipc/bindings/PackPreviewDto";
+import type { ProfileIdDto } from "@/ipc/bindings/ProfileIdDto";
+import type { ProfilePlanDto } from "@/ipc/bindings/ProfilePlanDto";
+import type { ProfilesDto } from "@/ipc/bindings/ProfilesDto";
 import type { ProjectHitDto } from "@/ipc/bindings/ProjectHitDto";
 import type { SearchResultDto } from "@/ipc/bindings/SearchResultDto";
 import type { UpdateCandidateDto } from "@/ipc/bindings/UpdateCandidateDto";
@@ -162,6 +165,24 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
     /** Held until resolved: `pack_choose` answers only then. */
     chooseGate: null as Promise<void> | null,
     packInstallFails: null as ErrorDto | null,
+    /** What `profiles_for` answers for an instance. */
+    profiles: (_instance: string): ProfilesDto => ({
+      range: "1.21.x",
+      available: ["vanilla", "balanced", "maxFps"],
+      current: null,
+    }),
+    profilesFails: null as ErrorDto | null,
+    /** What `profile_plan` answers; a thrown `ErrorDto` is a refusal. */
+    profilePlan: (instance: string, profile: ProfileIdDto): ProfilePlanDto => ({
+      profilePlanId: `pp-${profile}`,
+      instance,
+      profile,
+      range: "1.21.x",
+      plans: [{ ...b.plan(`${profile}-V`), planId: `plan-${profile}`, instance }],
+      skipped: [],
+      prereleases: [],
+    }),
+    recordFails: null as ErrorDto | null,
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
     install: (n = installs.length - 1) => installs[n],
@@ -225,6 +246,14 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
         return nextOp++;
       case "pack_discard":
         return true;
+      case "profiles_for":
+        if (b.profilesFails) throw b.profilesFails;
+        return b.profiles(args.instance as string);
+      case "profile_plan":
+        return b.profilePlan(args.instance as string, args.profile as ProfileIdDto);
+      case "profile_record":
+        if (b.recordFails) throw b.recordFails;
+        return;
       default:
         return;
     }

@@ -154,6 +154,19 @@ function seedModsInstance(home: string) {
   );
 }
 
+/**
+ * The profile spec: "E2E Mods" and the profile catalogue of `e2e/fixtures/e2e-profiles.json`
+ * (Mock Sodium for 9.9 with Fabric, and a Max FPS slot with no project), which an `e2e` build
+ * reads from `<home>/e2e-profiles.json` instead of the shipped one.
+ */
+function seedProfiles(home: string) {
+  seedModsInstance(home);
+  copyFileSync(
+    resolve(import.meta.dirname, "../fixtures/e2e-profiles.json"),
+    join(home, "e2e-profiles.json"),
+  );
+}
+
 /** The `.mrpack` of the pack spec, in the data folder, and the pick file that stands in for the dialog. */
 export const PACK_FILE = "e2e-pack.mrpack";
 export const PACK_NAME = "E2E Pack";
@@ -198,6 +211,7 @@ const SETUPS: Record<string, SpecSetup> = {
   "instances.e2e.ts": { scenario: "ok" },
   "instances-too-new.e2e.ts": { scenario: "ok", seed: seedTooNewInstance },
   "content.e2e.ts": { scenario: "ok", seed: seedModsInstance },
+  "profile.e2e.ts": { scenario: "ok", seed: seedProfiles },
   "pack.e2e.ts": { scenario: "ok", seed: seedPack },
   // Signs in E2EPlayer (a Microsoft account, so the token in the game's arguments is a real
   // secret to look for); every Mojang answer waits, so the preparation can be watched and cancelled.

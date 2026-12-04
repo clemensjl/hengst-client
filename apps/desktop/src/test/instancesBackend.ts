@@ -8,6 +8,9 @@ import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { LoaderInfoDto } from "@/ipc/bindings/LoaderInfoDto";
 import type { LoaderVersionsDto } from "@/ipc/bindings/LoaderVersionsDto";
 import type { CreateInstanceRequest } from "@/ipc/bindings/CreateInstanceRequest";
+import type { ContentEvent } from "@/ipc/bindings/ContentEvent";
+import type { ProfileIdDto } from "@/ipc/bindings/ProfileIdDto";
+import type { ProfilePlanDto } from "@/ipc/bindings/ProfilePlanDto";
 
 export const instance = (id: string, extra: Partial<InstanceDto> = {}): InstanceDto => ({
   id,
@@ -95,6 +98,38 @@ export function instancesBackend(list: InstanceDto[] = []) {
     openFails: null as ErrorDto | null,
     selectFails: null as ErrorDto | null,
     listFails: null as ErrorDto | null,
+    /** What `profile_plan` answers; a thrown `ErrorDto` is a refusal. */
+    profilePlan: (instance: string, profile: ProfileIdDto): ProfilePlanDto => ({
+      profilePlanId: `pp-${profile}`,
+      instance,
+      profile,
+      range: "1.21.x",
+      plans: [
+        {
+          planId: `plan-${profile}`,
+          instance,
+          totalBytes: 2048,
+          files: [
+            {
+              provider: "modrinth",
+              projectId: "P1",
+              versionId: "V1",
+              title: "Sodium",
+              versionName: "0.6.0",
+              fileName: "sodium.jar",
+              size: 2048,
+              explicit: true,
+              requires: [],
+            },
+          ],
+        },
+      ],
+      skipped: [],
+      prereleases: [],
+    }),
+    recordFails: null as ErrorDto | null,
+    /** The channels of `content_install`, in call order. */
+    installs: [] as { onmessage?: (e: ContentEvent) => void }[],
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
   };
@@ -145,6 +180,16 @@ export function instancesBackend(list: InstanceDto[] = []) {
         return;
       case "open_location":
         if (b.openFails) throw b.openFails;
+        return;
+      case "profile_plan":
+        return b.profilePlan(args.instance as string, args.profile as ProfileIdDto);
+      case "content_install":
+        b.installs.push(args.channel as { onmessage?: (e: ContentEvent) => void });
+        return b.installs.length;
+      case "content_cancel":
+        return true;
+      case "profile_record":
+        if (b.recordFails) throw b.recordFails;
         return;
       default:
         return;

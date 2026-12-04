@@ -22,6 +22,7 @@ import { useContent, type Tab } from "./contentStore";
 import { DiscoverPanel } from "./DiscoverPanel";
 import { LOCK_REASON_ID, lockText, useLock } from "./format";
 import { InstalledList } from "./InstalledList";
+import { ProfileBar } from "./ProfileBar";
 
 /** DESIGN.md 11.13: the mods of one instance, "Installed" and "Discover". */
 export function ContentView() {
@@ -152,7 +153,10 @@ export function ContentView() {
             ]}
           />
           {tab === "installed" ? (
-            <InstalledList instance={current} lock={lock} />
+            <div className="flex flex-col gap-4">
+              <ProfileBar key={current.id} instance={current} lock={lock} />
+              <InstalledList instance={current} lock={lock} />
+            </div>
           ) : (
             <DiscoverPanel instance={current} lock={lock} />
           )}

@@ -96,6 +96,10 @@ describe("instances", () => {
     await expect(dialog()).toBeDisplayed();
 
     await expect(dialog().$("aria/Name")).toHaveValue("9.9 Fabric");
+    // With a loader Max FPS is preselected; Vanilla closes right after creating (the profile
+    // step has its own spec, profile.e2e.ts).
+    await expect(dialog().$('[role="radio"]=Max FPS')).toHaveAttribute("aria-checked", "true");
+    await dialog().$('[role="radio"]=Vanilla').click();
     await dialog().$("button=Create instance").click();
     await expect(dialog()).not.toBeExisting();
     const actions = $("aria/Actions for 9.9 Fabric");

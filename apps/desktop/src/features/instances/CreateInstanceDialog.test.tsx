@@ -310,6 +310,8 @@ describe("CreateInstanceDialog", () => {
     await versionsLoaded();
     await chooseVersion("1.20.1");
     await chooseLoader("Forge");
+    // Vanilla: the dialog closes right after creating (profiles are tested below).
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Vanilla" }));
     fireEvent.click(createButton());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(toast).toHaveBeenCalledWith("⁨1.20.1 Forge⁩ created");
@@ -368,7 +370,7 @@ describe("CreateInstanceDialog", () => {
     await setup(undefined, (b) => (b.loaders = []));
     await versionsLoaded();
     expect(
-      within(dialog())
+      within(within(dialog()).getByRole("radiogroup", { name: "Loader" }))
         .getAllByRole("radio")
         .map((r) => r.textContent),
     ).toEqual(["No loader"]);
@@ -457,5 +459,166 @@ describe("CreateInstanceDialog", () => {
     await waitFor(() => expect(useApp.getState().instances.status).toBe("ready"));
     await openDialog();
     expect(await within(dialog()).findByRole("radio", { name: "Fabric" })).toBeTruthy();
+  });
+});
+
+describe("performance profile", () => {
+  const profileGroup = () =>
+    within(dialog()).getByRole("radiogroup", { name: "Performance profile" });
+  const profile = (name: string) => within(profileGroup()).getByRole("radio", { name });
+  const checked = (name: string) => profile(name).getAttribute("aria-checked");
+  const described = (el: HTMLElement) =>
+    (el.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+  const primary = createButton;
+  const plain = (s: string) => s.replace(/[⁦-⁩]/g, "");
+
+  it("without a loader only Vanilla can be chosen, and the group says why", async () => {
+    await setup();
+    await versionsLoaded();
+    expect(checked("Vanilla")).toBe("true");
+    for (const name of ["Max FPS", "Balanced"]) {
+      expect(profile(name).hasAttribute("data-disabled")).toBe(true);
+    }
+    expect(described(profileGroup())).toContain("Performance mods need a loader.");
+  });
+
+  it("a loader preselects Max FPS, and each choice explains itself", async () => {
+    await setup();
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(checked("Max FPS")).toBe("true"));
+    expect(described(profileGroup())).toContain("Installs mods that raise the frame rate.");
+    fireEvent.click(profile("Balanced"));
+    await waitFor(() => expect(checked("Balanced")).toBe("true"));
+    expect(described(profileGroup())).toContain("Installs a few mods");
+    // Back to no loader: Vanilla again, the choice is not kept for a loader-less instance.
+    await chooseLoader("No loader");
+    await waitFor(() => expect(checked("Vanilla")).toBe("true"));
+  });
+
+  it("Vanilla with a loader creates and closes without a profile", async () => {
+    const backend = await setup();
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(profile("Vanilla"));
+    fireEvent.click(primary());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(backend.count("profile_plan")).toBe(0);
+  });
+
+  it("after creating, the plan and its notes show before anything installs; one click installs once", async () => {
+    const backend = await setup(undefined, (b) => {
+      const base = b.profilePlan;
+      b.profilePlan = (i, p) => ({
+        ...base(i, p),
+        skipped: [{ slot: "s", title: "Starlight", reason: { kind: "notAvailable" } }],
+        prereleases: [
+          { slot: "m", title: "More Culling", version: "1.0-beta", versionType: "beta" },
+        ],
+      });
+    });
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    expect(
+      await within(dialog()).findByRole("heading", {
+        name: (n) => plain(n) === "Performance profile for 1.21.11 Fabric",
+      }),
+    ).toBeTruthy();
+    expect(await within(dialog()).findByText("Sodium")).toBeTruthy();
+    const text = plain(dialog().textContent ?? "");
+    expect(text).toContain("Not available for 1.21.11: Starlight");
+    expect(text).toContain("Pre-release versions used: More Culling 1.0-beta");
+    expect(backend.of("profile_plan")).toEqual([{ instance: "1.21.11-fabric", profile: "maxFps" }]);
+    expect(backend.count("content_install")).toBe(0);
+    // The instance exists already.
+    expect(backend.list.map((i) => i.id)).toContain("1.21.11-fabric");
+
+    fireEvent.click(primary());
+    fireEvent.click(primary());
+    await waitFor(() => expect(backend.count("content_install")).toBe(1));
+    expect(primary().textContent).toBe("Installing…");
+    expect(
+      within(dialog()).getByRole("button", { name: "Close" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+    act(() => backend.installs[0].onmessage?.({ event: "started", data: { op: 1 } }));
+    act(() => backend.installs[0].onmessage?.({ event: "installed", data: { files: [] } }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(backend.of("profile_record")).toEqual([{ profilePlanId: "pp-maxFps" }]);
+    expect(toast).toHaveBeenCalledWith(
+      "⁨1.21.11 Fabric⁩ created. Some profile mods were left out; see Content.",
+    );
+    const row = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-instance-row="1.21.11-fabric"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it("a failed profile keeps the instance and offers Try again and Close", async () => {
+    const backend = await setup();
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    await within(dialog()).findByText("Sodium");
+    fireEvent.click(primary());
+    await waitFor(() => expect(backend.count("content_install")).toBe(1));
+    act(() =>
+      backend.installs[0].onmessage?.({ event: "failed", data: { error: err("offline") } }),
+    );
+    expect(
+      await within(dialog()).findByText("Instance created, profile not installed."),
+    ).toBeTruthy();
+    expect(backend.count("profile_record")).toBe(0);
+    await waitFor(() =>
+      expect(useApp.getState().instances.data?.map((i) => i.id)).toContain("1.21.11-fabric"),
+    );
+    // Try again resolves anew (a plan works once) and installs again.
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(backend.count("profile_plan")).toBe(2));
+    await waitFor(() => expect(primary().textContent).toBe("Install profile"));
+    fireEvent.click(within(dialog()).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toast).toHaveBeenCalledWith("⁨1.21.11 Fabric⁩ created");
+  });
+
+  it("a refused plan says so with Try again; the instance stays", async () => {
+    let fail = true;
+    const backend = await setup(undefined, (b) => {
+      const base = b.profilePlan;
+      b.profilePlan = (i, p) => {
+        if (fail) throw err("offline");
+        return base(i, p);
+      };
+    });
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    expect(
+      await within(dialog()).findByText("Instance created, profile not installed."),
+    ).toBeTruthy();
+    expect(primary().getAttribute("aria-disabled")).toBe("true");
+    fail = false;
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog()).findByText("Sodium")).toBeTruthy();
+    expect(backend.count("profile_plan")).toBe(2);
+  });
+
+  it("German texts", async () => {
+    initI18n("de", "de-AT");
+    await setup();
+    expect(
+      await within(dialog()).findByRole("radiogroup", { name: "Leistungsprofil" }),
+    ).toBeTruthy();
+    expect(within(dialog()).getByRole("radio", { name: "Ausgewogen" })).toBeTruthy();
+    expect(dialog().textContent).toContain("Leistungs-Mods brauchen einen Loader.");
   });
 });

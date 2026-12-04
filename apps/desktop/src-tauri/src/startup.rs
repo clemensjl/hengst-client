@@ -592,6 +592,16 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    /// The catalogue the profile e2e spec copies into the data folder parses, and points at the
+    /// test kit's mock: Mock Sodium for `9.9` with Fabric, plus a slot with no project id.
+    #[test]
+    fn e2e_profiles_fixture_parses() {
+        let text = include_str!("../../e2e/fixtures/e2e-profiles.json");
+        let catalog = hengst_core::perf::profiles::Catalog::from_json(text).expect("fixture");
+        assert!(text.contains(hengst_testkit::modrinth::MOD_PROJECT));
+        drop(catalog);
+    }
+
     fn parse(args: &[&str]) -> StartupArgs {
         StartupArgs::parse(args.iter().map(|a| a.to_string()))
     }

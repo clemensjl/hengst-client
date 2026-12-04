@@ -17,6 +17,7 @@ import type { PlayEvent } from "@/ipc/bindings/PlayEvent";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { JavaChoice } from "@/ipc/bindings/JavaChoice";
 import type { LoaderKindDto } from "@/ipc/bindings/LoaderKindDto";
+import type { ProfileIdDto } from "@/ipc/bindings/ProfileIdDto";
 import type { SettingsDto } from "@/ipc/bindings/SettingsDto";
 import type { SettingsPatch } from "@/ipc/bindings/SettingsPatch";
 import type { VersionFilter } from "@/ipc/bindings/VersionFilter";
@@ -57,6 +58,8 @@ export interface InstanceDraft {
   name: string;
   /** The user changed the name: it no longer follows the version and the loader. */
   nameEdited: boolean;
+  /** The performance profile chosen; unset means the default (Max FPS with a loader). */
+  profile?: ProfileIdDto;
 }
 
 /**

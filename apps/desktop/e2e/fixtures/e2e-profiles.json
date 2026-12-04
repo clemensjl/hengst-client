@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "revision": "e2e-1",
+  "projects": {
+    "mock-sodium": { "title": "Mock Sodium", "modrinth": "MOCKsod1", "curseforge": null },
+    "mock-missing": { "title": "Mock Missing", "modrinth": null, "curseforge": null }
+  },
+  "ranges": [
+    {
+      "id": "9.x",
+      "from": "9.9",
+      "to": null,
+      "loaders": ["fabric"],
+      "profiles": {
+        "balanced": [["mock-sodium"]],
+        "max-fps": [["mock-sodium"], ["mock-missing"]]
+      }
+    }
+  ],
+  "conflicts": [],
+  "manualConflicts": []
+}

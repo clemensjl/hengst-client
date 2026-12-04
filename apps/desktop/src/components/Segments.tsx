@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 export interface SegmentOption<V extends string> {
   value: V;
   label: string;
+  /** Inert: the group's description says why (DESIGN.md 10.0). */
+  disabled?: boolean;
 }
 
 interface Props<V extends string> {
@@ -14,6 +16,8 @@ interface Props<V extends string> {
   onChange: (value: V) => void;
   /** The id of the visible label (the section title). */
   labelledBy: string;
+  /** The ids of the lines that describe the group (help, the reason a segment is inert). */
+  describedBy?: string;
   disabled?: boolean;
   className?: string;
 }
@@ -28,6 +32,7 @@ export function Segments<V extends string>({
   options,
   onChange,
   labelledBy,
+  describedBy,
   disabled,
   className,
 }: Props<V>) {
@@ -36,6 +41,7 @@ export function Segments<V extends string>({
       value={value}
       onValueChange={(v) => onChange(v as V)}
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       disabled={disabled}
       className={className}
     >
@@ -43,6 +49,7 @@ export function Segments<V extends string>({
         <Radio.Root
           key={o.value}
           value={o.value}
+          disabled={o.disabled}
           className={cn(
             "flex h-10 items-center gap-2 rounded-md border border-input bg-secondary pr-4 pl-3 text-small text-foreground select-none hover:bg-hover data-checked:border-foreground data-checked:bg-selected data-disabled:text-text-disabled",
           )}

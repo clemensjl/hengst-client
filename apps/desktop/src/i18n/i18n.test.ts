@@ -12,6 +12,7 @@ const PREFIXES = [
   "tray.",
   "content.",
   "packs.",
+  "profile.",
 ];
 const both = [...flat(de), ...flat(en)];
 
