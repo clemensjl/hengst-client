@@ -92,7 +92,10 @@ describe("performance settings", () => {
     await g1.click();
     await browser.waitUntil(() => settingsFile().gc === "g1", { timeoutMsg: "G1 was not saved" });
     await expect(g1).toHaveAttribute("aria-checked", "true");
-    // One tab stop for the group, arrows move and save: G1 to ZGC.
+    // One tab stop for the group, arrows move and save: G1 to ZGC. A choice made while the
+    // previous one is still saving is ignored on purpose, and the file is written before the
+    // app hears back: give the save of G1 its round trip first.
+    await browser.pause(500);
     await browser.keys("ArrowRight");
     await browser.waitUntil(() => settingsFile().gc === "zgc", {
       timeoutMsg: "the arrow key did not choose ZGC",

@@ -137,6 +137,12 @@ impl Setup {
 
     /// CurseForge mod `300` with one file `id` named `file`; `allow` is `allowModDistribution`.
     async fn cf_files(&self, file_id: u64, file: &str, allow: bool) {
+        self.cf_files_at(file_id, file, allow, "2099-01-01T00:00:00Z")
+            .await;
+    }
+
+    /// As `cf_files`, with the file's `fileDate`.
+    async fn cf_files_at(&self, file_id: u64, file: &str, allow: bool, date: &str) {
         Mock::given(method("GET"))
             .and(path("/v1/mods/300"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {
@@ -148,7 +154,7 @@ impl Setup {
             .and(path("/v1/mods/300/files"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{
                 "id": file_id, "modId": 300, "displayName": file, "fileName": file,
-                "fileDate": "2099-01-01T00:00:00Z", "fileLength": b.len(),
+                "fileDate": date, "fileLength": b.len(),
                 "downloadUrl": self.url(file),
                 "hashes": [{"value": sha1_hex(&b), "algo": 1}],
                 "gameVersions": ["1.21.11"]}]})))
@@ -329,6 +335,74 @@ async fn entry_without_date_keeps_todays_behavior() {
     // An entry without the date is stored without the field (books of earlier versions read alike).
     let text = String::from_utf8(s.book_bytes()).unwrap();
     assert!(!text.contains("published"), "{text}");
+}
+
+#[tokio::test]
+async fn unreadable_or_offset_dates_decide_nothing() {
+    let s = Setup::new().await;
+    let dated = |project: &str, version: &str, file: &str, date: &str| BookEntry {
+        published: Some(date.into()),
+        ..entry(Provider::Modrinth, project, version, file)
+    };
+    s.seed(vec![
+        // The installed file's date does not parse: any other file is offered, as before.
+        dated("a", "a5", "a-5.jar", "yesterday"),
+        // The offered date carries an offset instead of `Z`: it decides nothing, even though
+        // it names an earlier moment than the installed file.
+        dated("b", "b5", "b-5.jar", "2026-06-01T00:00:00Z"),
+        // Both in an offset form: neither parses, so the other file is offered.
+        dated("c", "c5", "c-5.jar", "2026-06-01T00:00:00+00:00"),
+        // The control: a parsed, older date is not offered.
+        dated("d", "d5", "d-5.jar", "2026-06-01T00:00:00Z"),
+    ]);
+    s.hash_answer(json!({
+        hash("a-5.jar"): published(s.mr_json("a", "a4", "a-4.jar", json!([])), "2001-01-01T00:00:00Z"),
+        hash("b-5.jar"): published(s.mr_json("b", "b4", "b-4.jar", json!([])), "2001-01-01T00:00:00+00:00"),
+        hash("c-5.jar"): published(s.mr_json("c", "c4", "c-4.jar", json!([])), "2001-01-01T00:00:00+00:00"),
+        hash("d-5.jar"): published(s.mr_json("d", "d4", "d-4.jar", json!([])), "2001-01-01T00:00:00Z"),
+    }))
+    .await;
+    let found = check(&s.paths, &s.id, &s.modrinth(), &s.curseforge())
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.iter().map(|c| c.to.id.as_str()).collect();
+    assert_eq!(ids, ["a4", "b4", "c4"]);
+}
+
+#[tokio::test]
+async fn curseforge_update_respects_the_publish_date() {
+    let dated = |date: &str| BookEntry {
+        published: Some(date.into()),
+        ..entry(Provider::CurseForge, "300", "3001", "c-1.jar")
+    };
+    // CurseForge names a file published before the installed one: not offered.
+    let s = Setup::new().await;
+    s.seed(vec![dated("2026-06-01T00:00:00Z")]);
+    s.cf_files_at(3002, "c-2.jar", true, "2026-05-01T00:00:00Z")
+        .await;
+    let found = check(&s.paths, &s.id, &s.modrinth(), &s.curseforge())
+        .await
+        .unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    // A later file of the same project is offered.
+    let s = Setup::new().await;
+    s.seed(vec![dated("2026-06-01T00:00:00Z")]);
+    s.cf_files_at(3002, "c-2.jar", true, "2026-06-02T08:00:00.5Z")
+        .await;
+    let found = check(&s.paths, &s.id, &s.modrinth(), &s.curseforge())
+        .await
+        .unwrap();
+    let ids: Vec<&str> = found.iter().map(|c| c.to.id.as_str()).collect();
+    assert_eq!(ids, ["3002"]);
+    // The same file as installed (same id) is never an update, whatever its date.
+    let s = Setup::new().await;
+    s.seed(vec![dated("2001-01-01T00:00:00Z")]);
+    s.cf_files_at(3001, "c-1.jar", true, "2026-06-02T08:00:00Z")
+        .await;
+    let found = check(&s.paths, &s.id, &s.modrinth(), &s.curseforge())
+        .await
+        .unwrap();
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[tokio::test]

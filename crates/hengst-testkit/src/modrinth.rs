@@ -58,8 +58,8 @@ fn bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).expect("json")
 }
 
-/// Mounts search (always both projects), the version lists of both projects, both versions by id,
-/// the category tags, the two files and an update check that finds nothing.
+/// Mounts search (always both projects), the project titles, the version lists of both projects,
+/// both versions by id, the category tags, the two files and an update check that finds nothing.
 pub async fn mount_modrinth(server: &MockServer) {
     let base = server.uri();
     let api = version(
@@ -79,6 +79,11 @@ pub async fn mount_modrinth(server: &MockServer) {
     let search = json!({"hits": [hit(MOD_PROJECT, "mock-sodium", "Mock Sodium"),
         hit(API_PROJECT, "mock-api", "Mock API")], "offset": 0, "limit": 20, "total_hits": 2});
     serve(server, "/modrinth/v2/search".into(), bytes(&search)).await;
+    // `GET /v2/projects?ids=[..]` (dependency titles): both projects, whatever was asked; the
+    // core keeps only the ids it asked about.
+    let projects = json!([{"id": MOD_PROJECT, "slug": "mock-sodium", "title": "Mock Sodium"},
+        {"id": API_PROJECT, "slug": "mock-api", "title": "Mock API"}]);
+    serve(server, "/modrinth/v2/projects".into(), bytes(&projects)).await;
     for (project, id, v) in [
         (MOD_PROJECT, MOD_VERSION, &main),
         (API_PROJECT, API_VERSION, &api),
@@ -149,5 +154,18 @@ mod tests {
         let body = reqwest::get(url).await.unwrap().bytes().await.unwrap();
         assert_eq!(v.file.sha512.as_deref(), Some(sha512_hex(&body).as_str()));
         assert_eq!(m.version(API_VERSION).await.unwrap().id, API_VERSION);
+        // Dependencies are titled by their project (C1): both titles in one request.
+        let titles = m
+            .project_titles(&[API_PROJECT.into(), MOD_PROJECT.into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            titles.get(API_PROJECT).map(String::as_str),
+            Some("Mock API")
+        );
+        assert_eq!(
+            titles.get(MOD_PROJECT).map(String::as_str),
+            Some("Mock Sodium")
+        );
     }
 }
