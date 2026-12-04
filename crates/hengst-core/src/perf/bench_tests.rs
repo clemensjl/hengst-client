@@ -266,6 +266,20 @@ fn bench_never_writes_into_a_normal_instance() {
     );
 }
 
+/// The API mod is asked for by its Modrinth project id: the client drops versions whose
+/// `project_id` is not the id asked for, so a slug would find nothing.
+#[test]
+fn api_mod_is_named_by_its_modrinth_id() {
+    let catalog = crate::perf::profiles::Catalog::shipped().unwrap();
+    for (loader, key) in [
+        (LoaderKind::Fabric, "fabric-api"),
+        (LoaderKind::LegacyFabric, "legacy-fabric-api"),
+    ] {
+        let id = catalog.project(key).unwrap().modrinth.as_deref().unwrap();
+        assert_eq!(api_project(loader), id, "{key}");
+    }
+}
+
 #[test]
 fn options_file_is_written_only_in_bench_instances() {
     let (_dir, paths) = data();
@@ -285,6 +299,17 @@ fn options_file_is_written_only_in_bench_instances() {
     assert!(lines.contains(&"lang:de_de"), "other lines stay: {text}");
     assert!(lines.contains(&"maxFps:260") && lines.contains(&"enableVsync:false"));
     assert!(lines.contains(&"pauseOnLostFocus:false"));
+    // Plan: sound off and render distance 12. The accessibility onboarding of 1.21.11 and 26.3
+    // would stand in front of the title screen on a fresh instance (keys as the games write them).
+    assert!(lines.contains(&"soundCategory_master:0.0"), "{text}");
+    assert!(lines.contains(&"renderDistance:12"), "{text}");
+    assert!(lines.contains(&"onboardAccessibility:false"), "{text}");
+    // The default "afk" limits the frame rate when nobody touches mouse or keyboard, which is
+    // exactly a measuring run.
+    assert!(
+        lines.contains(&"inactivityFpsLimit:\"minimized\""),
+        "{text}"
+    );
     assert_eq!(lines.iter().filter(|l| l.starts_with("maxFps:")).count(), 1);
     // Written twice: the same file.
     write_options(&paths, &b.id).unwrap();

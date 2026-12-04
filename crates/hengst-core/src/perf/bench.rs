@@ -61,11 +61,14 @@ pub const PROBLEMS: [&str; 7] = [
     "noFrames",
 ];
 
-/// The API mod the companion mod needs, as a Modrinth project slug.
+/// The API mod the companion mod needs, as its Modrinth project id (as in the catalogue's
+/// `projects`): versions are kept only when their project id is the one asked for.
 pub fn api_project(loader: LoaderKind) -> &'static str {
     match loader {
-        LoaderKind::LegacyFabric => "legacy-fabric-api",
-        _ => "fabric-api",
+        // legacy-fabric-api
+        LoaderKind::LegacyFabric => "9CJED7xi",
+        // fabric-api
+        _ => "P7dR8mSH",
     }
 }
 
@@ -354,13 +357,20 @@ pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
         .collect())
 }
 
-/// The options a comparable measurement needs. Keys as the game versions name them in
-/// `options.txt` (not yet compared with a file the game wrote, see the task report).
-const OPTIONS: [(&str, &str); 4] = [
+/// The options a comparable measurement needs. Keys as 1.21.11 and 26.3 write them into
+/// `options.txt` (compared with files the games wrote); 1.8.9 uses the same names and ignores
+/// `onboardAccessibility`, which on the modern versions keeps the accessibility onboarding from
+/// standing in front of the title screen on a fresh instance, and `inactivityFpsLimit` (default
+/// "afk": the frame rate drops when nobody touches mouse or keyboard, as in every measuring run).
+const OPTIONS: [(&str, &str); 8] = [
     ("maxFps", "260"),
     ("enableVsync", "false"),
     ("pauseOnLostFocus", "false"),
     ("fullscreen", "false"),
+    ("renderDistance", "12"),
+    ("soundCategory_master", "0.0"),
+    ("onboardAccessibility", "false"),
+    ("inactivityFpsLimit", "\"minimized\""),
 ];
 
 /// Sets the game options a comparable measurement needs in the benchmark instance's
