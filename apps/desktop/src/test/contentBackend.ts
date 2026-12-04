@@ -182,6 +182,8 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
       skipped: [],
       prereleases: [],
     }),
+    /** Held until resolved: `profile_plan` answers only then. */
+    planGate: null as Promise<void> | null,
     recordFails: null as ErrorDto | null,
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
@@ -250,6 +252,7 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
         if (b.profilesFails) throw b.profilesFails;
         return b.profiles(args.instance as string);
       case "profile_plan":
+        if (b.planGate) await b.planGate;
         return b.profilePlan(args.instance as string, args.profile as ProfileIdDto);
       case "profile_record":
         if (b.recordFails) throw b.recordFails;

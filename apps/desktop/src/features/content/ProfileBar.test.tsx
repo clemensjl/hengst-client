@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { initI18n } from "@/i18n";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import { useApp } from "@/stores/app";
-import { contentBackend, err, fabric } from "@/test/contentBackend";
+import { contentBackend, deferred, err, fabric } from "@/test/contentBackend";
 import { ContentView } from "./ContentView";
 import { useContent } from "./contentStore";
 
@@ -171,6 +171,21 @@ describe("Apply profile", () => {
     fireEvent.click(primary());
     await waitFor(() => expect(b.count("profile_record")).toBe(1));
     expect(b.count("content_install")).toBe(0);
+  });
+
+  it("while the plan loads, Install profile is inert and names the line that says why", async () => {
+    const gate = deferred();
+    show(undefined, (b) => {
+      b.planGate = gate.promise;
+    });
+    fireEvent.click(await applyButton());
+    const line = await within(dialog()).findByText("Finding the mods for this game version…");
+    expect(primary().getAttribute("aria-disabled")).toBe("true");
+    expect(line.id).not.toBe("");
+    expect(primary().getAttribute("aria-describedby")).toBe(line.id);
+    await act(async () => gate.resolve());
+    await within(dialog()).findByText("Sodium");
+    expect(primary().getAttribute("aria-describedby")).toBeNull();
   });
 
   it("a failed install says so and plans again", async () => {

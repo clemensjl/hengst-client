@@ -127,6 +127,8 @@ export function instancesBackend(list: InstanceDto[] = []) {
       skipped: [],
       prereleases: [],
     }),
+    /** Held until resolved: `profile_plan` answers only then. */
+    planGate: null as Promise<void> | null,
     recordFails: null as ErrorDto | null,
     /** The channels of `content_install`, in call order. */
     installs: [] as { onmessage?: (e: ContentEvent) => void }[],
@@ -182,6 +184,7 @@ export function instancesBackend(list: InstanceDto[] = []) {
         if (b.openFails) throw b.openFails;
         return;
       case "profile_plan":
+        if (b.planGate) await b.planGate;
         return b.profilePlan(args.instance as string, args.profile as ProfileIdDto);
       case "content_install":
         b.installs.push(args.channel as { onmessage?: (e: ContentEvent) => void });

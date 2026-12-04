@@ -561,6 +561,25 @@ describe("performance profile", () => {
     await waitFor(() => expect(document.activeElement).toBe(row));
   });
 
+  it("while the plan loads, Install profile is inert and names the line that says why", async () => {
+    const gate = deferred();
+    await setup(undefined, (b) => {
+      b.planGate = gate.promise;
+    });
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    const line = await within(dialog()).findByText("Finding the mods for this game version…");
+    await waitFor(() => expect(primary().textContent).toBe("Install profile"));
+    expect(primary().getAttribute("aria-disabled")).toBe("true");
+    expect(line.id).not.toBe("");
+    expect(primary().getAttribute("aria-describedby")).toBe(line.id);
+    await act(async () => gate.resolve());
+    await within(dialog()).findByText("Sodium");
+    expect(primary().getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("a failed profile keeps the instance and offers Try again and Close", async () => {
     const backend = await setup();
     await versionsLoaded();

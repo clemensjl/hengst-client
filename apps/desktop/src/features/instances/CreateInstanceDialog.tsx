@@ -224,6 +224,7 @@ function ProfileStep({
 }) {
   const { t } = useTranslation();
   const failedId = useId();
+  const planningId = useId();
   const [load, setLoad] = useState<PlanLoad>({ status: "loading" });
   const [running, setRunning] = useState<Running | null>(null);
   const [failure, setFailure] = useState<ErrorDto | "cancelled" | null>(null);
@@ -288,7 +289,9 @@ function ProfileStep({
       <DialogBody className="flex flex-col gap-4">
         {load.status === "loading" && (
           <div aria-busy="true" className="flex flex-col gap-2">
-            <p className="text-small text-muted-foreground">{t("profile.planning")}</p>
+            <p id={planningId} className="text-small text-muted-foreground">
+              {t("profile.planning")}
+            </p>
             <Skeleton className="h-12 w-full" />
           </div>
         )}
@@ -325,7 +328,7 @@ function ProfileStep({
           ref={primaryRef}
           variant="primary"
           aria-disabled={!plan || running !== null || undefined}
-          aria-describedby={failed ? failedId : undefined}
+          aria-describedby={failed ? failedId : load.status === "loading" ? planningId : undefined}
           className="aria-disabled:border-border aria-disabled:bg-hover aria-disabled:text-text-disabled aria-disabled:hover:bg-hover aria-disabled:active:bg-hover"
           onClick={() => void install()}
         >

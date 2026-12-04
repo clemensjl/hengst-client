@@ -53,7 +53,7 @@ export function ApplyProfileDialog({
   onClosed: () => void;
 }) {
   const { t } = useTranslation();
-  const ids = { label: useId(), failed: useId() };
+  const ids = { label: useId(), failed: useId(), planning: useId() };
   const [open, setOpen] = useState(true);
   const first: ProfileIdDto =
     profiles.current && profiles.available.includes(profiles.current.id)
@@ -136,7 +136,13 @@ export function ApplyProfileDialog({
       );
   };
 
-  const reasonId = lock ? LOCK_REASON_ID : failure ? ids.failed : undefined;
+  const reasonId = lock
+    ? LOCK_REASON_ID
+    : failure
+      ? ids.failed
+      : load.status === "loading"
+        ? ids.planning
+        : undefined;
 
   return (
     <Dialog
@@ -191,7 +197,9 @@ export function ApplyProfileDialog({
           )}
           {load.status === "loading" && (
             <div aria-busy="true" className="flex flex-col gap-2">
-              <p className="text-small text-muted-foreground">{t("profile.planning")}</p>
+              <p id={ids.planning} className="text-small text-muted-foreground">
+                {t("profile.planning")}
+              </p>
               <Skeleton className="h-12 w-full" />
             </div>
           )}
