@@ -617,9 +617,35 @@ async fn bench_cmd(
                 .as_ref()
                 .is_some_and(|e| e.project_id == api.project_id)
         });
-        let mut plans = Vec::new();
+        let print_and_install = |plan: hengst_core::content::install::InstallPlan| {
+            for f in &plan.files {
+                println!(
+                    "{}",
+                    printable(&format!(
+                        "  install {} {}",
+                        f.title, f.version.file.file_name
+                    ))
+                );
+            }
+            let (sink, cancel, no_trash) = (sink.clone(), &cancel, &no_trash);
+            async move {
+                install(
+                    paths,
+                    &plan,
+                    &http_client(),
+                    no_trash,
+                    sink,
+                    cancel,
+                    unix_now(),
+                )
+                .await
+            }
+        };
+        // The API mod first: the profile is resolved afterwards, so its mods' dependency on the
+        // API mod finds it in the book instead of planning the same file a second time.
         if !has_api {
-            plans.push(plan_install(paths, &inst.id, &modrinth, api.clone(), &api.name).await?);
+            let plan = plan_install(paths, &inst.id, &modrinth, api.clone(), &api.name).await?;
+            print_and_install(plan).await?;
         }
         let r = resolve_profile(
             paths,
@@ -631,33 +657,14 @@ async fn bench_cmd(
             curseforge.is_available().then_some(&curseforge),
         )
         .await?;
-        plans.extend(r.plans);
         for p in &r.prereleases {
             println!("{}", prerelease_line(p));
         }
         for s in &r.skipped {
             println!("{}", skipped_line(s));
         }
-        for plan in &plans {
-            for f in &plan.files {
-                println!(
-                    "{}",
-                    printable(&format!(
-                        "  install {} {}",
-                        f.title, f.version.file.file_name
-                    ))
-                );
-            }
-            install(
-                paths,
-                plan,
-                &http_client(),
-                &no_trash,
-                sink.clone(),
-                &cancel,
-                unix_now(),
-            )
-            .await?;
+        for plan in r.plans {
+            print_and_install(plan).await?;
         }
         record(
             paths,
