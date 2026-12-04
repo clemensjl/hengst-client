@@ -8,7 +8,7 @@ use crate::instances::{create, InstanceLoader, NewInstance};
 use crate::manifest::{Latest, VersionEntry, VersionKind};
 use crate::secret::Secret;
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const VERSIONS: &str = include_str!("../../../tests/fixtures/modrinth/profile-versions.json");
@@ -225,11 +225,63 @@ async fn max_fps_resolves_every_slot_to_one_plan() {
             ("FABRICAP", "Fabric API 0.140", false),
         ]
     );
-    // Planning downloads nothing.
+    // Planning downloads nothing: version lists and the one title lookup only.
     assert!(requested(&e.server)
         .await
         .iter()
-        .all(|p| p.starts_with("/v2/project/")));
+        .all(|p| p.starts_with("/v2/project/") || p == "/v2/projects"));
+}
+
+const PROJECTS: &str = include_str!("../../../tests/fixtures/modrinth/projects.json");
+
+#[tokio::test]
+async fn dependency_titles_come_from_the_project() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .and(query_param("ids", r#"["FABRICAP"]"#))
+        .respond_with(ResponseTemplate::new(200).set_body_string(PROJECTS))
+        .expect(1)
+        .mount(&e.server)
+        .await;
+    let r = e.resolve(&catalog(), ProfileId::MaxFps).await.unwrap();
+    let plan = &r.plans[0];
+    let dep = plan
+        .files
+        .iter()
+        .find(|f| f.version.project_id == "FABRICAP")
+        .unwrap();
+    assert_eq!(dep.title, "Fabric API");
+    assert!(!dep.explicit);
+    // The title is display text only: the version, its file and the other titles stay.
+    assert_eq!(dep.version.name, "Fabric API 0.140");
+    assert_eq!(files(plan)[0], ("SODIUM01", "Sodium", true));
+    // One lookup for all dependencies, after the version lists.
+    let asked = requested(&e.server).await;
+    assert_eq!(
+        asked.iter().filter(|p| *p == "/v2/projects").count(),
+        1,
+        "{asked:?}"
+    );
+    assert_eq!(asked.last().map(String::as_str), Some("/v2/projects"));
+}
+
+#[tokio::test]
+async fn title_lookup_failure_keeps_the_version_name() {
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&e.server)
+        .await;
+    let r = e.resolve(&catalog(), ProfileId::MaxFps).await.unwrap();
+    assert_eq!(
+        files(&r.plans[0]).last(),
+        Some(&("FABRICAP", "Fabric API 0.140", false))
+    );
 }
 
 #[tokio::test]

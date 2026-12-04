@@ -17,7 +17,9 @@
 //!   staging folder is removed.
 
 use super::book::{self, disabled_name, plain_file, taken, Book, BookEntry};
-use super::{safe_file_name, ContentProvider, ContentVersion, DependencyKind, Provider};
+use super::{
+    display_title, safe_file_name, ContentProvider, ContentVersion, DependencyKind, Provider,
+};
 use crate::download::{verify, Downloader, MAX_FILE_BYTES};
 use crate::instances::{instance_dir, load};
 use crate::paths::Paths;
@@ -86,6 +88,8 @@ fn check_file(v: &ContentVersion, title: &str) -> Result<()> {
 /// unless the dependency names a version); projects already in the book are skipped, a visited set
 /// ends cycles, at most `MAX_PLAN_FILES` files. An incompatible dependency that is installed or
 /// planned is `IncompatibleContent`. Optional and embedded dependencies are not fetched.
+/// Dependencies carry their project's title (one `project_titles` request, inside the request
+/// budget; the version name when it is missing, does not fit the budget or fails).
 pub async fn plan_install<P: ContentProvider>(
     paths: &Paths,
     id: &str,
@@ -254,6 +258,26 @@ pub async fn plan_many<P: ContentProvider>(
         }
     }
     refuse_duplicate_names(&files)?;
+    // Dependencies are titled by their project, not by their version: display text only, set
+    // after every check above, so it never decides a name, a path or what is fetched. One request
+    // within the budget; when it does not fit or fails, the version name stays.
+    let deps: Vec<String> = files
+        .iter()
+        .filter(|f| !f.explicit)
+        .map(|f| f.version.project_id.clone())
+        .collect();
+    if !deps.is_empty() && spend(&mut requests).is_ok() {
+        if let Ok(titles) = provider.project_titles(&deps).await {
+            for f in files.iter_mut().filter(|f| !f.explicit) {
+                if let Some(title) = titles
+                    .get(&f.version.project_id)
+                    .and_then(|t| display_title(t))
+                {
+                    f.title = title;
+                }
+            }
+        }
+    }
     Ok(InstallPlan {
         instance: id.to_string(),
         files,

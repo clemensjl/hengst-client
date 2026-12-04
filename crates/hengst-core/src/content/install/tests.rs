@@ -14,6 +14,10 @@ struct Fake {
     versions: Vec<ContentVersion>,
     unlisted: Vec<ContentVersion>,
     calls: Mutex<Vec<String>>,
+    /// What `project_titles` answers (none by default).
+    titles: HashMap<String, String>,
+    /// The ids of every `project_titles` call.
+    titles_asked: Mutex<Vec<Vec<String>>>,
 }
 
 impl Fake {
@@ -22,10 +26,15 @@ impl Fake {
             versions,
             unlisted: Vec::new(),
             calls: Mutex::new(Vec::new()),
+            titles: HashMap::new(),
+            titles_asked: Mutex::new(Vec::new()),
         }
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+    fn titles_asked(&self) -> Vec<Vec<String>> {
+        self.titles_asked.lock().unwrap().clone()
     }
 }
 
@@ -73,6 +82,15 @@ impl ContentProvider for Fake {
     }
     async fn categories(&self) -> Result<Vec<Category>> {
         Ok(Vec::new())
+    }
+    async fn project_titles(&self, project_ids: &[String]) -> Result<HashMap<String, String>> {
+        self.titles_asked.lock().unwrap().push(project_ids.to_vec());
+        Ok(self
+            .titles
+            .iter()
+            .filter(|(id, _)| project_ids.contains(id))
+            .map(|(id, t)| (id.clone(), t.clone()))
+            .collect())
     }
 }
 
@@ -1002,6 +1020,109 @@ impl ContentProvider for Answers {
     async fn categories(&self) -> Result<Vec<Category>> {
         Ok(Vec::new())
     }
+    async fn project_titles(&self, _: &[String]) -> Result<HashMap<String, String>> {
+        Ok(HashMap::new())
+    }
+}
+
+// C1: dependencies titled by their project
+
+#[tokio::test]
+async fn dependency_title_is_cleaned_and_bounded() {
+    let s = Setup::new().await;
+    let mut fake = Fake::new(vec![
+        s.ver("b", vec![]),
+        s.ver("c", vec![]),
+        s.ver("d", vec![]),
+    ]);
+    fake.titles = HashMap::from([
+        // Control characters go, the ends are trimmed, at most 64 characters stay.
+        (
+            "b".to_string(),
+            format!("  Fa\u{7}bric\n API{} ", "x".repeat(100)),
+        ),
+        // Nothing left after cleaning: the version name stays.
+        ("c".to_string(), " \u{1b}\t ".to_string()),
+        // A root keeps the title its caller gave.
+        ("a".to_string(), "Not The Root Title".to_string()),
+    ]);
+    let a = s.ver("a", vec![req("b"), req("c"), req("d")]);
+    let plan = plan_install(&s.paths, &s.id, &fake, a, "A").await.unwrap();
+    let titles: Vec<(&str, &str)> = plan
+        .files
+        .iter()
+        .map(|f| (f.version.project_id.as_str(), f.title.as_str()))
+        .collect();
+    let b = format!("Fabric API{}", "x".repeat(54));
+    assert_eq!(
+        titles,
+        [
+            ("a", "A"),
+            ("b", b.as_str()),
+            ("c", "c version"),
+            ("d", "d version")
+        ]
+    );
+    assert_eq!(plan.files[1].title.chars().count(), 64);
+    // File names and what is fetched do not follow the title.
+    assert_eq!(plan.files[1].version.file.file_name, "b.jar");
+    assert_eq!(plan.files[1].version.name, "b version");
+    // One lookup, for the dependencies only.
+    assert_eq!(fake.titles_asked(), [["b", "c", "d"]]);
+    // Without dependencies nothing is asked.
+    let fake = Fake::new(vec![]);
+    plan_install(&s.paths, &s.id, &fake, s.ver("e", vec![]), "E")
+        .await
+        .unwrap();
+    assert!(fake.titles_asked().is_empty());
+}
+
+#[tokio::test]
+async fn title_lookup_stays_inside_the_request_budget() {
+    let s = Setup::new().await;
+    // One dependency named by version (two requests), then 126 more versions of the same project
+    // named by version only (one request each): the walk uses the whole budget of 128.
+    let mut listed = s.ver("b", vec![]);
+    listed.id = "vb0".into();
+    let mut fake = Fake::new(vec![listed.clone()]);
+    fake.unlisted = (1..=126)
+        .map(|i| {
+            let mut v = listed.clone();
+            v.id = format!("vb{i}");
+            v
+        })
+        .collect();
+    fake.titles = HashMap::from([("b".to_string(), "Bee".to_string())]);
+    let pinned = (0..=126)
+        .map(|i| Dependency {
+            project_id: None,
+            version_id: Some(format!("vb{i}")),
+            kind: DependencyKind::Required,
+        })
+        .collect();
+    let plan = plan_install(&s.paths, &s.id, &fake, s.ver("a", pinned), "A")
+        .await
+        .unwrap();
+    assert_eq!(fake.calls().len(), MAX_PLAN_REQUESTS);
+    // No request beyond the budget: the version name stays, the plan holds.
+    assert!(fake.titles_asked().is_empty());
+    assert_eq!(plan.files[1].title, "b version");
+
+    // One request less in the walk: the lookup fits and is made.
+    let pinned = (0..=125)
+        .map(|i| Dependency {
+            project_id: None,
+            version_id: Some(format!("vb{i}")),
+            kind: DependencyKind::Required,
+        })
+        .collect();
+    fake.calls.lock().unwrap().clear();
+    let plan = plan_install(&s.paths, &s.id, &fake, s.ver("a", pinned), "A")
+        .await
+        .unwrap();
+    assert_eq!(fake.calls().len(), MAX_PLAN_REQUESTS - 1);
+    assert_eq!(fake.titles_asked(), [["b"]]);
+    assert_eq!(plan.files[1].title, "Bee");
 }
 
 #[tokio::test]
@@ -1061,9 +1182,8 @@ async fn a_pinned_dependency_must_fit_the_instance() {
     let mut off = s.ver("b", vec![]);
     off.id = "b-for-another-game".into();
     let fake = Fake {
-        versions: vec![s.ver("b", vec![])],
         unlisted: vec![off.clone()],
-        calls: Mutex::new(Vec::new()),
+        ..Fake::new(vec![s.ver("b", vec![])])
     };
     let pinned = Dependency {
         project_id: Some("b".into()),

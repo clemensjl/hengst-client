@@ -13,6 +13,7 @@ use crate::download::{read_limited, MAX_JSON_BYTES};
 use crate::loaders::LoaderKind;
 use crate::paths::is_windows_reserved;
 use crate::{Error, Result};
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::time::Duration;
@@ -180,6 +181,25 @@ pub trait ContentProvider: Send + Sync {
     ) -> impl Future<Output = Result<Vec<ContentVersion>>> + Send;
     fn version(&self, version_id: &str) -> impl Future<Output = Result<ContentVersion>> + Send;
     fn categories(&self) -> impl Future<Output = Result<Vec<Category>>> + Send;
+    /// The titles of projects as the platform sends them (display text, unchecked), keyed by
+    /// project id, in one request. Projects the platform does not know are missing; answers for
+    /// projects not asked about are dropped. No ids: no request.
+    fn project_titles(
+        &self,
+        project_ids: &[String],
+    ) -> impl Future<Output = Result<HashMap<String, String>>> + Send;
+}
+
+/// The most characters of a project title taken from a platform.
+const MAX_TITLE: usize = 64;
+
+/// A project title from a platform as display text: control characters dropped, trimmed, at most
+/// 64 characters; `None` when nothing is left.
+pub(crate) fn display_title(raw: &str) -> Option<String> {
+    let clean: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let short: String = clean.trim().chars().take(MAX_TITLE).collect();
+    let short = short.trim_end().to_string();
+    (!short.is_empty()).then_some(short)
 }
 
 /// The longest file name accepted from metadata.

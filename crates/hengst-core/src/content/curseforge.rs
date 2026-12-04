@@ -221,6 +221,13 @@ struct Mod {
     allow_mod_distribution: Option<bool>,
 }
 
+/// The part of a mod `POST /v1/mods` answers with that a plan uses.
+#[derive(Deserialize)]
+struct ModTitle {
+    id: u64,
+    name: String,
+}
+
 #[derive(Deserialize)]
 struct Named {
     name: String,
@@ -455,6 +462,33 @@ impl ContentProvider for CurseForge {
             })
             .collect())
     }
+
+    async fn project_titles(
+        &self,
+        project_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, String>> {
+        self.key_header()?;
+        let ids = project_ids
+            .iter()
+            .map(|id| numeric_id(id))
+            .collect::<Result<Vec<u64>>>()?;
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        // `POST /v1/mods` with `modIds`: one request for all of them.
+        let list: Vec<ModTitle> = self
+            .post::<Data<Vec<ModTitle>>>(
+                self.url("mods", &[])?,
+                serde_json::json!({ "modIds": ids }),
+            )
+            .await?
+            .data;
+        Ok(list
+            .into_iter()
+            .filter(|m| ids.contains(&m.id))
+            .map(|m| (m.id.to_string(), m.name))
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -468,6 +502,7 @@ mod tests {
     const SEARCH: &str = include_str!("../../tests/fixtures/curseforge/search.json");
     const FILES: &str = include_str!("../../tests/fixtures/curseforge/files.json");
     const CATEGORIES: &str = include_str!("../../tests/fixtures/curseforge/categories.json");
+    const MODS: &str = include_str!("../../tests/fixtures/curseforge/mods.json");
 
     fn cf(server: &MockServer) -> CurseForge {
         CurseForge::new(server.uri(), Some(Secret::new(KEY)))
@@ -556,6 +591,43 @@ mod tests {
         assert!(unavailable(c.version("5000002").await.map(|_| ())));
         assert!(unavailable(c.categories().await.map(|_| ())));
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn project_titles_come_in_one_request() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .and(header("x-api-key", KEY))
+            .and(body_json(json!({ "modIds": [306612, 404] })))
+            .respond_with(ResponseTemplate::new(200).set_body_string(MODS))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = cf(&server);
+        let titles = c
+            .project_titles(&["306612".into(), "404".into()])
+            .await
+            .unwrap();
+        // A mod CurseForge does not know is missing; one that was not asked about is dropped.
+        assert_eq!(
+            titles,
+            std::collections::HashMap::from([("306612".to_string(), "Fabric API".to_string())])
+        );
+        // Nothing to ask: no request. Only decimal ids are sent.
+        assert!(c.project_titles(&[]).await.unwrap().is_empty());
+        assert!(matches!(
+            c.project_titles(&["1,2".into()]).await,
+            Err(Error::UnsafePath(_))
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        // Without a key: unavailable, nothing sent.
+        let none = CurseForge::new(server.uri(), None);
+        assert!(matches!(
+            none.project_titles(&["306612".into()]).await,
+            Err(Error::ContentUnavailable { .. })
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
