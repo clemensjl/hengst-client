@@ -664,6 +664,16 @@ class SettingsScreenTest {
         assertEquals(1, screen.optionList().widgets().size());       // only its own option
     }
 
+    /** A tweak of a game element (M2) is in the HUD group but draws no text of the mod: no style rows. */
+    @Test void a_vanilla_tweak_in_the_hud_group_gets_no_hud_style_rows() {
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(new io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak());
+        open(r, "en_us");
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("scoreboard", model.selected().id());
+        assertEquals(4, screen.optionList().widgets().size());       // scale, offset, numbers, background
+    }
+
     /** An option the running version does not have (for example "hide vanilla effects" on 1.8.9) gets no row. */
     @Test void settings_show_only_options_of_the_running_version() {
         final OptionSpec common = OptionSpec.toggle("common", true);

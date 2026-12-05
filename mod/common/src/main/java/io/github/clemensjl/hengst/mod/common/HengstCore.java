@@ -16,6 +16,8 @@ import io.github.clemensjl.hengst.mod.common.feature.FeatureRegistry;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
 import io.github.clemensjl.hengst.mod.common.hud.CpsCounter;
 import io.github.clemensjl.hengst.mod.common.hud.FrameCounter;
 import io.github.clemensjl.hengst.mod.common.hud.HudContext;
@@ -151,6 +153,9 @@ public final class HengstCore {
     // The HUD of the measured case, built from a profile that exists only in memory; null while no run is attached
     // and for the case "off". While a run is attached it replaces the player's HUD in tick and render.
     private HudRenderer benchHud;
+    // The tweaks of game elements (M2), from the registry; the adapters' hooks ask them.
+    private final ScoreboardTweak scoreboard;
+    private final BossBarTweak bossBar;
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -160,6 +165,8 @@ public final class HengstCore {
         for (Feature f : FeatureCatalog.create()) {
             registry.register(f);
         }
+        scoreboard = (ScoreboardTweak) registry.byId("scoreboard");
+        bossBar = (BossBarTweak) registry.byId("boss_bar");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -761,6 +768,16 @@ public final class HengstCore {
             }
         }
         return false;
+    }
+
+    /** 17 for the adapters' scoreboard hook. */
+    public ScoreboardTweak scoreboardTweak() {
+        return scoreboard;
+    }
+
+    /** 18 for the adapters' boss bar hook. */
+    public BossBarTweak bossBarTweak() {
+        return bossBar;
     }
 
     /**
