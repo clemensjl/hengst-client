@@ -6,6 +6,7 @@ import io.github.clemensjl.hengst.mod.common.config.ProfileStore;
 import io.github.clemensjl.hengst.mod.common.config.Settings;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureRegistry;
+import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import java.io.IOException;
 import java.util.List;
@@ -36,6 +37,7 @@ public final class SettingsModel {
     private final Runnable openHudEditor;
     private final Runnable saveNow;
     private final Consumer<String> warn;
+    private final GameVersion version;
     private final List<Feature> features;
     private Feature selected;
     private boolean dirty;
@@ -64,8 +66,14 @@ public final class SettingsModel {
         this.openHudEditor = openHudEditor;
         this.saveNow = saveNow;
         this.warn = warn;
+        this.version = version;
         this.features = registry.supportedOn(version);
         this.selected = features.isEmpty() ? null : features.get(0);
+    }
+
+    /** The options of this feature that the running game version has. */
+    public List<OptionSpec> options(Feature f) {
+        return f.options(version);
     }
 
     /** Optional: lets the screen report a failed load of settings.json (the store lives in the core). */

@@ -11,6 +11,14 @@ public interface Platform {
     /** A long-lived object; must not allocate per call. */
     InputView input();
 
+    /**
+     * The player's equipment and effects. A long-lived object; must not allocate per call. The default has nothing
+     * (adapters override it from M1b on).
+     */
+    default ItemView items() {
+        return ItemView.NONE;
+    }
+
     /** The config folder inside the game directory. */
     Path configDir();
 

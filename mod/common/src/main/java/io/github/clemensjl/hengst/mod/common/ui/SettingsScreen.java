@@ -222,7 +222,7 @@ public final class SettingsScreen implements UiScreen {
                 }));
                 out.add(colorChoice(id));
             }
-            for (OptionSpec spec : f.options()) {
+            for (OptionSpec spec : model.options(f)) {
                 Widget w = optionWidget(id, spec);
                 if (w != null) {
                     out.add(w);

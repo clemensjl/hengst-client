@@ -40,6 +40,15 @@ public abstract class Feature {
     }
 
     /**
+     * The options the settings show on this game version; the default is {@link #options()}. Override for an option
+     * that exists only on some versions (it stays in {@link #options()}, so its stored value survives a switch of
+     * version).
+     */
+    public List<OptionSpec> options(GameVersion v) {
+        return options();
+    }
+
+    /**
      * A translation key of a short hint the settings show, muted and wrapped, above the options of this feature
      * (for example how to bind its keys); null for none.
      */

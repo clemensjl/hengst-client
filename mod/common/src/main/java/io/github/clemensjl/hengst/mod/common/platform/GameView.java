@@ -1,5 +1,8 @@
 package io.github.clemensjl.hengst.mod.common.platform;
 
+import java.util.Collections;
+import java.util.List;
+
 /** Read-only view of the game state. Call from the client thread only. */
 public interface GameView {
     boolean inWorld();
@@ -56,5 +59,21 @@ public interface GameView {
     /** The JVM's maximum heap in bytes; {@link Long#MAX_VALUE} without a limit. Does not allocate. */
     default long memoryMaxBytes() {
         return Runtime.getRuntime().maxMemory();
+    }
+
+    /**
+     * A counter that the adapter raises at the end of every resource reload (pack selection changed, F3+T, language
+     * change). Read per tick; must not allocate. The default stays 0 (no reload is ever reported).
+     */
+    default long resourcePackGeneration() {
+        return 0;
+    }
+
+    /**
+     * The names of the active resource packs as the game shows them, topmost first, without the game's own default
+     * pack. May allocate: call only after {@link #resourcePackGeneration()} changed.
+     */
+    default List<String> resourcePackNames() {
+        return Collections.emptyList();
     }
 }

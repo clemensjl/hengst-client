@@ -73,7 +73,11 @@ class SettingsScreenTest {
     }
 
     void open(FeatureRegistry reg, String lang) {
-        model = new SettingsModel(reg, GameVersion.V1_8_9, store, settings, () -> active[0],
+        open(reg, lang, GameVersion.V1_8_9);
+    }
+
+    void open(FeatureRegistry reg, String lang, GameVersion version) {
+        model = new SettingsModel(reg, version, store, settings, () -> active[0],
             name -> { settings.setActiveProfile(name); active[0] = store.load(name); },
             () -> changed++, () -> { if (editorFail) throw new IllegalStateException("no editor"); editorOpened++; },
             () -> {
@@ -658,6 +662,30 @@ class SettingsScreenTest {
         screen.mouseClicked(60, 36 + 3 * 20 + 5, 0);                 // zoom: row 3 (row 2 is the Visual header)
         assertEquals("zoom", model.selected().id());
         assertEquals(1, screen.optionList().widgets().size());       // only its own option
+    }
+
+    /** An option the running version does not have (for example "hide vanilla effects" on 1.8.9) gets no row. */
+    @Test void settings_show_only_options_of_the_running_version() {
+        final OptionSpec common = OptionSpec.toggle("common", true);
+        final OptionSpec modernOnly = OptionSpec.toggle("modern_only", true);
+        Feature f = new Feature("effects", 5, FeatureGroup.VISUAL, EnumSet.allOf(GameVersion.class)) {
+            @Override public List<OptionSpec> options() { return Arrays.asList(common, modernOnly); }
+            @Override public List<OptionSpec> options(GameVersion v) {
+                return v == GameVersion.V1_8_9 ? Arrays.asList(common) : options();
+            }
+        };
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(f);
+        open(r, "en_us", GameVersion.V1_8_9);
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("effects", model.selected().id());
+        assertEquals(Arrays.asList(common), model.options(f));
+        assertEquals(1, screen.optionList().widgets().size());
+
+        open(r, "en_us", GameVersion.V26_3);
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals(Arrays.asList(common, modernOnly), model.options(f));
+        assertEquals(2, screen.optionList().widgets().size());
     }
 
     @Test void a_hud_module_in_another_group_gets_the_hud_style_rows() {

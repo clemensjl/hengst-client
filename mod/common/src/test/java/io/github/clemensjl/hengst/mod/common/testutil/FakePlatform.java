@@ -4,6 +4,7 @@ import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
+import io.github.clemensjl.hengst.mod.common.platform.ItemView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
 import java.nio.file.Path;
@@ -44,6 +45,11 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public RuntimeException languageCodeFailure;
     /** If set, {@link #serverAddress()} throws it. */
     public RuntimeException serverAddressFailure;
+    public ItemView items = ItemView.NONE;
+    public long packGeneration;
+    public List<String> packs = new ArrayList<String>();
+    /** How often {@link #resourcePackNames()} was asked. */
+    public int packNameCalls;
 
     public FakePlatform(Path configDir) {
         this.configDir = configDir;
@@ -62,6 +68,22 @@ public final class FakePlatform implements Platform, GameView, InputView {
     @Override
     public InputView input() {
         return this;
+    }
+
+    @Override
+    public ItemView items() {
+        return items;
+    }
+
+    @Override
+    public long resourcePackGeneration() {
+        return packGeneration;
+    }
+
+    @Override
+    public List<String> resourcePackNames() {
+        packNameCalls++;
+        return packs;
     }
 
     @Override

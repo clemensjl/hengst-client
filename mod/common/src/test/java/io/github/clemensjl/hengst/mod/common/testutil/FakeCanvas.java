@@ -47,4 +47,14 @@ public class FakeCanvas implements Canvas {
     public void popTransform() {
         calls.add("pop");
     }
+
+    @Override
+    public void item(Object stack, int x, int y) {
+        calls.add("item " + stack + " " + x + " " + y);
+    }
+
+    @Override
+    public void effectIcon(Object effect, int x, int y) {
+        calls.add("icon " + effect + " " + x + " " + y);
+    }
 }
