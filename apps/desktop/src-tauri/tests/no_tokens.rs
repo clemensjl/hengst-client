@@ -552,6 +552,18 @@ async fn no_dto_or_event_contains_a_token() {
     assert!(preview.contains("Mira_K pack"), "{preview}");
     assert!(!preview.contains("p.mrpack"), "no path: {preview}");
     seen.push(preview);
+    // The Hengst mod: what the build offers and the state of the instance with the fake token.
+    seen.push(
+        serde_json::to_string(&hengst_desktop_lib::companion::offer(&state).unwrap()).unwrap(),
+    );
+    seen.push(
+        serde_json::to_string(
+            &hengst_desktop_lib::companion::status(&state, "9.9".into())
+                .await
+                .unwrap(),
+        )
+        .unwrap(),
+    );
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

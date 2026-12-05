@@ -43,6 +43,8 @@ export interface SpecSetup {
   mojangDelayMs?: number;
   /** Writes extra files into the fresh data folder before the app starts. */
   seed?: (home: string) => void;
+  /** `HENGST_MOCK_COMPANION`: the mock lists 1.21.11 and serves the Hengst mod's jar. */
+  companion?: boolean;
 }
 
 /** The instance the game specs play: version 9.9 of the mock, no loader. */
@@ -167,6 +169,17 @@ function seedProfiles(home: string) {
   );
 }
 
+/**
+ * The companion spec: the Hengst mod manifest of `e2e/fixtures/e2e-companion.json` (1.21.11 with
+ * Fabric, the jar on the mock), which an `e2e` build reads from `<home>/e2e-companion.json`.
+ */
+function seedCompanion(home: string) {
+  copyFileSync(
+    resolve(import.meta.dirname, "../fixtures/e2e-companion.json"),
+    join(home, "e2e-companion.json"),
+  );
+}
+
 /** The `.mrpack` of the pack spec, in the data folder, and the pick file that stands in for the dialog. */
 export const PACK_FILE = "e2e-pack.mrpack";
 export const PACK_NAME = "E2E Pack";
@@ -213,6 +226,7 @@ const SETUPS: Record<string, SpecSetup> = {
   "content.e2e.ts": { scenario: "ok", seed: seedModsInstance },
   "profile.e2e.ts": { scenario: "ok", seed: seedProfiles },
   "pack.e2e.ts": { scenario: "ok", seed: seedPack },
+  "companion.e2e.ts": { scenario: "ok", seed: seedCompanion, companion: true },
   // Signs in E2EPlayer (a Microsoft account, so the token in the game's arguments is a real
   // secret to look for); every Mojang answer waits, so the preparation can be watched and cancelled.
   "play.e2e.ts": { scenario: "ok", mojangDelayMs: 400, seed: seedGame({ devAccount: false }) },
@@ -260,12 +274,17 @@ export interface Mock {
 }
 
 /** Starts `hengst-mock` and waits for its first line `{"url": ...}`. */
-export async function startMock(scenario: string, mojangDelayMs = 0): Promise<Mock> {
+export async function startMock(
+  scenario: string,
+  mojangDelayMs = 0,
+  companion = false,
+): Promise<Mock> {
   const child = spawn(MOCK_EXE, [], {
     env: {
       ...process.env,
       HENGST_MOCK_SCENARIO: scenario,
       HENGST_MOCK_MOJANG_DELAY_MS: String(mojangDelayMs),
+      HENGST_MOCK_COMPANION: companion ? "1" : "0",
     },
     stdio: ["pipe", "pipe", "inherit"],
     windowsHide: true,

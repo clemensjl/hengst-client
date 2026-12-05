@@ -130,11 +130,14 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("limit", limit.to_string());
             (ErrorCode::TooManyDependencies, None)
         }
-        // A hand-placed Hengst jar blocks installing the shipped one: the same message as any
-        // file in the way (L4 may give it its own).
-        Error::ContentFileExists { file } | Error::CompanionManualCopy { file } => {
+        Error::ContentFileExists { file } => {
             put("file", file.clone());
             (ErrorCode::ContentFileExists, None)
+        }
+        // A hand-placed Hengst jar blocks installing the shipped one.
+        Error::CompanionManualCopy { file } => {
+            put("file", file.clone());
+            (ErrorCode::CompanionManualCopy, None)
         }
         Error::ContentNotFound { file } => {
             put("file", file.clone());
@@ -160,8 +163,13 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         Error::ProfileData(_) | Error::BenchInvalid(_) | Error::BenchUnsupported { .. } => {
             (ErrorCode::Internal, None)
         }
-        // The shipped manifest is checked by a test; the app does not offer the mod yet.
-        Error::CompanionData(_) | Error::CompanionUnsupported { .. } => (ErrorCode::Internal, None),
+        // The shipped manifest is checked by a test; a plan that is not the manifest's jar is
+        // refused with it too (no command makes one).
+        Error::CompanionData(_) => (ErrorCode::Internal, None),
+        Error::CompanionUnsupported { game, loader } => {
+            loader_params(&mut put, loader, game);
+            (ErrorCode::CompanionUnsupported, None)
+        }
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
         Error::Json(_) => (ErrorCode::Internal, None),
@@ -971,7 +979,7 @@ mod mapping_tests {
                 Error::CompanionManualCopy {
                     file: "hengst-mod-0.8.0+1.21.11.jar".into(),
                 },
-                ErrorCode::ContentFileExists,
+                ErrorCode::CompanionManualCopy,
                 None,
                 &[("file", "hengst-mod-0.8.0+1.21.11.jar")],
             ),
@@ -1053,7 +1061,7 @@ mod mapping_tests {
                 None,
                 &[],
             ),
-            // The shipped manifest is checked by a test; the app offers the mod from L4 on.
+            // The shipped manifest is checked by a test.
             row(
                 Error::CompanionData("unsupported schema".into()),
                 ErrorCode::Internal,
@@ -1065,9 +1073,13 @@ mod mapping_tests {
                     game: "1.12.2".into(),
                     loader: "forge".into(),
                 },
-                ErrorCode::Internal,
+                ErrorCode::CompanionUnsupported,
                 None,
-                &[],
+                &[
+                    ("game", "1.12.2"),
+                    ("loader", "Forge"),
+                    ("loaderSlug", "forge"),
+                ],
             ),
         ]
     }
@@ -1428,10 +1440,12 @@ mod mapping_tests {
             ErrorCode::ProfileNeedsLoader => "profileNeedsLoader",
             ErrorCode::ProfileNoRange => "profileNoRange",
             ErrorCode::GpuPreference => "gpuPreference",
+            ErrorCode::CompanionManualCopy => "companionManualCopy",
+            ErrorCode::CompanionUnsupported => "companionUnsupported",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 70] = [
+    const ALL_CODES: [ErrorCode; 72] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1502,6 +1516,8 @@ mod mapping_tests {
         ErrorCode::ProfileNeedsLoader,
         ErrorCode::ProfileNoRange,
         ErrorCode::GpuPreference,
+        ErrorCode::CompanionManualCopy,
+        ErrorCode::CompanionUnsupported,
     ];
 
     #[test]

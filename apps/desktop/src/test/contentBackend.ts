@@ -4,6 +4,8 @@
 // their events, and lets a test decide what each command answers.
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CategoryDto } from "@/ipc/bindings/CategoryDto";
+import type { CompanionPlanDto } from "@/ipc/bindings/CompanionPlanDto";
+import type { CompanionStatusDto } from "@/ipc/bindings/CompanionStatusDto";
 import type { ContentEvent } from "@/ipc/bindings/ContentEvent";
 import type { ContentVersionDto } from "@/ipc/bindings/ContentVersionDto";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
@@ -19,9 +21,9 @@ import type { ProfilesDto } from "@/ipc/bindings/ProfilesDto";
 import type { ProjectHitDto } from "@/ipc/bindings/ProjectHitDto";
 import type { SearchResultDto } from "@/ipc/bindings/SearchResultDto";
 import type { UpdateCandidateDto } from "@/ipc/bindings/UpdateCandidateDto";
-import { instance } from "./instancesBackend";
+import { companionPlanFor, instance } from "./instancesBackend";
 
-export { deferred, err, instance } from "./instancesBackend";
+export { companionPlanFor, deferred, err, instance } from "./instancesBackend";
 
 export const fabric = (id: string, extra: Partial<InstanceDto> = {}): InstanceDto =>
   instance(id, {
@@ -187,6 +189,10 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
     /** Held until resolved: `profile_plan` answers only then. */
     planGate: null as Promise<void> | null,
     recordFails: null as ErrorDto | null,
+    /** What `companion_status` answers: unsupported unless a test says otherwise. */
+    companionStatus: (_instance: string): CompanionStatusDto => ({ kind: "unsupported" }),
+    /** What `companion_plan` answers; a thrown `ErrorDto` is a refusal. */
+    companionPlan: (instance: string): CompanionPlanDto => companionPlanFor(instance),
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
     install: (n = installs.length - 1) => installs[n],
@@ -260,6 +266,10 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
       case "profile_record":
         if (b.recordFails) throw b.recordFails;
         return;
+      case "companion_status":
+        return b.companionStatus(args.instance as string);
+      case "companion_plan":
+        return b.companionPlan(args.instance as string);
       default:
         return;
     }

@@ -797,6 +797,12 @@ impl ContentService {
         Some(entry)
     }
 
+    /// A stored plan as it is, for tests that tamper with one.
+    #[cfg(test)]
+    pub(crate) fn peek_plan_for_tests(&self, id: &str) -> Option<InstallPlan> {
+        self.lock().plans.get(id).map(|(p, _)| p.clone())
+    }
+
     /// The plan with this id was installed successfully in this run.
     pub(crate) fn plan_installed(&self, plan_id: &str) -> bool {
         self.lock().installed_plans.contains(plan_id)
@@ -848,19 +854,21 @@ pub async fn install(
     let (op, cancel, guard) = state.content.register(ContentOp::Mods).ok_or_else(busy)?;
     let (out, _forwarder) = OpOut::new(sink);
     out.progress(ContentEvent::Started { op });
-    let (paths, trasher, events, svc) = (
+    let (paths, trasher, events, svc, source) = (
         state.paths.clone(),
         state.trasher.clone(),
         state.events.clone(),
         state.content.clone(),
+        state.companion.clone(),
     );
     tokio::spawn(async move {
         let end = EndGuard(out.clone());
         let trash = move |p: &Path| trasher(p);
-        let result = core_install::install(
+        // A plan of the Hengst mod's jar goes through the companion's checks (`companion.rs`).
+        let result = crate::companion::install(
+            &source,
             &paths,
             &plan,
-            &http_client(),
             &trash,
             progress_sink(out.clone()),
             &cancel,

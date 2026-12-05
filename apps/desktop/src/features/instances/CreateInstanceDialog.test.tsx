@@ -641,3 +641,171 @@ describe("performance profile", () => {
     expect(dialog().textContent).toContain("Leistungs-Mods brauchen einen Loader.");
   });
 });
+
+describe("Hengst mod", () => {
+  const PAIRS = {
+    version: "0.1.0",
+    pairs: [
+      { game: "1.8.9", loader: "legacy-fabric" as const },
+      { game: "1.21.11", loader: "fabric" as const },
+    ],
+  };
+  const withMod = (b: ReturnType<typeof instancesBackend>) => {
+    b.companionOffer = PAIRS;
+  };
+  const modSwitch = () =>
+    within(dialog()).getByRole("switch", { name: "Install the Hengst mod" }) as HTMLElement;
+  const described = (el: HTMLElement) =>
+    (el.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+  const primary = createButton;
+  const plain = (s: string) => s.replace(/[⁦-⁩]/g, "");
+  const profileRadio = (name: string) =>
+    within(within(dialog()).getByRole("radiogroup", { name: "Performance profile" })).getByRole(
+      "radio",
+      { name },
+    );
+  const finish = (backend: ReturnType<typeof instancesBackend>, i: number) =>
+    act(() => {
+      backend.installs[i].onmessage?.({ event: "started", data: { op: i + 1 } });
+      backend.installs[i].onmessage?.({ event: "installed", data: { files: [] } });
+    });
+
+  it("a build without the mod shows no field", async () => {
+    await setup();
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    expect(within(dialog()).queryByRole("switch", { name: "Install the Hengst mod" })).toBeNull();
+    expect(dialog().textContent).not.toContain("Hengst");
+  });
+
+  it("is on for a supported pair; elsewhere off and disabled, with the reason", async () => {
+    await setup(undefined, withMod);
+    await versionsLoaded();
+    // No loader: needs Fabric or Legacy Fabric.
+    await waitFor(() => expect(modSwitch().getAttribute("aria-checked")).toBe("false"));
+    expect(modSwitch().hasAttribute("data-disabled")).toBe(true);
+    expect(described(modSwitch())).toContain("Needs Fabric or Legacy Fabric.");
+    await chooseLoader("Quilt");
+    expect(described(modSwitch())).toContain("Needs Fabric or Legacy Fabric.");
+    // Fabric on 1.21.11: preselected, with the help line.
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(modSwitch().getAttribute("aria-checked")).toBe("true"));
+    expect(modSwitch().hasAttribute("data-disabled")).toBe(false);
+    expect(described(modSwitch())).toContain("HUD and comfort features in the game.");
+    // Fabric on another version: the versions it exists for.
+    await chooseVersion("1.20.1");
+    await waitFor(() => expect(modSwitch().getAttribute("aria-checked")).toBe("false"));
+    expect(modSwitch().hasAttribute("data-disabled")).toBe(true);
+    expect(plain(described(modSwitch()))).toContain(
+      "The Hengst mod is available for 1.8.9 (Legacy Fabric) and 1.21.11 (Fabric).",
+    );
+  });
+
+  it("turned off, Vanilla creates and closes without the mod", async () => {
+    const backend = await setup(undefined, withMod);
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(modSwitch().getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(modSwitch());
+    await waitFor(() => expect(modSwitch().getAttribute("aria-checked")).toBe("false"));
+    fireEvent.click(profileRadio("Vanilla"));
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(backend.count("companion_plan")).toBe(0);
+  });
+
+  it("profile and Hengst mod install in one progress, the mod planned after the profile", async () => {
+    const backend = await setup(undefined, withMod);
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    await within(dialog()).findByText("Sodium");
+    expect(dialog().textContent).toContain("The Hengst mod is installed after it.");
+    await waitFor(() => expect(primary().textContent).toBe("Install profile and Hengst mod"));
+    expect(backend.count("companion_plan")).toBe(0);
+    fireEvent.click(primary());
+    fireEvent.click(primary());
+    await waitFor(() => expect(backend.count("content_install")).toBe(1));
+    finish(backend, 0);
+    // The profile is in: recorded, then the mod is planned and installed plan by plan.
+    await waitFor(() => expect(backend.count("profile_record")).toBe(1));
+    await waitFor(() => expect(backend.count("content_install")).toBe(2));
+    expect(backend.of("companion_plan")).toEqual([{ instance: "1.21.11-fabric" }]);
+    expect(primary().textContent).toBe("Installing…");
+    finish(backend, 1);
+    await waitFor(() => expect(backend.count("content_install")).toBe(3));
+    finish(backend, 2);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(backend.of("content_install").map((a) => a.planId)).toEqual([
+      "plan-maxFps",
+      "plan-modrinth",
+      "plan-companion",
+    ]);
+    expect(toast).toHaveBeenCalledWith("⁨1.21.11 Fabric⁩ created");
+  });
+
+  it("with Vanilla the step shows the mod's plan", async () => {
+    const backend = await setup(undefined, withMod);
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    fireEvent.click(profileRadio("Vanilla"));
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    expect(
+      await within(dialog()).findByRole("heading", {
+        name: (n) => plain(n) === "Hengst mod for 1.21.11 Fabric",
+      }),
+    ).toBeTruthy();
+    expect(await within(dialog()).findByText("Hengst")).toBeTruthy();
+    expect(within(dialog()).getByText("Fabric API")).toBeTruthy();
+    expect(primary().textContent).toBe("Install Hengst mod");
+    expect(backend.count("profile_plan")).toBe(0);
+    fireEvent.click(primary());
+    await waitFor(() => expect(backend.count("content_install")).toBe(1));
+    finish(backend, 0);
+    await waitFor(() => expect(backend.count("content_install")).toBe(2));
+    finish(backend, 1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(backend.count("profile_record")).toBe(0);
+    expect(backend.count("companion_plan")).toBe(1);
+  });
+
+  it("a failed Hengst mod keeps the instance; Try again plans only the mod again", async () => {
+    const backend = await setup(undefined, withMod);
+    await versionsLoaded();
+    await chooseLoader("Fabric");
+    await waitFor(() => expect(loaderVersionTrigger().textContent).toContain("0.17.3"));
+    fireEvent.click(primary());
+    await within(dialog()).findByText("Sodium");
+    fireEvent.click(primary());
+    await waitFor(() => expect(backend.count("content_install")).toBe(1));
+    finish(backend, 0);
+    await waitFor(() => expect(backend.count("content_install")).toBe(2));
+    act(() =>
+      backend.installs[1].onmessage?.({ event: "failed", data: { error: err("offline") } }),
+    );
+    expect(
+      await within(dialog()).findByText("Instance created, Hengst mod not installed."),
+    ).toBeTruthy();
+    expect(backend.list.map((i) => i.id)).toContain("1.21.11-fabric");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(backend.count("companion_plan")).toBe(2));
+    expect(backend.count("profile_plan")).toBe(1);
+    await waitFor(() => expect(primary().textContent).toBe("Install Hengst mod"));
+    expect(primary().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("German texts", async () => {
+    initI18n("de", "de-AT");
+    await setup(undefined, withMod);
+    expect(
+      await within(dialog()).findByRole("switch", { name: "Hengst-Mod installieren" }),
+    ).toBeTruthy();
+    expect(dialog().textContent).toContain("Braucht Fabric oder Legacy Fabric.");
+  });
+});

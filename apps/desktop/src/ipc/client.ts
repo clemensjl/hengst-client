@@ -2,6 +2,9 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AccountsDto } from "./bindings/AccountsDto";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { CategoryDto } from "./bindings/CategoryDto";
+import type { CompanionOfferDto } from "./bindings/CompanionOfferDto";
+import type { CompanionPlanDto } from "./bindings/CompanionPlanDto";
+import type { CompanionStatusDto } from "./bindings/CompanionStatusDto";
 import type { ContentEvent } from "./bindings/ContentEvent";
 import type { ContentQueryDto } from "./bindings/ContentQueryDto";
 import type { ContentVersionDto } from "./bindings/ContentVersionDto";
@@ -344,4 +347,15 @@ export const api = {
   /** Keeps the profile as applied once all its plans were installed in this run. Works once. */
   profileRecord: (profilePlanId: string): Promise<void> =>
     guard(invoke<void>("profile_record", { profilePlanId })),
+  /** The game versions and loaders this build has the Hengst mod for (none until its release). */
+  companionOffer: (): Promise<CompanionOfferDto> =>
+    guard(invoke<CompanionOfferDto>("companion_offer")),
+  companionStatus: (instance: string): Promise<CompanionStatusDto> =>
+    guard(invoke<CompanionStatusDto>("companion_status", { instance })),
+  /**
+   * Plans adding the Hengst mod without installing anything: install each `plans[i].planId` in
+   * order with `contentInstall`.
+   */
+  companionPlan: (instance: string): Promise<CompanionPlanDto> =>
+    guard(invoke<CompanionPlanDto>("companion_plan", { instance })),
 };

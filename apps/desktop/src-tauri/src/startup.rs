@@ -525,6 +525,22 @@ fn e2e_catalog(paths: &Paths) -> Option<std::sync::Arc<hengst_core::perf::profil
     }
 }
 
+/// The Hengst mod of an `e2e` run: the manifest of `<root>/e2e-companion.json` if the harness put
+/// one there (the mock's jar), downloaded from the mock at `base`; else the built-in one.
+#[cfg(feature = "e2e")]
+fn e2e_companion(paths: &Paths, base: &str) -> crate::companion::CompanionSource {
+    let test = std::fs::read_to_string(paths.root().join("e2e-companion.json"))
+        .ok()
+        .and_then(|text| hengst_core::companion::Manifest::from_json(&text).ok())
+        .map(|m| {
+            (
+                std::sync::Arc::new(m),
+                hengst_testkit::companion::prefix(base),
+            )
+        });
+    crate::companion::CompanionSource { test }
+}
+
 pub fn run() {
     let args = StartupArgs::from_env();
     let paths = Paths::new(args.home.clone().unwrap_or_else(Paths::default_root));
@@ -547,6 +563,7 @@ pub fn run() {
             hengst_testkit::modrinth::content_endpoints(&base),
             hengst_core::content::curseforge::curseforge_key(),
         ));
+        state.companion = e2e_companion(&paths, &base);
     }
     let theme = state.settings.get().theme;
     let mut context = tauri::generate_context!();
@@ -600,6 +617,19 @@ mod tests {
         let catalog = hengst_core::perf::profiles::Catalog::from_json(text).expect("fixture");
         assert!(text.contains(hengst_testkit::modrinth::MOD_PROJECT));
         drop(catalog);
+    }
+
+    /// The mod manifest the companion e2e spec copies into the data folder is the test kit's:
+    /// the mock serves exactly the jar it names, with that size and hash.
+    #[test]
+    fn e2e_companion_fixture_is_the_kits_manifest() {
+        let text = include_str!("../../e2e/fixtures/e2e-companion.json");
+        let fixture = hengst_core::companion::Manifest::from_json(text).expect("fixture");
+        let kit = hengst_core::companion::Manifest::from_json(
+            &hengst_testkit::companion::manifest_json(),
+        )
+        .unwrap();
+        assert_eq!(fixture, kit);
     }
 
     fn parse(args: &[&str]) -> StartupArgs {

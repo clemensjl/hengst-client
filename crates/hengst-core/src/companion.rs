@@ -481,6 +481,42 @@ pub(crate) async fn install_from(
     Ok(added)
 }
 
+/// The test seam of the desktop app's tests and its `e2e` build: `plan` and `install` by
+/// `manifest` (from `Manifest::from_json`, so checked like the shipped one) with the jar
+/// downloaded from `prefix` (the mock). No shipped binary turns the feature on.
+#[cfg(feature = "e2e")]
+pub mod e2e {
+    use super::*;
+
+    pub async fn plan(
+        paths: &Paths,
+        id: &str,
+        manifest: &Manifest,
+        modrinth: &Modrinth,
+        prefix: &str,
+    ) -> Result<CompanionPlan> {
+        plan_from(paths, id, manifest, modrinth, prefix).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn install(
+        paths: &Paths,
+        plan: &CompanionPlan,
+        manifest: &Manifest,
+        client: &reqwest::Client,
+        trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+        progress: ProgressSink,
+        cancel: &CancelFlag,
+        now: u64,
+        prefix: &str,
+    ) -> Result<Vec<BookEntry>> {
+        install_from(
+            paths, plan, manifest, client, trash, progress, cancel, now, prefix,
+        )
+        .await
+    }
+}
+
 /// Removes the companion jar of instance `id` through `content::install::remove` (to `trash`,
 /// the Recycle Bin in the app) and drops its book entry. The API mod stays. Without a companion
 /// entry: `ContentNotFound`.

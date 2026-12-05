@@ -27,6 +27,7 @@ pub mod accounts;
 #[cfg(test)]
 mod acl_tests;
 pub mod commands;
+pub mod companion;
 pub mod content;
 pub mod dto;
 #[cfg(feature = "e2e")]

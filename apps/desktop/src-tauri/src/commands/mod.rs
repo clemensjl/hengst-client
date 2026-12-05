@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod app;
+pub mod companion;
 pub mod content;
 pub mod instances;
 pub mod log;
