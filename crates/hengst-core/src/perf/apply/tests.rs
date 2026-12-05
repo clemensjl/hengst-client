@@ -669,11 +669,90 @@ async fn installed_project_is_skipped_not_replaced() {
         .map(|f| f.version.project_id.as_str())
         .collect();
     assert_eq!(ids, ["SCALABL1"]);
-    // Their versions were not even looked up.
+    // Their version lists were not even looked up; the installed versions are asked by id only,
+    // for their dependencies (the mock does not know them: nothing to walk).
     let asked = requested(&e.server).await;
     assert!(!asked
         .iter()
-        .any(|p| p.contains("LITHIUM1") || p.contains("SODIUM01")));
+        .any(|p| p.starts_with("/v2/project/LITHIUM1") || p.contains("SODIUM01")));
+    assert!(
+        asked.iter().any(|p| p == "/v2/version/LITHIUM1-v"),
+        "{asked:?}"
+    );
+}
+
+/// The fixture's More Culling version (requires Fabric API) served by id, as the book records it.
+async fn serve_installed_more_culling(e: &Env) {
+    let text = VERSIONS.replace("{{BASE}}", &e.server.uri());
+    let map: serde_json::Value = serde_json::from_str(&text).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/v2/version/MORv0001"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(map["MORECUL1"][0].clone()))
+        .mount(&e.server)
+        .await;
+}
+
+#[tokio::test]
+async fn reapplying_plans_a_missing_dependency_of_an_installed_slot() {
+    // An install that stopped midway: More Culling is in the book, its Fabric API is not.
+    let mut v = catalog_json();
+    v["ranges"][0]["profiles"]["balanced"] = json!([["moreculling"], ["lithium"]]);
+    let catalog = Catalog::from_json(&v.to_string()).unwrap();
+    let e = Env::fabric().await;
+    e.serve(&[], &[]).await;
+    serve_installed_more_culling(&e).await;
+    let mut more = entry("MORECUL1", "More Culling", "moreculling-old.jar");
+    more.version_id = "MORv0001".into();
+    e.put_book(vec![more]);
+    let r = e.resolve(&catalog, ProfileId::Balanced).await.unwrap();
+    assert_eq!(
+        r.skipped,
+        [skipped(
+            "moreculling",
+            "More Culling",
+            SkipReason::Installed
+        )]
+    );
+    // The missing dependency is planned; the installed file is not planned again.
+    assert_eq!(r.plans.len(), 1);
+    assert_eq!(
+        files(&r.plans[0]),
+        [
+            ("LITHIUM1", "Lithium", true),
+            ("FABRICAP", "Fabric API 0.140", false)
+        ]
+    );
+    // The installed version is asked by the id the book records; its version list is not.
+    let asked = requested(&e.server).await;
+    assert!(
+        asked.iter().any(|p| p == "/v2/version/MORv0001"),
+        "{asked:?}"
+    );
+    assert!(
+        !asked.iter().any(|p| p == "/v2/project/MORECUL1/version"),
+        "{asked:?}"
+    );
+
+    // Only installed slots, one dependency missing: a plan with just that dependency.
+    let mut v = catalog_json();
+    v["ranges"][0]["profiles"]["balanced"] = json!([["moreculling"]]);
+    let catalog = Catalog::from_json(&v.to_string()).unwrap();
+    let r = e.resolve(&catalog, ProfileId::Balanced).await.unwrap();
+    assert_eq!(r.plans.len(), 1);
+    assert_eq!(
+        files(&r.plans[0]),
+        [("FABRICAP", "Fabric API 0.140", false)]
+    );
+
+    // Nothing missing: no plan.
+    let mut more = entry("MORECUL1", "More Culling", "moreculling-old.jar");
+    more.version_id = "MORv0001".into();
+    e.put_book(vec![
+        more,
+        entry("FABRICAP", "Fabric API", "fabric-api.jar"),
+    ]);
+    let r = e.resolve(&catalog, ProfileId::Balanced).await.unwrap();
+    assert!(r.plans.is_empty(), "{:?}", r.plans);
 }
 
 #[tokio::test]

@@ -1138,6 +1138,103 @@ async fn plan_many_refuses_an_answer_for_another_project() {
     );
 }
 
+#[tokio::test]
+async fn installed_projects_get_their_missing_dependencies_planned() {
+    let s = Setup::new().await;
+    let bin = Bin::new(&s);
+    // `x` installed with `api`; then `api` is gone from the book and from `mods/` (an install
+    // that stopped midway leaves the same state).
+    let api = s.ver("api", vec![]);
+    let x = s.ver("x", vec![req("api")]);
+    s.serve_all(&["api.jar", "x.jar"]).await;
+    let fake = Fake::new(vec![api.clone(), x.clone()]);
+    s.put(&fake, x.clone(), &bin).await.unwrap();
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries.retain(|e| e.project_id != "api");
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    std::fs::remove_file(s.mods().join("api.jar")).unwrap();
+    let book_before = s.book_bytes();
+
+    let fake = Fake::new(vec![api.clone(), x.clone()]);
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    // Only the missing dependency; the installed file is neither planned nor touched.
+    let files: Vec<(&str, bool)> = plan
+        .files
+        .iter()
+        .map(|f| (f.version.project_id.as_str(), f.explicit))
+        .collect();
+    assert_eq!(files, [("api", false)]);
+    assert_eq!(
+        fake.calls(),
+        [format!("version:{}", x.id), "versions:api".into()]
+    );
+    assert_eq!(s.book_bytes(), book_before);
+    assert_eq!(s.mod_names(), ["x.jar"]);
+
+    // A project that is not in the book is not looked up.
+    let fake = Fake::new(vec![api.clone()]);
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["nope".into()])
+        .await
+        .unwrap();
+    assert!(plan.files.is_empty() && fake.calls().is_empty());
+
+    // A recorded version the platform no longer serves has nothing to walk.
+    let fake = Fake::new(vec![api.clone()]);
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    assert!(plan.files.is_empty());
+
+    // An answer for another project is not walked.
+    let mut liar = s.ver("evil", vec![req("api")]);
+    liar.id = x.id.clone();
+    let fake = Fake::new(vec![api.clone(), liar]);
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    assert!(plan.files.is_empty());
+    assert_eq!(fake.calls(), [format!("version:{}", x.id)]);
+}
+
+#[tokio::test]
+async fn installed_lookups_count_against_the_request_budget() {
+    let s = Setup::new().await;
+    // 128 projects in the book: one lookup each would exceed the budget with the roots' requests.
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    let kept: Vec<String> = (0..MAX_PLAN_REQUESTS).map(|i| format!("k{i}")).collect();
+    for k in &kept {
+        let v = s.ver(k, vec![]);
+        b.entries.push(BookEntry {
+            provider: Provider::Modrinth,
+            project_id: k.clone(),
+            version_id: v.id.clone(),
+            title: k.clone(),
+            file_name: format!("{k}.jar"),
+            sha1: None,
+            sha512: None,
+            enabled: true,
+            explicit: true,
+            installed_at: 1,
+            requires: Vec::new(),
+            published: None,
+        });
+    }
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    let fake = Fake::new(kept.iter().map(|k| s.ver(k, vec![])).collect());
+    let roots = vec![(s.ver("a", vec![req("dep")]), "A".to_string())];
+    let err = plan_with_installed(&s.paths, &s.id, &fake, roots, kept)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(
+        fake.calls().len() <= MAX_PLAN_REQUESTS,
+        "{}",
+        fake.calls().len()
+    );
+}
+
 // Security review of tasks 1-3
 
 #[tokio::test]

@@ -110,6 +110,33 @@ pub async fn plan_many<P: ContentProvider>(
     provider: &P,
     roots: Vec<(ContentVersion, String)>,
 ) -> Result<InstallPlan> {
+    plan_with_installed(paths, id, provider, roots, Vec::new()).await
+}
+
+/// What the walk does with a version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// Planned as a chosen project.
+    Chosen,
+    /// Planned as a required dependency.
+    Dependency,
+    /// Installed already: only its required dependencies are walked; it is not planned.
+    Installed,
+}
+
+/// `plan_many` that also plans the missing required dependencies of `installed`, projects the
+/// book records for this provider (re-applying a profile after an install that stopped midway).
+/// The version the book records is looked up by its id (one request each, inside the request
+/// budget) and its required dependencies are walked like those of a root; the installed file is
+/// not planned, not checked and not touched. A project not in the book, a recorded version the
+/// platform no longer serves (404 or no file), and an answer for another project add nothing.
+pub async fn plan_with_installed<P: ContentProvider>(
+    paths: &Paths,
+    id: &str,
+    provider: &P,
+    roots: Vec<(ContentVersion, String)>,
+    installed_projects: Vec<String>,
+) -> Result<InstallPlan> {
     let instance = load(paths, id)?;
     let loader = instance
         .config
@@ -147,7 +174,7 @@ pub async fn plan_many<P: ContentProvider>(
     for (v, title) in roots {
         // The same project twice is planned once.
         if visited.insert(v.project_id.clone()) {
-            queue.push_back((v, title, true));
+            queue.push_back((v, title, Walk::Chosen));
         }
     }
     // Dependencies named by version only: version id -> project, so each is looked up once.
@@ -162,13 +189,37 @@ pub async fn plan_many<P: ContentProvider>(
             Ok(())
         }
     };
+    for project in installed_projects {
+        let Some(entry) = installed(&project) else {
+            continue;
+        };
+        if !visited.insert(project) {
+            continue;
+        }
+        spend(&mut requests)?;
+        let v = match provider.version(&entry.version_id).await {
+            Err(Error::Status { status: 404, .. }) | Err(Error::NoCompatibleVersion { .. }) => {
+                continue
+            }
+            other => other?,
+        };
+        // An answer for another project is never walked in its place.
+        if entry.same_project(v.provider, &v.project_id) {
+            queue.push_back((v, entry.title.clone(), Walk::Installed));
+        }
+    }
     let mut files: Vec<PlannedFile> = Vec::new();
-    while let Some((v, name, explicit)) = queue.pop_front() {
-        check_file(&v, &name)?;
+    while let Some((v, name, walk)) = queue.pop_front() {
+        if walk != Walk::Installed {
+            check_file(&v, &name)?;
+        }
         let mut requires = Vec::new();
         for dep in &v.dependencies {
             match dep.kind {
                 DependencyKind::Optional | DependencyKind::Embedded => {}
+                // An installed file was checked when it was installed; only what it requires is
+                // looked at.
+                DependencyKind::Incompatible if walk == Walk::Installed => {}
                 DependencyKind::Incompatible => {
                     let Some(project) = &dep.project_id else {
                         continue;
@@ -226,14 +277,17 @@ pub async fn plan_many<P: ContentProvider>(
                         project: project.clone(),
                     })?;
                     let dep_title = resolved.name.clone();
-                    queue.push_back((resolved, dep_title, false));
+                    queue.push_back((resolved, dep_title, Walk::Dependency));
                 }
             }
+        }
+        if walk == Walk::Installed {
+            continue;
         }
         files.push(PlannedFile {
             version: v,
             title: name,
-            explicit,
+            explicit: walk == Walk::Chosen,
             requires,
         });
         if files.len() + queue.len() > MAX_PLAN_FILES {

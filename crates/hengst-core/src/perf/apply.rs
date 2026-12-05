@@ -10,7 +10,7 @@
 
 use super::profiles::{Catalog, ProfileId};
 use crate::content::book::{self, BookEntry, Origin};
-use crate::content::install::{plan_many, refuse_running, InstallPlan};
+use crate::content::install::{plan_with_installed, refuse_running, InstallPlan};
 use crate::content::{ContentProvider, ContentVersion, Provider, VersionType};
 use crate::instances::{load, update, Instance};
 use crate::loaders::LoaderKind;
@@ -85,7 +85,9 @@ pub struct ProfileResolution {
 /// an alpha, only when it has no fitting release, named in `prereleases`), else, only when a
 /// `curseforge` client is given (that is, a key is set) and the candidate has a CurseForge id, the
 /// first with a CurseForge file. A slot whose candidate is in the book already is `Installed`
-/// without a request; a chosen project that conflicts with the book, an earlier slot or an enabled
+/// without a version list request; the version the book records is looked up by id so that its
+/// missing required dependencies are planned (`plan_with_installed`), the installed file itself
+/// stays as it is. A chosen project that conflicts with the book, an earlier slot or an enabled
 /// file added by hand is `Conflict`. Nothing is downloaded or written. Refused while the instance
 /// runs. Vanilla plans nothing (with or without a loader).
 pub async fn resolve<M: ContentProvider, C: ContentProvider>(
@@ -154,6 +156,9 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
     let mut modrinth_roots: Vec<(ContentVersion, String)> = Vec::new();
     // With the catalogue key, to compare against the Modrinth plan.
     let mut curseforge_roots: Vec<(&str, ContentVersion, String)> = Vec::new();
+    // Projects of installed slots, per platform, whose missing dependencies are planned.
+    let mut modrinth_installed: Vec<String> = Vec::new();
+    let mut curseforge_installed: Vec<String> = Vec::new();
     let mut skipped = Vec::new();
     let mut prereleases = Vec::new();
     for slot in slots {
@@ -163,8 +168,16 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
             title,
             reason,
         };
-        if let Some(key) = slot.iter().find(|k| in_book(k).is_some()) {
+        if let Some((key, e)) = slot.iter().find_map(|k| in_book(k).map(|e| (k, e))) {
             skipped.push(skip(title(key), SkipReason::Installed));
+            // Its required dependencies are still planned when missing: an install that stopped
+            // midway can leave one out.
+            match e.provider {
+                Provider::Modrinth => modrinth_installed.push(e.project_id.clone()),
+                Provider::CurseForge => curseforge_installed.push(e.project_id.clone()),
+                // `in_book` matches Modrinth and CurseForge entries only.
+                Provider::Pack => {}
+            }
             continue;
         }
         // An earlier slot chose this project already: it is planned once, from one platform.
@@ -195,7 +208,7 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
                 version_type: version.version_type,
             });
         }
-        // `pick` asks only these two; `plan_many` refuses a version of another provider anyway.
+        // `pick` asks only these two; the plan refuses a version of another provider anyway.
         if version.provider == Provider::CurseForge {
             curseforge_roots.push((key, *version, title(key)));
         } else {
@@ -203,23 +216,33 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
         }
     }
 
+    // A plan that adds nothing (every installed slot has its dependencies) is left out.
     let mut plans = Vec::new();
-    if !modrinth_roots.is_empty() {
-        let plan = plan_many(paths, id, modrinth, modrinth_roots).await?;
+    if !modrinth_roots.is_empty() || !modrinth_installed.is_empty() {
+        let plan =
+            plan_with_installed(paths, id, modrinth, modrinth_roots, modrinth_installed).await?;
         // A CurseForge slot whose project the Modrinth plan brings in (as a dependency) is not
         // planned a second time from the other platform.
         curseforge_roots.retain(|(key, _, _)| {
             let on_modrinth = catalog.project(key).and_then(|p| p.modrinth.as_deref());
             !on_modrinth.is_some_and(|m| plan.files.iter().any(|f| f.version.project_id == m))
         });
-        plans.push(plan);
+        if !plan.files.is_empty() {
+            plans.push(plan);
+        }
     }
-    if let (Some(cf), false) = (curseforge, curseforge_roots.is_empty()) {
+    if let (Some(cf), false) = (
+        curseforge,
+        curseforge_roots.is_empty() && curseforge_installed.is_empty(),
+    ) {
         let roots = curseforge_roots
             .into_iter()
             .map(|(_, v, t)| (v, t))
             .collect();
-        plans.push(plan_many(paths, id, cf, roots).await?);
+        let plan = plan_with_installed(paths, id, cf, roots, curseforge_installed).await?;
+        if !plan.files.is_empty() {
+            plans.push(plan);
+        }
     }
     Ok(ProfileResolution {
         plans,
