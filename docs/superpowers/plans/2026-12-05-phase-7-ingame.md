@@ -476,7 +476,9 @@ Läuft erst, wenn M8 gemergt ist und der Inhaber den Workflow ausgelöst hat (de
 
 **Schritte:**
 - [ ] Release-Dateien herunterladen (öffentlich, lesend), `SHA512SUMS` prüfen, lokal `buildAll` auf dem Tag-Commit und vergleichen.
+- [ ] Release-Regel: die drei SHA-512 aus der Zusammenfassung des Laufs mit dem lokalen, reproduzierbaren `buildAll` desselben Commits vergleichen. `sha512sum -c` im Release-Job belegt nur die unversehrte Übertragung (Jars und Summen aus demselben Build-Job). Bei jeder Abweichung wird nichts übernommen und der Inhaber informiert.
 - [ ] `data/companion-mod.json` aus der `companion-mod.json` des Releases übernehmen; `shipped_manifest_parses_and_validates` grün.
+- [ ] In den Release-Notizen des Berichts als bekannte Grenzen nennen: Gradle-Abhängigkeiten ohne `verification-metadata.xml` (offene Härtung), JDK und Rust-Toolchain nicht auf eine Patch-Version festgelegt.
 - [ ] Vorabversions-Markierung des Releases bleibt beim Inhaber (eine Zeile im Bericht, kein Agent ändert das Release).
 - [ ] Fensterblock W5.
 
@@ -547,6 +549,8 @@ Gemeinsame Dateien beider Ströme: `docs/begleitmod-spec.md` (Mod-Strom schreibt
 ## Handgriff des Inhabers (einziger)
 
 Nach dem Merge von M8: auf GitHub unter „Actions“ den Workflow „mod-release“ öffnen, „Run workflow“ wählen, Branch `main` lassen, bei „version“ `0.9.0` eintragen (muss `mod_version` in `mod/gradle.properties` gleichen) und starten. Das veröffentlicht die drei Jars als Vorabversion unter dem Tag `mod-v0.9.0`; das ist der unwiderrufliche Schritt (öffentliche Dateien, auf die künftige Launcher zeigen). Danach übernimmt ein Agent L8. Die Markierung „Vorabversion“ nimmt der Inhaber nach W5 zurück, wenn er will.
+
+**Was der Workflow belegt und was nicht.** Die Prüfung `sha512sum -c` im Release-Job belegt nur, dass das Artefakt unversehrt angekommen ist: Jars und Prüfsummen stammen aus demselben Build-Job. Deshalb gilt die Release-Regel: Bevor die Werte aus der Zusammenfassung des Laufs in `data/companion-mod.json` übernommen werden (L8), werden die drei SHA-512 mit einem lokalen, reproduzierbaren `buildAll` desselben Commits verglichen; bei jeder Abweichung wird nichts übernommen. Bekannte Grenzen: Gradle-Abhängigkeiten (Loom, Mappings, Bibliotheken) werden ohne Gradle-Abhängigkeitsprüfung geholt (`verification-metadata.xml` ist noch nicht eingerichtet; offene Härtung). JDK (`java-version: '25'`) und Rust-Toolchain (`stable`) sind nicht auf eine Patch-Version festgelegt. Festgelegt sind die Aktionen (volle Commit-SHA) und die Gradle-Distribution (`distributionSha256Sum` im Wrapper).
 
 ---
 
