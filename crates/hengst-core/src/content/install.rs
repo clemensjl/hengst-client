@@ -159,7 +159,8 @@ pub async fn plan_with_installed<P: ContentProvider>(
             .find(|e| e.same_project(platform, project))
     };
     // A file of this name is there already: in the book under any platform, or in `mods/` (added
-    // by hand, also switched off). A linked `mods` is refused by `install`, not here.
+    // by hand, also switched off). A linked `mods` is refused by `install`, not here. Called with
+    // names that passed `safe_file_name` only.
     let mods = book::mods_dir(&instance.dir).ok().flatten();
     let present = |name: &str| {
         book.entries.iter().any(|e| e.names(name))
@@ -297,7 +298,11 @@ pub async fn plan_with_installed<P: ContentProvider>(
                     })?;
                     // What an installed file requires can be there from the other platform (another
                     // project id) or added by hand: the same file name is not planned a second time.
-                    if walk == Walk::Installed && present(&resolved.file.file_name) {
+                    // Only a safe name is looked up; an unsafe one is queued and `check_file`
+                    // refuses it (`UnsafePath`), so no path outside `mods/` is ever touched.
+                    if walk == Walk::Installed
+                        && safe_file_name(&resolved.file.file_name).is_ok_and(|n| present(&n))
+                    {
                         continue;
                     }
                     let dep_title = resolved.name.clone();

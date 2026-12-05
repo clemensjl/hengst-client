@@ -1426,6 +1426,64 @@ async fn a_dependency_present_under_another_platform_is_not_planned_twice() {
     assert_eq!(files, ["api"]);
 }
 
+#[tokio::test]
+async fn an_unsafe_dependency_name_of_an_installed_file_is_refused_before_any_lookup() {
+    let s = Setup::new().await;
+    // A file outside `mods/` that a provider-supplied name could point at: before the fix the
+    // existence check followed the name there and skipped the dependency as "present".
+    let outside = s.dir().join("outside.jar");
+    std::fs::write(&outside, b"x").unwrap();
+    let abs = outside.to_string_lossy().into_owned();
+    let x = s.ver("x", vec![req("api")]);
+    std::fs::create_dir_all(s.mods()).unwrap();
+    std::fs::write(s.mods().join("x.jar"), body("x.jar")).unwrap();
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries
+        .push(entry(Provider::Modrinth, "x", &x.id, "x.jar"));
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    for name in [
+        format!(r"\\?\{abs}"),
+        abs.clone(),
+        r"..\outside.jar".to_string(),
+        "../outside.jar".to_string(),
+    ] {
+        let fake = Fake::new(vec![s.ver_file("api", &name, vec![]), x.clone()]);
+        let err = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::UnsafePath(_)), "{name}: {err}");
+    }
+    assert!(outside.exists());
+}
+
+#[tokio::test]
+async fn many_installed_entries_with_dependencies_stay_inside_the_request_budget() {
+    let s = Setup::new().await;
+    // Every installed project needs one lookup and its missing dependency one more.
+    let n = MAX_PLAN_FILES + 36;
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    let kept: Vec<String> = (0..n).map(|i| format!("k{i}")).collect();
+    let mut versions = Vec::new();
+    for (i, k) in kept.iter().enumerate() {
+        let v = s.ver(k, vec![req(&format!("d{i}"))]);
+        b.entries
+            .push(entry(Provider::Modrinth, k, &v.id, &format!("{k}.jar")));
+        versions.push(v);
+        versions.push(s.ver(&format!("d{i}"), vec![]));
+    }
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    let fake = Fake::new(versions);
+    let err = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), kept)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::TooManyDependencies { .. }), "{err}");
+    assert!(
+        fake.calls().len() <= MAX_PLAN_REQUESTS,
+        "{}",
+        fake.calls().len()
+    );
+}
+
 // Security review of tasks 1-3
 
 #[tokio::test]
