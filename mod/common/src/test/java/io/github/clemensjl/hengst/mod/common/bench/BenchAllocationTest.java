@@ -10,6 +10,7 @@ import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.testutil.CountingCanvas;
 import io.github.clemensjl.hengst.mod.common.testutil.FakePlatform;
 import io.github.clemensjl.hengst.mod.common.testutil.FakeTime;
+import io.github.clemensjl.hengst.mod.common.testutil.FakeWallClock;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -99,7 +100,7 @@ class BenchAllocationTest {
         FakeBenchControl control = new FakeBenchControl();
         List<String> log = new ArrayList<>();
         BenchRun run = new BenchRun(new BenchConfig("w", 1, 1, 600, 6.0, 0.0, dir.resolve("r.json"), false), control,
-                game, GameVersion.V26_3, time, log::add);
+                game, GameVersion.V26_3, time, new FakeWallClock(), log::add);
         for (int i = 0; i < 40; i++) {
             time.advanceMillis(50);
             run.onFrame();
@@ -124,5 +125,43 @@ class BenchAllocationTest {
         long bytes = allocated() - before;
         assertEquals(BenchRun.Phase.MEASURE, run.phase());
         assertEquals(0, bytes, "measuring allocated " + bytes + " bytes");
+    }
+
+    /**
+     * The measured case "default": the core's frame, HUD and tick hooks with the four modules drawn from the bench
+     * profile and the run measuring allocate nothing once the texts are built.
+     */
+    @Test void frame_path_allocates_nothing_with_default_hud() {
+        FakePlatform platform = new FakePlatform(dir);
+        platform.inWorld = true;
+        FakeTime time = new FakeTime();
+        HengstCore core = HengstCore.start(platform, time);
+        FakeBenchControl control = new FakeBenchControl();
+        core.attachBenchForTest(control, new BenchConfig("w", 1, 1, 600, 6.0, 0.0, dir.resolve("r.json"), false,
+                BenchConfig.Hud.DEFAULT, 300));
+        CountingCanvas canvas = new CountingCanvas();
+        for (int i = 0; i < 3000; i++) {
+            time.advanceMillis(10);
+            core.onFrame();
+            core.onHudRender(canvas, 0f);
+            if ((i % 5) == 0) {
+                core.onClientTick();
+            }
+        }
+        assertEquals(BenchRun.Phase.MEASURE, core.benchForTest().phase());
+        int textsBefore = canvas.texts;
+        long before = allocated();
+        for (int i = 0; i < 20000; i++) {
+            time.advanceMillis(10);
+            core.onFrame();
+            core.onHudRender(canvas, 0f);
+            if ((i % 5) == 0) {
+                core.onClientTick();
+            }
+        }
+        long bytes = allocated() - before;
+        assertEquals(BenchRun.Phase.MEASURE, core.benchForTest().phase());
+        assertTrue(canvas.texts > textsBefore, "the default HUD is drawn while measuring");
+        assertEquals(0, bytes, "default HUD while measuring allocated " + bytes + " bytes");
     }
 }

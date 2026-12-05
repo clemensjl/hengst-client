@@ -147,6 +147,9 @@ public final class HengstCore {
     private Function<String, I18n> languageLoader;
     // The measuring run; null unless -Dhengst.bench is set and its config was valid (or a test attached one).
     private BenchRun bench;
+    // The HUD of the measured case, built from a profile that exists only in memory; null while no run is attached
+    // and for the case "off". While a run is attached it replaces the player's HUD in tick and render.
+    private HudRenderer benchHud;
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -259,6 +262,28 @@ public final class HengstCore {
     }
 
     /**
+     * The profile of a measured HUD case, in memory only: every HUD module of this version at its default place, all
+     * on for {@code ALL}, the first-start selection for {@code DEFAULT}. The player's profile is not consulted.
+     */
+    private Profile benchProfile(BenchConfig.Hud hud) {
+        Profile p = new Profile();
+        for (Feature f : registry.supportedOn(platform.version())) {
+            if (f instanceof HudModule) {
+                HudModule m = (HudModule) f;
+                ModuleConfig c = p.module(m.id());
+                c.setEnabled(hud == BenchConfig.Hud.ALL);
+                c.setAnchor(m.defaultAnchor());
+                c.setOffsetX(m.defaultOffsetX());
+                c.setOffsetY(m.defaultOffsetY());
+            }
+        }
+        if (hud == BenchConfig.Hud.DEFAULT) {
+            applyFirstStartDefaults(p);
+        }
+        return p;
+    }
+
+    /**
      * Gives every HUD module of this version that the loaded profile has no entry for one at its default place,
      * switched off. Memory only: it is written with the next save.
      */
@@ -354,15 +379,19 @@ public final class HengstCore {
      * From the version's HUD hook, with a valid canvas of the current GUI scale. Draws the active modules unless the
      * HUD is hidden (F1), the player is not in a world, the debug overlay (F3) is open or one of the mod's own
      * screens is open; vanilla screens such as chat and inventory do not hide it. {@code partialTick} is currently
-     * unused. Draws nothing while a measuring run is attached (the measurement runs with every module off). Allocation
-     * free.
+     * unused. While a measuring run is attached it draws the run's HUD case instead of the player's modules: nothing
+     * for "off", otherwise the modules of the run's memory-only profile. Allocation free.
      */
     public void onHudRender(Canvas canvas, float partialTick) {
+        HudRenderer r = renderer;
         if (bench != null) {
-            return;
+            r = benchHud;
+            if (r == null) {
+                return;
+            }
         }
         try {
-            renderer.render(canvas, ctx);
+            r.render(canvas, ctx);
             ok(SITE_RENDER);
         } catch (RuntimeException e) {
             failure(SITE_RENDER, "HUD render", e);
@@ -406,7 +435,11 @@ public final class HengstCore {
                 failure(SITE_LANGUAGE, "the language check", e);
             }
             try {
-                renderer.tick(ctx);
+                // While measuring only the measured case's modules tick (none for "off").
+                HudRenderer hud = bench == null ? renderer : benchHud;
+                if (hud != null) {
+                    hud.tick(ctx);
+                }
                 ok(SITE_HUD_TICK);
             } catch (RuntimeException e) {
                 failure(SITE_HUD_TICK, "the HUD tick", e);
@@ -735,16 +768,29 @@ public final class HengstCore {
         }
         BenchConfig config = BenchConfig.load(System.getProperty(BenchConfig.PROPERTY), platform::logWarning);
         if (config != null) {
-            bench = new BenchRun(config, control, platform.game(), platform.version(), time, platform::logWarning);
-            platform.logWarning("Hengst bench: measuring mode on, result to " + config.resultFile());
+            attach(control, config);
+            platform.logWarning("Hengst bench: measuring mode on, HUD " + config.hud().id() + ", result to "
+                    + config.resultFile());
         }
+    }
+
+    /** Builds the run and, unless the case is "off", its HUD from a memory-only profile. Cold path. */
+    private void attach(BenchControl control, BenchConfig config) {
+        HudRenderer hud = null;
+        if (config.hud() != BenchConfig.Hud.OFF) {
+            hud = new HudRenderer(registry, gate);
+            hud.rebuild(benchProfile(config.hud()));
+        }
+        benchHud = hud;
+        bench = new BenchRun(config, control, platform.game(), platform.version(), time, ctx.wallClock(),
+                platform::logWarning);
     }
 
     // ---- for tests ----
 
     /** Test access only, not for adapters or features: attaches a measuring run without the system property. */
     public void attachBenchForTest(BenchControl control, BenchConfig config) {
-        bench = new BenchRun(config, control, platform.game(), platform.version(), time, platform::logWarning);
+        attach(control, config);
     }
 
     /** Test access only, not for adapters or features: the attached measuring run, or null. */
@@ -752,9 +798,15 @@ public final class HengstCore {
         return bench;
     }
 
+    /** Test access only, not for adapters or features: the HUD of the attached run's case, or null ("off", no run). */
+    public HudRenderer benchHudForTest() {
+        return benchHud;
+    }
+
     /** Test access only, not for adapters or features: removes the measuring run (the HUD is drawn again). */
     public void detachBenchForTest() {
         bench = null;
+        benchHud = null;
     }
     // Test access only: adapters and features must not use these. They are public because the adapters' in-game tests
     // live in other packages.

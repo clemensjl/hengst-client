@@ -40,15 +40,48 @@ class BenchConfigTest {
         assertEquals(6.0, c.degreesPerSecond(), 0.0);
         assertEquals(0.0, c.pitch(), 0.0);
         assertFalse(c.firstRun());
+        assertEquals(BenchConfig.Hud.OFF, c.hud());
+        assertEquals(300, c.focusWaitSeconds());
         assertEquals(dir.resolve("result.json").toAbsolutePath().normalize(), c.resultFile());
         assertTrue(log.isEmpty(), log.toString());
+    }
+
+    @Test void hud_field_accepts_off_default_all_and_refuses_others() throws Exception {
+        String base = "{\"world\":\"w\",\"seed\":1,\"resultFile\":\"r.json\",\"hud\":";
+        assertEquals(BenchConfig.Hud.OFF, BenchConfig.load(write(base + "\"off\"}"), log::add).hud());
+        assertEquals(BenchConfig.Hud.DEFAULT, BenchConfig.load(write(base + "\"default\"}"), log::add).hud());
+        assertEquals(BenchConfig.Hud.ALL, BenchConfig.load(write(base + "\"all\"}"), log::add).hud());
+        assertTrue(log.isEmpty(), log.toString());
+        assertEquals("off", BenchConfig.Hud.OFF.id());
+        assertEquals("default", BenchConfig.Hud.DEFAULT.id());
+        assertEquals("all", BenchConfig.Hud.ALL.id());
+        for (String bad : new String[] {"\"ALL\"", "\"none\"", "\"\"", "1", "true", "null", "[\"off\"]"}) {
+            log.clear();
+            assertNull(BenchConfig.load(write(base + bad + "}"), log::add), bad);
+            assertEquals(1, log.size(), bad + ": " + log);
+            assertTrue(log.get(0).startsWith("Hengst bench:") && log.get(0).contains("hud"), log.get(0));
+        }
+    }
+
+    @Test void focus_wait_is_read_and_checked() throws Exception {
+        String base = "{\"world\":\"w\",\"seed\":1,\"resultFile\":\"r.json\",\"focusWaitSeconds\":";
+        assertEquals(0, BenchConfig.load(write(base + "0}"), log::add).focusWaitSeconds());
+        assertEquals(1800, BenchConfig.load(write(base + "1800}"), log::add).focusWaitSeconds());
+        assertTrue(log.isEmpty(), log.toString());
+        for (String bad : new String[] {"-1", "1801", "\"300\"", "2.5"}) {
+            log.clear();
+            assertNull(BenchConfig.load(write(base + bad + "}"), log::add), bad);
+            assertEquals(1, log.size(), bad + ": " + log);
+        }
     }
 
     @Test void every_field_is_read() throws Exception {
         BenchConfig c = BenchConfig.load(write("{\"schema\":1,\"world\":\"w_1\",\"seed\":7,\"warmupSeconds\":2,"
                 + "\"measureSeconds\":3,\"degreesPerSecond\":-12.5,\"pitch\":15,\"resultFile\":\"out/r.json\","
-                + "\"firstRun\":true}"), log::add);
+                + "\"firstRun\":true,\"hud\":\"default\",\"focusWaitSeconds\":12}"), log::add);
         assertNotNull(c, log.toString());
+        assertEquals(BenchConfig.Hud.DEFAULT, c.hud());
+        assertEquals(12, c.focusWaitSeconds());
         assertEquals(2, c.warmupSeconds());
         assertEquals(3, c.measureSeconds());
         assertEquals(-12.5, c.degreesPerSecond(), 0.0);
@@ -101,5 +134,15 @@ class BenchConfigTest {
         assertThrows(IllegalArgumentException.class, () -> new BenchConfig("w", 1, 30, 60, Double.NaN, 0, r, false));
         assertThrows(IllegalArgumentException.class, () -> new BenchConfig("w", 1, 30, 60, 6, 0, null, false));
         assertEquals("w", new BenchConfig("w", 1, 2, 3, 6, 0, r, false).world());
+        assertThrows(IllegalArgumentException.class,
+                () -> new BenchConfig("w", 1, 30, 60, 6, 0, r, false, null, 300));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BenchConfig("w", 1, 30, 60, 6, 0, r, false, BenchConfig.Hud.OFF, 1801));
+        BenchConfig full = new BenchConfig("w", 1, 2, 3, 6, 0, r, false, BenchConfig.Hud.ALL, 0);
+        assertEquals(BenchConfig.Hud.ALL, full.hud());
+        assertEquals(0, full.focusWaitSeconds());
+        BenchConfig old = new BenchConfig("w", 1, 2, 3, 6, 0, r, false);
+        assertEquals(BenchConfig.Hud.OFF, old.hud(), "the short constructor keeps the Phase 6 behaviour");
+        assertEquals(300, old.focusWaitSeconds());
     }
 }

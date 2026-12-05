@@ -32,9 +32,11 @@ class BenchResultTest {
     }
 
     private Map<String, Object> json(List<String> problems) {
-        BenchConfig c = new BenchConfig("w", 3L, 30, 60, 6.0, 0.0, dir.resolve("r.json"), true);
+        BenchConfig c = new BenchConfig("w", 3L, 30, 60, 6.0, 0.0, dir.resolve("r.json"), true,
+                BenchConfig.Hud.DEFAULT, 300);
         long[] f = new long[] {10 * MS, 20 * MS};
-        return BenchResult.toJson(c, BenchStats.of(f, 2, 30 * MS), problems, env());
+        return BenchResult.toJson(c, BenchStats.of(f, 2, 30 * MS), problems, env(), 1_765_000_000_000L,
+                1_765_000_060_000L);
     }
 
     private List<String> files() throws IOException {
@@ -48,7 +50,12 @@ class BenchResultTest {
         assertEquals(Arrays.asList("schema", "valid", "problems", "firstRun", "world", "seed", "warmupSeconds",
                 "measureSeconds", "degreesPerSecond", "pitch", "frames", "durationMs", "avgFps", "onePercentLowFps",
                 "medianFrameMs", "p99FrameMs", "maxFrameMs", "focusShare", "gameVersion", "javaVersion", "gc",
-                "maxMemoryMb", "modCount", "renderer"), new ArrayList<>(m.keySet()));
+                "maxMemoryMb", "modCount", "renderer", "hud", "measureStartMillis", "measureEndMillis"),
+                new ArrayList<>(m.keySet()));
+        assertEquals(1L, m.get("schema"));
+        assertEquals("default", m.get("hud"));
+        assertEquals(1_765_000_000_000L, m.get("measureStartMillis"));
+        assertEquals(1_765_000_060_000L, m.get("measureEndMillis"));
         assertEquals(Boolean.TRUE, m.get("valid"));
         assertEquals(Boolean.TRUE, m.get("firstRun"));
         assertEquals(2, ((Number) m.get("frames")).intValue());

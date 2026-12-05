@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.clemensjl.hengst.mod.common.json.Json;
 import io.github.clemensjl.hengst.mod.common.json.JsonObjects;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
+import io.github.clemensjl.hengst.mod.common.platform.WallClock;
 import io.github.clemensjl.hengst.mod.common.testutil.FakePlatform;
 import io.github.clemensjl.hengst.mod.common.testutil.FakeTime;
 import java.nio.file.Files;
@@ -35,13 +36,25 @@ class BenchRunTest {
         time.now = 1_000_000_000_000L;
     }
 
+    /** Wall clock in step with the fake nanosecond time: WALL_BASE ms at time.now = 0. */
+    static final long WALL_BASE = 1_765_000_000_000L;
+    final WallClock wall = new WallClock() {
+        @Override public long currentTimeMillis() { return WALL_BASE + time.now / 1_000_000L; }
+        @Override public int offsetMillis(long utcMillis) { return 0; }
+    };
+
     private BenchConfig config(int warmup, int measure, double degreesPerSecond) {
         return new BenchConfig("hengst-bench", 7L, warmup, measure, degreesPerSecond, 10.0,
                 dir.resolve("out").resolve("result.json"), false);
     }
 
+    private BenchConfig config(int warmup, int measure, BenchConfig.Hud hud, int focusWait) {
+        return new BenchConfig("hengst-bench", 7L, warmup, measure, 6.0, 10.0,
+                dir.resolve("out").resolve("result.json"), false, hud, focusWait);
+    }
+
     private void start(BenchConfig c) {
-        run = new BenchRun(c, control, game, GameVersion.V1_21_11, time, log::add);
+        run = new BenchRun(c, control, game, GameVersion.V1_21_11, time, wall, log::add);
     }
 
     /** One client tick (50 ms) with five rendered frames of 10 ms before it. */
@@ -164,7 +177,7 @@ class BenchRunTest {
             }
         };
         failing.title = true;
-        run = new BenchRun(config(1, 1, 6.0), failing, game, GameVersion.V1_21_11, time, log::add);
+        run = new BenchRun(config(1, 1, 6.0), failing, game, GameVersion.V1_21_11, time, wall, log::add);
         try {
             tick();
         } catch (IllegalStateException expected) {
@@ -237,6 +250,96 @@ class BenchRunTest {
         assertEquals(Collections.singletonList("worldNotLoaded"), r.get("problems"));
         assertEquals(0L, r.get("frames"));
         assertEquals("stop", control.calls.get(control.calls.size() - 1));
+    }
+
+    /**
+     * The warm-up starts only once the window has the focus; a loss before the measurement starts it again at the next
+     * focus. Warm-up 1 s = 20 ticks after the tick that saw the focus.
+     */
+    @Test void warmup_waits_for_focus_and_restarts_on_loss() throws Exception {
+        game.inWorld = true;
+        control.focused = false;
+        start(config(1, 1, BenchConfig.Hud.OFF, 300));
+        ticks(100);                                        // 5 s in the world without focus
+        assertEquals(BenchRun.Phase.WARMUP, run.phase());
+
+        control.focused = true;
+        ticks(15);
+        assertEquals(BenchRun.Phase.WARMUP, run.phase());
+        control.focused = false;
+        tick();                                            // lost before the measurement: the warm-up starts again
+        control.focused = true;
+        ticks(20);
+        assertEquals(BenchRun.Phase.WARMUP, run.phase(), "the 15 focused ticks before the loss do not count");
+        tick();
+        assertEquals(BenchRun.Phase.MEASURE, run.phase());
+
+        ticks(20);
+        assertEquals(BenchRun.Phase.DONE, run.phase());
+        Map<String, Object> r = result();
+        assertEquals(Boolean.TRUE, r.get("valid"), r.toString());
+        assertEquals(1.0, ((Number) r.get("focusShare")).doubleValue(), 0.0);
+    }
+
+    @Test void no_focus_within_the_wait_ends_as_unfocused() throws Exception {
+        game.inWorld = true;
+        control.focused = false;
+        start(config(1, 1, BenchConfig.Hud.OFF, 2));
+        tick();                                            // enters the world
+        ticks(40);                                         // waiting since the first warm-up tick: 1.95 s
+        assertEquals(BenchRun.Phase.WARMUP, run.phase());
+        tick();                                            // 2 s without focus
+        assertEquals(BenchRun.Phase.DONE, run.phase());
+        assertEquals("stop", control.calls.get(control.calls.size() - 1));
+        Map<String, Object> r = result();
+        assertEquals(Boolean.FALSE, r.get("valid"));
+        assertEquals(Collections.singletonList("unfocused"), r.get("problems"));
+        assertEquals(0L, r.get("frames"));
+        assertEquals(0L, r.get("measureStartMillis"), "the measurement never began");
+        assertEquals(0L, r.get("measureEndMillis"));
+    }
+
+    @Test void a_focus_that_returns_in_time_resets_the_wait() {
+        game.inWorld = true;
+        control.focused = false;
+        start(config(1, 1, BenchConfig.Hud.OFF, 2));
+        ticks(30);
+        control.focused = true;
+        tick();
+        control.focused = false;
+        ticks(30);                                         // 1.5 s since the new loss, 3 s since the first
+        assertEquals(BenchRun.Phase.WARMUP, run.phase());
+    }
+
+    @Test void result_echoes_hud_and_measure_times() throws Exception {
+        game.inWorld = true;
+        start(config(1, 2, BenchConfig.Hud.DEFAULT, 300));
+        ticks(21);
+        assertEquals(BenchRun.Phase.MEASURE, run.phase());
+        long startMs = WALL_BASE + time.now / 1_000_000L;
+        ticks(39);
+        assertEquals(BenchRun.Phase.MEASURE, run.phase());
+        tick();
+        assertEquals(BenchRun.Phase.DONE, run.phase());
+        Map<String, Object> r = result();
+        assertEquals("default", r.get("hud"));
+        assertEquals(startMs, r.get("measureStartMillis"));
+        assertEquals(startMs + 2000L, r.get("measureEndMillis"));
+        assertEquals(1L, r.get("schema"), "additive fields keep schema 1");
+    }
+
+    @Test void a_run_ended_while_measuring_has_both_times() throws Exception {
+        game.inWorld = true;
+        start(config(1, 5, BenchConfig.Hud.ALL, 300));
+        ticks(21);
+        long startMs = WALL_BASE + time.now / 1_000_000L;
+        ticks(4);
+        game.inWorld = false;
+        tick();
+        Map<String, Object> r = result();
+        assertEquals("all", r.get("hud"));
+        assertEquals(startMs, r.get("measureStartMillis"));
+        assertEquals(startMs + 250L, r.get("measureEndMillis"));
     }
 
     @Test void a_result_that_cannot_be_written_is_logged_and_the_game_still_stops() throws Exception {
