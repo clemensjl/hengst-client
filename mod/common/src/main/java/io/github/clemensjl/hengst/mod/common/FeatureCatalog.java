@@ -3,6 +3,7 @@ package io.github.clemensjl.hengst.mod.common;
 import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ArmorModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ClockModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.CoordinatesModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.CpsModule;
@@ -29,6 +30,7 @@ public final class FeatureCatalog {
         all.add(new FpsModule());
         all.add(new CpsModule());
         all.add(new KeystrokesModule());
+        all.add(new ArmorModule());
         all.add(new CoordinatesModule());
         all.add(new DirectionModule());
         all.add(new PingModule());

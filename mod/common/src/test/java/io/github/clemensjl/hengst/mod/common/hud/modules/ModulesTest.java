@@ -55,6 +55,7 @@ class ModulesTest {
         assertIdentity(new FpsModule(), "fps", 1);
         assertIdentity(new CpsModule(), "cps", 2);
         assertIdentity(new KeystrokesModule(), "keystrokes", 3);
+        assertIdentity(new ArmorModule(), "armor", 4);
         assertIdentity(new CoordinatesModule(), "coordinates", 6);
         assertIdentity(new DirectionModule(), "direction", 7);
         assertIdentity(new SpeedModule(), "speed", 15);
@@ -619,13 +620,23 @@ class ModulesTest {
     }
 
     @Test
-    void default_places_of_the_eleven_modules_do_not_overlap_at_320_by_240() {
+    void default_places_of_all_modules_do_not_overlap() {
         assertDefaultPlacesApart("en_us");
         assertDefaultPlacesApart("de_de");
     }
 
-    /** Worst-case texts: direction "NW 337°" (the longest course text), speed "100.00 m/s", coordinates with 2 decimals. */
+    /**
+     * Worst-case texts at 320 x 240: direction "NW 337°" (the longest course text), speed "100.00 m/s", coordinates with
+     * 2 decimals, armor with all four slots and the held item as "1561/1561".
+     */
     private void assertDefaultPlacesApart(String language) {
+        io.github.clemensjl.hengst.mod.common.testutil.FakeItems items =
+                new io.github.clemensjl.hengst.mod.common.testutil.FakeItems();
+        for (int s = 0; s < 4; s++) {
+            items.armor[s] = new io.github.clemensjl.hengst.mod.common.testutil.FakeItems.Stack("netherite_" + s, 1561);
+        }
+        items.mainHand = new io.github.clemensjl.hengst.mod.common.testutil.FakeItems.Stack("netherite_sword", 1561);
+        platform.items = items;
         platform.inWorld = true;
         platform.worldIdentity = new Object();
         platform.playerYaw = 157f; // course 337: "NW 337°"
@@ -644,7 +655,8 @@ class ModulesTest {
         wallCtx.setI18n(io.github.clemensjl.hengst.mod.common.I18n.load(language));
         io.github.clemensjl.hengst.mod.common.hud.HudModule[] all = {new FpsModule(), new CpsModule(),
             new CoordinatesModule(), new DirectionModule(), new SpeedModule(), new KeystrokesModule(),
-            new ClockModule(), new MemoryModule(), new PingModule(), new ServerAddressModule(), new StopwatchModule()};
+            new ClockModule(), new MemoryModule(), new PingModule(), new ServerAddressModule(), new StopwatchModule(),
+            new ArmorModule()};
         FakeCanvas canvas = new FakeCanvas();
         io.github.clemensjl.hengst.mod.common.layout.MutableRect[] rects =
                 new io.github.clemensjl.hengst.mod.common.layout.MutableRect[all.length];
@@ -657,6 +669,8 @@ class ModulesTest {
             c.setOption("seconds", true);
             c.setOption("format", "12h");
             c.setOption("show_port", true);
+            c.setOption("durability", "remaining_max");
+            c.setOption("held_item", true);
             if (all[i] instanceof StopwatchModule) { // the longest text a stopwatch shows in practice: 123 hours
                 ((StopwatchModule) all[i]).onKey(0, true, time.now);
                 time.advanceMillis(123 * 3_600_000L + 45 * 60_000L + 6_700L);
@@ -679,7 +693,10 @@ class ModulesTest {
             if (all[i] instanceof DirectionModule) {
                 assertEquals("NW 337°", ((DirectionModule) all[i]).text());
             }
-            rects[i] = new io.github.clemensjl.hengst.mod.common.layout.MutableRect();
+            if (all[i] instanceof ArmorModule) {
+                assertEquals(5, ((ArmorModule) all[i]).rowCount());
+                assertEquals("1561/1561", ((ArmorModule) all[i]).rowText(4));
+            }            rects[i] = new io.github.clemensjl.hengst.mod.common.layout.MutableRect();
             io.github.clemensjl.hengst.mod.common.layout.LayoutMath.resolve(c, all[i].width(canvas, c),
                     all[i].height(canvas, c), canvas.width(), canvas.height(), rects[i]);
             assertTrue(rects[i].w > 0 && rects[i].h > 0, all[i].id() + " has a size");
