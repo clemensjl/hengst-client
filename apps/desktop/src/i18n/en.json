@@ -479,6 +479,7 @@
   "content.installed.origin.modrinth": "Modrinth",
   "content.installed.origin.curseForge": "CurseForge",
   "content.installed.origin.pack": "From a modpack",
+  "content.installed.origin.companion": "Hengst Client",
   "content.installed.origin.manual": "Added by hand",
   "content.installed.missing": "File missing",
   "content.installed.enabledFor": "{{name}} active",

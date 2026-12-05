@@ -27,6 +27,9 @@ pub enum Provider {
     /// A file a `.mrpack` brought in from a host other than Modrinth's CDN (GitHub, GitLab): no
     /// platform project behind it, so its book entry has empty project and version ids.
     Pack,
+    /// The Hengst companion mod from this launcher's embedded manifest (`companion`): never looked
+    /// up on a platform.
+    Companion,
 }
 
 impl fmt::Display for Provider {
@@ -35,6 +38,7 @@ impl fmt::Display for Provider {
             Provider::Modrinth => "Modrinth",
             Provider::CurseForge => "CurseForge",
             Provider::Pack => "Modpack",
+            Provider::Companion => "Hengst Client",
         })
     }
 }

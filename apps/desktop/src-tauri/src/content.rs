@@ -417,12 +417,12 @@ fn check_query(q: &ContentQueryDto) -> Result<(), ErrorDto> {
     Ok(())
 }
 
-/// The platforms one can search and install from; `pack` is none.
+/// The platforms one can search and install from; `pack` and `companion` are none.
 fn platform(p: ProviderDto) -> Result<Provider, ErrorDto> {
     match p {
         ProviderDto::Modrinth => Ok(Provider::Modrinth),
         ProviderDto::CurseForge => Ok(Provider::CurseForge),
-        ProviderDto::Pack => Err(invalid("provider")),
+        ProviderDto::Pack | ProviderDto::Companion => Err(invalid("provider")),
     }
 }
 

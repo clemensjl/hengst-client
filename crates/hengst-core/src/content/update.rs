@@ -110,7 +110,9 @@ pub async fn check(
     let hashed: Vec<&BookEntry> = book
         .entries
         .iter()
-        .filter(|e| e.provider != Provider::CurseForge && e.sha512.is_some())
+        // The companion jar is never looked up on a platform (its updates come with the
+        // launcher's manifest).
+        .filter(|e| matches!(e.provider, Provider::Modrinth | Provider::Pack) && e.sha512.is_some())
         .collect();
     let mut hashes: Vec<String> = hashed.iter().filter_map(|e| e.sha512.clone()).collect();
     hashes.sort();
@@ -229,7 +231,7 @@ async fn apply_one(
         Provider::CurseForge => {
             plan_install(paths, id, curseforge, to.clone(), &entry.title).await?
         }
-        Provider::Pack => return Err(Error::UnsafePath(to.id.clone())),
+        Provider::Pack | Provider::Companion => return Err(Error::UnsafePath(to.id.clone())),
     };
     if adopt {
         // The pack file becomes an entry of the project its hash belongs to, so `install` takes

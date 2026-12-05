@@ -141,6 +141,11 @@ pub enum Error {
     BenchInvalid(String),
     #[error("benchmarks are not supported for {loader} on game version {game}")]
     BenchUnsupported { game: String, loader: String },
+    /// The companion mod data is invalid. The text is fixed and never quotes the data.
+    #[error("the Hengst mod data is invalid: {0}")]
+    CompanionData(String),
+    #[error("the Hengst mod is not available for {loader} on game version {game}")]
+    CompanionUnsupported { game: String, loader: String },
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]

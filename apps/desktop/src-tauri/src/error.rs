@@ -158,6 +158,8 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         Error::ProfileData(_) | Error::BenchInvalid(_) | Error::BenchUnsupported { .. } => {
             (ErrorCode::Internal, None)
         }
+        // The shipped manifest is checked by a test; the app does not offer the mod yet.
+        Error::CompanionData(_) | Error::CompanionUnsupported { .. } => (ErrorCode::Internal, None),
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
         Error::Json(_) => (ErrorCode::Internal, None),
@@ -1034,6 +1036,22 @@ mod mapping_tests {
             ),
             row(
                 Error::BenchUnsupported {
+                    game: "1.12.2".into(),
+                    loader: "forge".into(),
+                },
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            // The shipped manifest is checked by a test; the app offers the mod from L4 on.
+            row(
+                Error::CompanionData("unsupported schema".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::CompanionUnsupported {
                     game: "1.12.2".into(),
                     loader: "forge".into(),
                 },

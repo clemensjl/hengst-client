@@ -241,11 +241,13 @@ async fn queries_and_ids_from_the_web_view_are_checked() {
         let r = search(s, ID.into(), ProviderDto::Modrinth, bad.clone()).await;
         assert_eq!(code(r), ErrorCode::InvalidInput, "{bad:?}");
     }
-    // Pack is no platform to search.
-    assert_eq!(
-        code(search(s, ID.into(), ProviderDto::Pack, query()).await),
-        ErrorCode::InvalidInput
-    );
+    // Pack and the companion mod are no platforms to search.
+    for not_a_platform in [ProviderDto::Pack, ProviderDto::Companion] {
+        assert_eq!(
+            code(search(s, ID.into(), not_a_platform, query()).await),
+            ErrorCode::InvalidInput
+        );
+    }
     for bad in ["", "a/b", "..", "a?b", &"a".repeat(65)] {
         let r = versions(s, ID.into(), ProviderDto::Modrinth, bad.into()).await;
         assert_eq!(code(r), ErrorCode::InvalidInput, "{bad:?}");
