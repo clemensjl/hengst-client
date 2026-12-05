@@ -34,7 +34,7 @@ class OverlaysTweakTest {
 
     private ModuleConfig changedEntry() {
         ModuleConfig c = TweakSupport.entry(profile, tweak);
-        c.setOption("fire_offset", 0.5);
+        c.setOption("fire_offset", 0.2);
         c.setOption("fire_hidden", true);
         c.setOption("shield_offset", 0.3);
         return c;
@@ -63,7 +63,7 @@ class OverlaysTweakTest {
         TweakSupport.entry(profile, tweak);
         TweakSupport.apply(tweak, profile, GameVersion.V26_3, io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy.NONE);
         assertTrue(tweak.active());
-        assertEquals(0.3f, tweak.fireOffset());
+        assertEquals(0.1f, tweak.fireOffset());
         assertFalse(tweak.hidesFire(true));
         assertTrue(tweak.hidesPumpkin());
         assertEquals(0.1f, tweak.shieldOffset());
@@ -74,7 +74,20 @@ class OverlaysTweakTest {
         TweakSupport.apply(tweak, profile);
         assertTrue(tweak.hidesFire(true));
         assertFalse(tweak.hidesFire(false), "without fire resistance the fire is the game's warning of own damage");
-        assertEquals(0.5f, tweak.fireOffset());
+        assertEquals(0.2f, tweak.fireOffset());
+    }
+
+    /** Measured on 1.21.11 at FOV 70: from 0.3 on the fire overlay leaves the view entirely. */
+    @Test void fire_offset_range_keeps_the_fire_visible() {
+        assertEquals(0.1f, OverlaysTweak.FIRE_OFFSET.defaultValue());
+        assertEquals(0f, OverlaysTweak.FIRE_OFFSET.min());
+        assertEquals(0.2f, OverlaysTweak.FIRE_OFFSET.max());
+    }
+
+    @Test void a_stored_fire_offset_above_the_range_is_limited_to_its_maximum() {
+        TweakSupport.entry(profile, tweak).setOption("fire_offset", 0.3);
+        TweakSupport.apply(tweak, profile);
+        assertEquals(0.2f, tweak.fireOffset());
     }
 
     @Test void shield_option_only_on_modern() {
@@ -89,7 +102,7 @@ class OverlaysTweakTest {
         c.setOption("fire_offset", 3.0);
         c.setOption("shield_offset", -1.0);
         TweakSupport.apply(tweak, profile);
-        assertEquals(0.5f, tweak.fireOffset());
+        assertEquals(0.2f, tweak.fireOffset());
         assertEquals(0f, tweak.shieldOffset());
     }
 }

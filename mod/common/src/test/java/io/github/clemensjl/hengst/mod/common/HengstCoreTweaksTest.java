@@ -204,7 +204,7 @@ class HengstCoreTweaksTest {
         core.activeProfile().module("overlays").setEnabled(true);
         core.applyConfigForTest();
         assertTrue(core.overlaysTweak().hidesPumpkin());
-        assertEquals(0.3f, core.overlaysTweak().fireOffset());
+        assertEquals(0.1f, core.overlaysTweak().fireOffset());
         platform.serverAddress = "mc.example.net";
         core.onClientTick();
         assertFalse(core.overlaysTweak().hidesPumpkin());

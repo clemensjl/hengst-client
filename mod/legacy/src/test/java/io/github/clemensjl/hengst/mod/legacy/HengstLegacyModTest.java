@@ -406,6 +406,9 @@ class HengstLegacyModTest {
             assertTrue(LegacyTweaks.bossBarHidden(core));
             assertFalse(LegacyTweaks.drawPumpkin(core), "pumpkin_hidden default on");
             assertEquals(-0.5f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f);
+            core.activeProfile().module("overlays").setOption("fire_offset", 0.5);
+            core.applyConfigForTest();
+            assertEquals(-0.5f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f, "a stored 0.5 is limited to 0.2");
         } finally {
             for (String id : new String[] {"scoreboard", "boss_bar", "overlays"}) {
                 core.activeProfile().module(id).setEnabled(false);

@@ -16,13 +16,17 @@ import java.util.List;
  * shield). The fire stays visible without fire resistance: there it is the game's warning of own damage.
  *
  * <p>The offsets are fractions of the overlay's own height: the game draws the fire as unit quads in front of the
- * camera, so 0.3 moves it down by 30 % of that quad, and the shield likewise in its hand space. All queries are
+ * camera, so 0.1 moves it down by 10 % of that quad, and the shield likewise in its hand space. All queries are
  * allocation free, may be called from the render thread and answer with the game's own behaviour while
  * {@link #active()} is false.
  */
 public final class OverlaysTweak extends VanillaTweak {
     public static final int NUMBER = 38;
-    public static final OptionSpec FIRE_OFFSET = OptionSpec.floatRange("fire_offset", 0.3f, 0f, 0.5f, 0.05f);
+    /**
+     * Measured on 1.21.11 at FOV 70 (fire pixels in the strip above the hotbar): 0.1 keeps about a tenth of the fire,
+     * 0.2 a sliver, from 0.3 on none; the range ends at 0.2 so the fire stays the game's warning of own damage.
+     */
+    public static final OptionSpec FIRE_OFFSET = OptionSpec.floatRange("fire_offset", 0.1f, 0f, 0.2f, 0.05f);
     public static final OptionSpec FIRE_HIDDEN = OptionSpec.toggle("fire_hidden", false);
     public static final OptionSpec PUMPKIN_HIDDEN = OptionSpec.toggle("pumpkin_hidden", true);
     public static final OptionSpec SHIELD_OFFSET = OptionSpec.floatRange("shield_offset", 0.1f, 0f, 0.3f, 0.05f);
