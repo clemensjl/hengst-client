@@ -29,7 +29,12 @@ public final class OverlaysTweak extends VanillaTweak {
     public static final OptionSpec FIRE_OFFSET = OptionSpec.floatRange("fire_offset", 0.1f, 0f, 0.2f, 0.05f);
     public static final OptionSpec FIRE_HIDDEN = OptionSpec.toggle("fire_hidden", false);
     public static final OptionSpec PUMPKIN_HIDDEN = OptionSpec.toggle("pumpkin_hidden", true);
-    public static final OptionSpec SHIELD_OFFSET = OptionSpec.floatRange("shield_offset", 0.1f, 0f, 0.3f, 0.05f);
+    /**
+     * Measured on 1.21.11 (shield area above the hotbar against offset 0): 0.05 keeps 76 %, 0.1 only 51 %, 0.2 26 %,
+     * 0.3 nothing; the range ends at 0.05 so clearly more than half of the shield stays visible. Step 0.01, so the
+     * slider has more than two positions.
+     */
+    public static final OptionSpec SHIELD_OFFSET = OptionSpec.floatRange("shield_offset", 0.05f, 0f, 0.05f, 0.01f);
     private static final List<OptionSpec> OPTIONS =
             Collections.unmodifiableList(Arrays.asList(FIRE_OFFSET, FIRE_HIDDEN, PUMPKIN_HIDDEN, SHIELD_OFFSET));
     private static final List<OptionSpec> OPTIONS_WITHOUT_SHIELD =

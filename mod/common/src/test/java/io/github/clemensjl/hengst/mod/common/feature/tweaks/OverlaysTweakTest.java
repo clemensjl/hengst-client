@@ -36,7 +36,7 @@ class OverlaysTweakTest {
         ModuleConfig c = TweakSupport.entry(profile, tweak);
         c.setOption("fire_offset", 0.2);
         c.setOption("fire_hidden", true);
-        c.setOption("shield_offset", 0.3);
+        c.setOption("shield_offset", 0.05);
         return c;
     }
 
@@ -66,7 +66,7 @@ class OverlaysTweakTest {
         assertEquals(0.1f, tweak.fireOffset());
         assertFalse(tweak.hidesFire(true));
         assertTrue(tweak.hidesPumpkin());
-        assertEquals(0.1f, tweak.shieldOffset());
+        assertEquals(0.05f, tweak.shieldOffset());
     }
 
     @Test void fire_hidden_requires_fire_resistance() {
@@ -88,6 +88,19 @@ class OverlaysTweakTest {
         TweakSupport.entry(profile, tweak).setOption("fire_offset", 0.3);
         TweakSupport.apply(tweak, profile);
         assertEquals(0.2f, tweak.fireOffset());
+    }
+
+    /** Measured on 1.21.11: shield area above the hotbar 76 % at 0.05, 51 % at 0.1, 26 % at 0.2, 0 % at 0.3. */
+    @Test void shield_offset_range_keeps_most_of_the_shield_visible() {
+        assertEquals(0.05f, OverlaysTweak.SHIELD_OFFSET.defaultValue());
+        assertEquals(0f, OverlaysTweak.SHIELD_OFFSET.min());
+        assertEquals(0.05f, OverlaysTweak.SHIELD_OFFSET.max());
+    }
+
+    @Test void a_stored_shield_offset_above_the_range_is_limited_to_its_maximum() {
+        TweakSupport.entry(profile, tweak).setOption("shield_offset", 0.3);
+        TweakSupport.apply(tweak, profile);
+        assertEquals(0.05f, tweak.shieldOffset());
     }
 
     @Test void shield_option_only_on_modern() {

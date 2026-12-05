@@ -2184,26 +2184,23 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         ctx.waitTicks(20);
         int shield = diffTop(shot(ctx, "hengst-m2-shield"), noShield, leftLow, 150);
         check(shield >= 0, "shield drawn in the off hand");
-        // The default 0.1; the maximum 0.3 moves the shield almost entirely below the hotbar.
-        setOption(ctx, core, "overlays", "shield_offset", 0.1);
+        // The default and maximum 0.05 (larger offsets hid half the shield and more under the hotbar).
+        setOption(ctx, core, "overlays", "shield_offset", 0.05);
         ctx.waitTick();
         int shieldLow = diffTop(shot(ctx, "hengst-m2-shield-low"), noShield, leftLow, 150);
-        check(shieldLow > shield, "shield_offset 0.1 lowers the shield: top row " + shieldLow + " vs " + shield);
-        // Visible shield area above the hotbar's top edge per 0.05 step, as a share of the area at offset 0.
+        check(shieldLow > shield, "shield_offset 0.05 lowers the shield: top row " + shieldLow + " vs " + shield);
+        // Visible shield area above the hotbar's top edge: clearly more than half of it at the maximum.
         int[] aboveHotbar = {0, h / 4, w / 2, h - 23};
-        int[] area = new int[7];
-        for (int i = 0; i < area.length; i++) {
-            setOption(ctx, core, "overlays", "shield_offset", i * 0.05);
-            ctx.waitTick();
-            area[i] = diffCount(shot(ctx, "hengst-m2-shield-" + i * 5), noShield, aboveHotbar);
-        }
-        StringBuilder shares = new StringBuilder();
-        for (int i = 0; i < area.length; i++) {
-            shares.append(String.format(java.util.Locale.ROOT, "%s%.2f %d px (%.0f %%)", i == 0 ? "" : ", ", i * 0.05,
-                    area[i], 100.0 * area[i] / Math.max(1, area[0])));
-        }
-        LOGGER.info("[hengst-gametest] INFO shield area above the hotbar per shield_offset: {}", shares);
-        setOption(ctx, core, "overlays", "shield_offset", 0.1);
+        setOption(ctx, core, "overlays", "shield_offset", 0.0);
+        ctx.waitTick();
+        int areaFull = diffCount(shot(ctx, "hengst-m2-shield-area-0"), noShield, aboveHotbar);
+        setOption(ctx, core, "overlays", "shield_offset", 0.05);
+        ctx.waitTick();
+        int areaLow = diffCount(shot(ctx, "hengst-m2-shield-area-5"), noShield, aboveHotbar);
+        LOGGER.info("[hengst-gametest] INFO shield area above the hotbar: offset 0 {} px, 0.05 {} px ({} %)", areaFull,
+                areaLow, 100 * areaLow / Math.max(1, areaFull));
+        check(areaLow > areaFull * 0.6, "shield_offset 0.05 keeps clearly more than half of the shield above the"
+                + " hotbar: " + areaLow + " of " + areaFull + " px");
         command(world, "item replace entity @p weapon.offhand with minecraft:air");
         setEnabled(ctx, core, "overlays", false);
         command(world, "gamemode " + mode + " @p");
