@@ -186,6 +186,16 @@ enum CompanionCmd {
         /// Instance id (its folder name)
         instance: String,
     },
+    /// Release tooling: print the manifest (data/companion-mod.json) for the three built jars
+    #[command(hide = true)]
+    Manifest {
+        /// Folder with exactly the three jars `hengst-mod-<version>+<game>.jar` (mod/dist)
+        #[arg(long)]
+        dist: PathBuf,
+        /// The mod version the jars were built as (x.y.z)
+        #[arg(long)]
+        version: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -631,8 +641,77 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 printable(&format!("Removed the Hengst mod from {instance}"))
             );
         }
+        Cmd::Companion {
+            action: CompanionCmd::Manifest { dist, version },
+        } => println!("{}", release_manifest(&dist, &version)?),
     }
     Ok(())
+}
+
+/// `hengst companion manifest`: the manifest of the jars in `dist` (exactly one per supported
+/// game, named for `version`, nothing else), in the layout of `data/companion-mod.json` and
+/// checked by the launcher's own `Manifest::from_json` before it is returned.
+fn release_manifest(dist: &std::path::Path, version: &str) -> anyhow::Result<String> {
+    use hengst_core::companion::{file_name, parse_version, Manifest, URL_PREFIX};
+    use hengst_core::perf::bench::{api_project, SUPPORTED};
+
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        game: &'static str,
+        loader: LoaderKind,
+        file: String,
+        size: u64,
+        sha512: String,
+        url: String,
+        api: &'static str,
+    }
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data<'a> {
+        schema: u32,
+        mod_version: &'a str,
+        entries: Vec<Entry>,
+    }
+
+    if parse_version(version).is_none() {
+        anyhow::bail!("the version must be x.y.z with plain numbers");
+    }
+    let expected: Vec<String> = SUPPORTED
+        .iter()
+        .map(|(game, _)| file_name(version, game))
+        .collect();
+    for item in std::fs::read_dir(dist)? {
+        let name = item?.file_name().to_string_lossy().into_owned();
+        if !expected.contains(&name) {
+            anyhow::bail!("unexpected file {name} in {}", dist.display());
+        }
+    }
+    let mut entries = Vec::new();
+    for (game, loader) in SUPPORTED {
+        let file = file_name(version, game);
+        let path = dist.join(&file);
+        if !path.is_file() {
+            anyhow::bail!("missing {file} in {}", dist.display());
+        }
+        let bytes = std::fs::read(&path)?;
+        entries.push(Entry {
+            game,
+            loader,
+            url: format!("{URL_PREFIX}{version}/{file}"),
+            file,
+            size: bytes.len() as u64,
+            sha512: hengst_core::download::sha512_hex(&bytes),
+            api: api_project(loader),
+        });
+    }
+    let text = serde_json::to_string_pretty(&Data {
+        schema: 1,
+        mod_version: version,
+        entries,
+    })?;
+    Manifest::from_json(&text)?;
+    Ok(text)
 }
 
 /// What `hengst companion status` says about a status.
@@ -1469,6 +1548,97 @@ mod tests {
         delete_companion_jar(&ours).unwrap();
         assert!(!ours.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A temp folder with a small stand-in jar per supported game, named for `version`.
+    fn dist_with_jars(name: &str, version: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hengst-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (game, _) in hengst_core::perf::bench::SUPPORTED {
+            let file = hengst_core::companion::file_name(version, game);
+            std::fs::write(dir.join(file), format!("PK jar for {game}")).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn manifest_command_matches_the_schema() {
+        use hengst_core::companion::{file_name, Manifest, URL_PREFIX};
+        use hengst_core::download::sha512_hex;
+        let dist = dist_with_jars("manifest-ok", "0.9.0");
+        let text = release_manifest(&dist, "0.9.0").unwrap();
+        // The launcher's own check accepts it: it can be copied into data/companion-mod.json.
+        let manifest = Manifest::from_json(&text).unwrap();
+        assert_eq!(manifest.mod_version(), "0.9.0");
+        assert_eq!(manifest.entries().len(), 3);
+        for (game, loader) in hengst_core::perf::bench::SUPPORTED {
+            let e = manifest.entry(game, loader).unwrap();
+            let bytes = std::fs::read(dist.join(file_name("0.9.0", game))).unwrap();
+            assert_eq!(e.file, file_name("0.9.0", game));
+            assert_eq!(e.size, bytes.len() as u64);
+            assert_eq!(e.sha512, sha512_hex(&bytes));
+            assert_eq!(e.url, format!("{URL_PREFIX}0.9.0/{}", e.file));
+            assert_eq!(e.api, hengst_core::perf::bench::api_project(loader));
+        }
+        // Same layout and key order as data/companion-mod.json.
+        assert!(
+            text.starts_with("{\n  \"schema\": 1,\n  \"modVersion\": \"0.9.0\",\n  \"entries\": [")
+        );
+        let first = text.find("\"game\"").unwrap();
+        let order = [
+            "\"loader\"",
+            "\"file\"",
+            "\"size\"",
+            "\"sha512\"",
+            "\"url\"",
+            "\"api\"",
+        ];
+        let mut at = first;
+        for key in order {
+            let next = text[at..].find(key).unwrap() + at;
+            assert!(next > at, "{key} out of order");
+            at = next;
+        }
+        std::fs::remove_dir_all(&dist).unwrap();
+    }
+
+    #[test]
+    fn manifest_command_refuses_a_wrong_version_in_the_file_name() {
+        let dist = dist_with_jars("manifest-wrong", "0.8.0");
+        let err = release_manifest(&dist, "0.9.0").unwrap_err().to_string();
+        assert!(err.contains("hengst-mod-0.8.0+"), "{err}");
+        std::fs::remove_dir_all(&dist).unwrap();
+
+        // A stray jar next to the three is refused too, and so is a version that is not x.y.z.
+        let dist = dist_with_jars("manifest-extra", "0.9.0");
+        std::fs::write(dist.join("hengst-mod-0.8.0+1.21.11.jar"), b"PK old").unwrap();
+        let err = release_manifest(&dist, "0.9.0").unwrap_err().to_string();
+        assert!(err.contains("hengst-mod-0.8.0+1.21.11.jar"), "{err}");
+        std::fs::remove_dir_all(&dist).unwrap();
+
+        // One of the three missing.
+        let dist = dist_with_jars("manifest-missing", "0.9.0");
+        std::fs::remove_file(dist.join("hengst-mod-0.9.0+26.3.jar")).unwrap();
+        let err = release_manifest(&dist, "0.9.0").unwrap_err().to_string();
+        assert!(err.contains("missing hengst-mod-0.9.0+26.3.jar"), "{err}");
+        std::fs::remove_dir_all(&dist).unwrap();
+
+        let dist = dist_with_jars("manifest-bad-version", "0.9.0");
+        assert!(release_manifest(&dist, "0.09.0").is_err());
+        assert!(release_manifest(&dist, "v0.9.0").is_err());
+        std::fs::remove_dir_all(&dist).unwrap();
+
+        assert!(Cli::try_parse_from([
+            "hengst",
+            "companion",
+            "manifest",
+            "--dist",
+            "mod/dist",
+            "--version",
+            "0.9.0"
+        ])
+        .is_ok());
     }
 
     #[test]

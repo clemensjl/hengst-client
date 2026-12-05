@@ -1,0 +1,170 @@
+name: mod-release
+
+# Publishes the Hengst mod: the three jars, SHA512SUMS and companion-mod.json (the manifest the
+# launcher embeds) as the pre-release `mod-v<version>`. Started by hand only, from main. Every
+# launcher that ships the manifest pins these hashes, so a release is never overwritten.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Mod version, exactly mod_version in mod/gradle.properties (x.y.z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release run at a time: two runs must not race for the same tag.
+concurrency:
+  group: mod-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The input reaches scripts only through the environment, never as part of the script text.
+      - name: Check ref and version
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::mod-release runs only from main (got $REF)"
+            exit 1
+          fi
+          # The launcher's rule: x.y.z, plain numbers without leading zeros, at most 9 digits each.
+          n='(0|[1-9][0-9]{0,8})'
+          if ! [[ "$VERSION" =~ ^$n\.$n\.$n$ ]]; then
+            echo "::error::the version must be x.y.z with plain numbers"
+            exit 1
+          fi
+      - name: Refuse an existing tag or release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          tag="mod-v$VERSION"
+          # Full lists, so that an API error fails the step instead of reading as "not found".
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+          if printf '%s\n' "$tags" "$releases" | grep -Fxq "$tag"; then
+            echo "::error::$tag already exists; a release is never overwritten"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare with mod_version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          built=$(grep -E '^mod_version=' mod/gradle.properties | head -n 1 | cut -d= -f2 | tr -d '\r')
+          if [ "$built" != "$VERSION" ]; then
+            echo "::error::input $VERSION does not match mod_version=$built in mod/gradle.properties"
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      # No build cache: the released jars come from this checkout and nothing restored.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: mod
+          cache-disabled: true
+          validate-wrappers: true
+      - working-directory: mod
+        run: ./gradlew -p common test
+      - working-directory: mod
+        run: ./gradlew -p legacy test
+      - working-directory: mod
+        run: ./gradlew -p modern :1.21.11:test :26.3:test
+      # Builds the three jars into mod/dist and fails on any test class in them.
+      - working-directory: mod
+        run: ./gradlew buildAll
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked -p hengst-cli
+      - name: Manifest and checksums
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          # Refuses a missing, extra or misnamed jar and validates the result like the launcher does.
+          target/debug/hengst companion manifest --dist mod/dist --version "$VERSION" > release/companion-mod.json
+          for game in 1.8.9 1.21.11 26.3; do
+            cp "mod/dist/hengst-mod-$VERSION+$game.jar" release/
+          done
+          (cd release && sha512sum hengst-mod-*.jar > SHA512SUMS)
+          {
+            echo "## Hengst mod $VERSION"
+            echo
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo
+            echo "companion-mod.json (copy into data/companion-mod.json):"
+            echo
+            echo '```json'
+            cat release/companion-mod.json
+            echo '```'
+            echo
+            echo "SHA512SUMS:"
+            echo
+            echo '```'
+            cat release/SHA512SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-release
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The only write access of this workflow: creating the tag and the release.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mod-release
+          path: release
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="mod-v$VERSION"
+          cd release
+          # Exactly the files the build job made, and the checksums still match.
+          expected=$(printf '%s\n' SHA512SUMS companion-mod.json "hengst-mod-$VERSION+1.21.11.jar" "hengst-mod-$VERSION+1.8.9.jar" "hengst-mod-$VERSION+26.3.jar" | LC_ALL=C sort)
+          actual=$(ls -1 | LC_ALL=C sort)
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::unexpected release files: $actual"
+            exit 1
+          fi
+          sha512sum -c SHA512SUMS
+          # Checked again right before writing: another run may have created it meanwhile.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+          if printf '%s\n' "$tags" "$releases" | grep -Fxq "$tag"; then
+            echo "::error::$tag already exists; a release is never overwritten"
+            exit 1
+          fi
+          # The tag goes on the commit the jars were built from.
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SHA" --prerelease \
+            --title "Hengst mod $VERSION" \
+            --notes "Hengst mod $VERSION for 1.8.9 (Legacy Fabric), 1.21.11 and 26.3 (Fabric). Built from $SHA. Not an official Minecraft product." \
+            "hengst-mod-$VERSION+1.8.9.jar" "hengst-mod-$VERSION+1.21.11.jar" "hengst-mod-$VERSION+26.3.jar" \
+            SHA512SUMS companion-mod.json

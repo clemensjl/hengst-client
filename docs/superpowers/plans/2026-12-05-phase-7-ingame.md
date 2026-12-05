@@ -546,7 +546,7 @@ Gemeinsame Dateien beider Ströme: `docs/begleitmod-spec.md` (Mod-Strom schreibt
 
 ## Handgriff des Inhabers (einziger)
 
-Nach dem Merge von M8: auf GitHub unter „Actions“ den Workflow „mod-release“ mit der Version `0.9.0` starten. Das veröffentlicht die drei Jars als Vorabversion unter dem Tag `mod-v0.9.0`; das ist der unwiderrufliche Schritt (öffentliche Dateien, auf die künftige Launcher zeigen). Danach übernimmt ein Agent L8. Die Markierung „Vorabversion“ nimmt der Inhaber nach W5 zurück, wenn er will.
+Nach dem Merge von M8: auf GitHub unter „Actions“ den Workflow „mod-release“ öffnen, „Run workflow“ wählen, Branch `main` lassen, bei „version“ `0.9.0` eintragen (muss `mod_version` in `mod/gradle.properties` gleichen) und starten. Das veröffentlicht die drei Jars als Vorabversion unter dem Tag `mod-v0.9.0`; das ist der unwiderrufliche Schritt (öffentliche Dateien, auf die künftige Launcher zeigen). Danach übernimmt ein Agent L8. Die Markierung „Vorabversion“ nimmt der Inhaber nach W5 zurück, wenn er will.
 
 ---
 
