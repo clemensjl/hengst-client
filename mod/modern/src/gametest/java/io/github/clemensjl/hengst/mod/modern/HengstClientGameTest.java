@@ -4,6 +4,9 @@ import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.clemensjl.hengst.mod.common.FeatureCatalog;
 import io.github.clemensjl.hengst.mod.common.HengstCore;
+import io.github.clemensjl.hengst.mod.common.bench.BenchConfig;
+import io.github.clemensjl.hengst.mod.common.bench.BenchControl;
+import io.github.clemensjl.hengst.mod.common.bench.BenchRun;
 import io.github.clemensjl.hengst.mod.common.config.ModuleConfig;
 import io.github.clemensjl.hengst.mod.common.config.Profile;
 import io.github.clemensjl.hengst.mod.common.config.ProfileStore;
@@ -13,6 +16,9 @@ import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
+import io.github.clemensjl.hengst.mod.common.json.Json;
+import io.github.clemensjl.hengst.mod.common.json.JsonException;
+import io.github.clemensjl.hengst.mod.common.json.JsonObjects;
 import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
 import io.github.clemensjl.hengst.mod.common.layout.Anchor;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
@@ -342,6 +348,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 + core.renderer().activeCount());
         pass("after the M1a steps only the four M0 modules are active");
 
+        benchRun(ctx, core);
         dragFpsToBottomRight(ctx, core, layout);
         bindToggleForRestart(ctx);
     }
@@ -1837,6 +1844,62 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         int x2 = l.w + m.defaultOffsetX();
         int y1 = m.defaultOffsetY();
         return new int[] {x2 - w, y1, x2, y1 + h};
+    }
+
+    /**
+     * A short measuring run in the test world through the real control (commands, turntable, focus, renderer, mod
+     * count), attached without the system property; only stopping the game is replaced by a flag. The result file
+     * must be valid and plausible, and the HUD must be off while the run is attached.
+     */
+    private static void benchRun(ClientGameTestContext ctx, HengstCore core) {
+        Path result = FabricLoader.getInstance().getGameDir().resolve("hengst-bench-test").resolve("result.json");
+        boolean[] stopped = new boolean[1];
+        ModernBenchControl real = new ModernBenchControl();
+        BenchControl control = new BenchControl() {
+            @Override public boolean titleScreenShown() { return real.titleScreenShown(); }
+            @Override public void openOrCreateWorld(String name, long seed) { throw new AssertionError("already in a world"); }
+            @Override public List<String> setupCommands() { return real.setupCommands(); }
+            @Override public void runServerCommand(String command) { real.runServerCommand(command); }
+            @Override public void setView(float yaw, float pitch) { real.setView(yaw, pitch); }
+            @Override public boolean windowFocused() { return real.windowFocused(); }
+            @Override public boolean playerAlive() { return real.playerAlive(); }
+            @Override public String glRenderer() { return real.glRenderer(); }
+            @Override public int loadedModCount() { return real.loadedModCount(); }
+            @Override public void stopGame() { stopped[0] = true; }
+        };
+        BenchConfig config = new BenchConfig("hengst-test", 1L, 2, 3, 90.0, 10.0, result, false);
+        ctx.runOnClient(mc -> core.attachBenchForTest(control, config));
+        ctx.waitTick();
+        check(layout(ctx).draws == 0, "the core draws no HUD while a measuring run is attached");
+        waitUntil(ctx, mc -> stopped[0], 15_000, "the measuring run ends and asks the game to stop");
+        check(ctx.computeOnClient(mc -> core.benchForTest().phase()) == BenchRun.Phase.DONE, "run done");
+        float yaw = ctx.computeOnClient(mc -> mc.player.getYRot());
+        check(yaw > 90f, "the turntable turned the view, yaw " + yaw);
+        Map<String, Object> r;
+        try {
+            r = JsonObjects.object(Json.parse(new String(Files.readAllBytes(result), StandardCharsets.UTF_8)));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (JsonException e) {
+            throw new AssertionError("the result file is not valid JSON", e);
+        }
+        check(Boolean.TRUE.equals(r.get("valid")), "the run is valid (window focused, no screen), got " + r.get("problems"));
+        long frames = (Long) r.get("frames");
+        double avg = ((Number) r.get("avgFps")).doubleValue();
+        double low = ((Number) r.get("onePercentLowFps")).doubleValue();
+        check(frames > 30, "frames recorded over 3 s, got " + frames);
+        check(avg > 10 && low > 0 && low <= avg, "plausible FPS: avg " + avg + ", 1 % low " + low);
+        check(Math.abs(((Number) r.get("durationMs")).doubleValue() - 3000) < 200, "about 3 s measured");
+        check(ModernPlatform.gameVersion().id().equals(r.get("gameVersion")), "game version " + r.get("gameVersion"));
+        check(((Long) r.get("modCount")) >= 2, "the mod and the API mod counted, got " + r.get("modCount"));
+        String renderer = (String) r.get("renderer");
+        check(renderer != null && !renderer.isEmpty(), "renderer name, got " + renderer);
+        ctx.runOnClient(mc -> core.detachBenchForTest());
+        ctx.waitTick();
+        check(layout(ctx).draws > 0, "the HUD is drawn again after the run is detached");
+        face(ctx, 0f);
+        pass("measuring run: " + frames + " frames, " + Math.round(avg) + " FPS average, " + Math.round(low)
+                + " FPS 1 % low, renderer " + renderer + ", result valid");
     }
 
     private static void face(ClientGameTestContext ctx, float yaw) {

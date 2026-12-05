@@ -9,6 +9,8 @@ use hengst_core::libraries::maven_path;
 use hengst_core::loaders::forge;
 use hengst_core::loaders::{LoaderEndpoints, LoaderKind, LoaderRequest};
 use hengst_core::paths::Paths;
+use hengst_core::perf::jvm::{GcMode, Priority};
+use hengst_core::perf::memory::Memory;
 use hengst_core::process::ProcessRunner;
 use hengst_core::progress::{Progress, ProgressSink};
 use hengst_core::Error;
@@ -53,11 +55,14 @@ fn opts(version: &str, loader: Option<(LoaderKind, Option<&str>)>) -> LaunchOpti
         instance: None,
         account: Account::offline("Dev"),
         java: None,
-        memory_mb: 1024,
+        memory: Memory::Mb(1024),
         loader: loader.map(|(kind, v)| LoaderRequest {
             kind,
             version: v.map(String::from),
         }),
+        // No collector flags: these tests compare the loader's command lines exactly.
+        gc: GcMode::None,
+        priority: Priority::Normal,
     }
 }
 

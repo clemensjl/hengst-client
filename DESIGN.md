@@ -33,42 +33,43 @@ All colors are CSS custom properties on `:root` (light) and `.dark` (dark) in `a
 
 ### 2.1 Token table
 
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| `--bg` | `#F3F4F6` | `#121417` | Window background, sidebar, native window background at creation |
-| `--surface` | `#FAFAFB` | `#1A1D21` | Content column (header and view), log area |
-| `--surface-raised` | `#FDFDFE` | `#22262B` | Inputs, dialogs, popovers, menus, toasts, error panels |
-| `--border` | `#D9DCE1` | `#2E333A` | Decorative hairlines: sidebar edge, header line when scrolled, list column header, light-theme outline of floating layers, error panel outline |
-| `--border-strong` | `#B9BEC6` | `#454C55` | Decorative: dark-theme outline of floating layers, separators inside menus in dark, progress track, scrollbar thumb (`scrollbar-color: var(--border-strong) transparent` on `html`, and the ScrollArea thumb) |
-| `--border-control` | `#858C96` | `#6E7680` | The boundary of an interactive control when it is its only boundary: input, select and combobox trigger, checkbox, segment, secondary button, switch track (off), account chip |
-| `--text` | `#1A1D21` | `#E7E9EC` | Primary text, icons next to primary text, selected-row check, links, progress fill, checkbox and switch "on" fill |
-| `--text-muted` | `#59616D` | `#9AA3AE` | Secondary text, help lines, column labels, row meta, inactive nav, switch thumb (off) |
-| `--text-disabled` | `#8B929C` | `#6B737D` | Text and icons of disabled controls only |
-| `--accent` | `#1D6F80` | `#4FB0C2` | Primary button fill, active nav icon. Nothing else |
-| `--accent-hover` | `#185E6D` | `#69BECD` | Primary button hover |
-| `--accent-pressed` | `#134E5B` | `#86CCD8` | Primary button pressed |
-| `--on-accent` | `#F6FBFC` | `#0B1A1E` | Text and icons on the three accent fills |
-| `--focus` | `#1D6F80` | `#69BECD` | Focus outline |
-| `--danger` | `#B42318` | `#F4756B` | Destructive button fill, error text, error icons, "Delete" menu item |
-| `--danger-hover` | `#A62016` | `#FA877E` | Destructive button hover |
-| `--danger-pressed` | `#971D14` | `#FC9990` | Destructive button pressed |
-| `--on-danger` | `#FFF7F6` | `#1F0A08` | Text and icons on the three danger fills |
-| `--warning` | `#8A5A00` | `#E0A93B` | Warning text and icons, warning badge text |
-| `--success` | `#2D7A4E` | `#5BB683` | Success icon in toasts, the "running" dot |
-| `--hover` | `#EAECEF` | `#2A2F35` | Hover fill of ghost buttons, list rows, menu items, nav items; skeleton blocks; disabled button fill |
-| `--selected` | `#E1E4E8` | `#2F343B` | Selected list row, active nav item, selected segment, open chip, pressed secondary and ghost buttons |
-| `--selection` | `#C4E0E6` | `#2C5560` | Text selection (`::selection`) only. A pale tint of the accent hue, but a system-level affordance for selected text, not one of the three accent uses in 2.2 |
-| `--highlight` | `#F6E3A1` | `#5C4A12` | Search hits in the log (`<mark>`) |
-| `--overlay` | `rgb(16 18 20 / 0.40)` | `rgb(0 0 0 / 0.60)` | Backdrop behind dialogs |
-| `--elevation-1` | `0 8px 24px rgb(16 18 20 / 0.14)` | `0 8px 24px rgb(0 0 0 / 0.45)` | Shadow of floating layers (section 5) |
-| `--log-error` | `#B42318` | `#F4756B` | Log lines with level ERROR or FATAL (same as `--danger`) |
-| `--log-warn` | `#8A5A00` | `#E0A93B` | Log lines with level WARN (same as `--warning`) |
-| `--log-info` | `#1A1D21` | `#E7E9EC` | Log lines with level INFO and lines without a level (same as `--text`) |
-| `--log-debug` | `#59616D` | `#9AA3AE` | Log lines with level DEBUG or TRACE (same as `--text-muted`) |
+| Token              | Light                             | Dark                           | Use                                                                                                                                                                                                           |
+| ------------------ | --------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--bg`             | `#F3F4F6`                         | `#121417`                      | Window background, sidebar, native window background at creation                                                                                                                                              |
+| `--surface`        | `#FAFAFB`                         | `#1A1D21`                      | Content column (header and view), log area                                                                                                                                                                    |
+| `--surface-raised` | `#FDFDFE`                         | `#22262B`                      | Inputs, dialogs, popovers, menus, toasts, error panels                                                                                                                                                        |
+| `--border`         | `#D9DCE1`                         | `#2E333A`                      | Decorative hairlines: sidebar edge, header line when scrolled, list column header, light-theme outline of floating layers, error panel outline                                                                |
+| `--border-strong`  | `#B9BEC6`                         | `#454C55`                      | Decorative: dark-theme outline of floating layers, separators inside menus in dark, progress track, scrollbar thumb (`scrollbar-color: var(--border-strong) transparent` on `html`, and the ScrollArea thumb) |
+| `--border-control` | `#858C96`                         | `#6E7680`                      | The boundary of an interactive control when it is its only boundary: input, select and combobox trigger, checkbox, segment, secondary button, switch track (off), account chip                                |
+| `--text`           | `#1A1D21`                         | `#E7E9EC`                      | Primary text, icons next to primary text, selected-row check, links, progress fill, checkbox and switch "on" fill                                                                                             |
+| `--text-muted`     | `#59616D`                         | `#9AA3AE`                      | Secondary text, help lines, column labels, row meta, inactive nav, switch thumb (off)                                                                                                                         |
+| `--text-disabled`  | `#8B929C`                         | `#6B737D`                      | Text and icons of disabled controls only                                                                                                                                                                      |
+| `--accent`         | `#1D6F80`                         | `#4FB0C2`                      | Primary button fill, active nav icon. Nothing else                                                                                                                                                            |
+| `--accent-hover`   | `#185E6D`                         | `#69BECD`                      | Primary button hover                                                                                                                                                                                          |
+| `--accent-pressed` | `#134E5B`                         | `#86CCD8`                      | Primary button pressed                                                                                                                                                                                        |
+| `--on-accent`      | `#F6FBFC`                         | `#0B1A1E`                      | Text and icons on the three accent fills                                                                                                                                                                      |
+| `--focus`          | `#1D6F80`                         | `#69BECD`                      | Focus outline                                                                                                                                                                                                 |
+| `--danger`         | `#B42318`                         | `#F4756B`                      | Destructive button fill, error text, error icons, "Delete" menu item                                                                                                                                          |
+| `--danger-hover`   | `#A62016`                         | `#FA877E`                      | Destructive button hover                                                                                                                                                                                      |
+| `--danger-pressed` | `#971D14`                         | `#FC9990`                      | Destructive button pressed                                                                                                                                                                                    |
+| `--on-danger`      | `#FFF7F6`                         | `#1F0A08`                      | Text and icons on the three danger fills                                                                                                                                                                      |
+| `--warning`        | `#8A5A00`                         | `#E0A93B`                      | Warning text and icons, warning badge text                                                                                                                                                                    |
+| `--success`        | `#2D7A4E`                         | `#5BB683`                      | Success icon in toasts, the "running" dot                                                                                                                                                                     |
+| `--hover`          | `#EAECEF`                         | `#2A2F35`                      | Hover fill of ghost buttons, list rows, menu items, nav items; skeleton blocks; disabled button fill                                                                                                          |
+| `--selected`       | `#E1E4E8`                         | `#2F343B`                      | Selected list row, active nav item, selected segment, open chip, pressed secondary and ghost buttons                                                                                                          |
+| `--selection`      | `#C4E0E6`                         | `#2C5560`                      | Text selection (`::selection`) only. A pale tint of the accent hue, but a system-level affordance for selected text, not one of the three accent uses in 2.2                                                  |
+| `--highlight`      | `#F6E3A1`                         | `#5C4A12`                      | Search hits in the log (`<mark>`)                                                                                                                                                                             |
+| `--overlay`        | `rgb(16 18 20 / 0.40)`            | `rgb(0 0 0 / 0.60)`            | Backdrop behind dialogs                                                                                                                                                                                       |
+| `--elevation-1`    | `0 8px 24px rgb(16 18 20 / 0.14)` | `0 8px 24px rgb(0 0 0 / 0.45)` | Shadow of floating layers (section 5)                                                                                                                                                                         |
+| `--log-error`      | `#B42318`                         | `#F4756B`                      | Log lines with level ERROR or FATAL (same as `--danger`)                                                                                                                                                      |
+| `--log-warn`       | `#8A5A00`                         | `#E0A93B`                      | Log lines with level WARN (same as `--warning`)                                                                                                                                                               |
+| `--log-info`       | `#1A1D21`                         | `#E7E9EC`                      | Log lines with level INFO and lines without a level (same as `--text`)                                                                                                                                        |
+| `--log-debug`      | `#59616D`                         | `#9AA3AE`                      | Log lines with level DEBUG or TRACE (same as `--text-muted`)                                                                                                                                                  |
 
 Border roles (plan, Task 1): `--border` and `--border-strong` are decorative. They separate regions, rows, panels and dialogs that are also recognizable by surface step, spacing or labels, carry no information on their own, and have no contrast requirement. Every line that is the only boundary of an interactive control uses `--border-control`, which reaches 3:1 against `--bg`, `--surface` and `--surface-raised` (WCAG 1.4.11). shadcn's `--input` points at `--border-control` and never at `--border` or `--border-strong`.
 
 Rules for text on tinted backgrounds:
+
 - On `--selection` and `--highlight`, text is always `--text`, whatever its level color was (`::selection` and `mark` set `color: var(--text)`).
 - Warning and danger text sit on `--bg`, `--surface`, `--surface-raised`, `--hover` or `--selected` only.
 
@@ -77,6 +78,7 @@ Rules for text on tinted backgrounds:
 `--accent` is a petrol teal (light `#1D6F80`, HSL about 191°, 63 %, 31 %; dark `#4FB0C2`, lighter and less saturated for dark surfaces). Reason: a cool, technical color that reads as "tool", stays calm at the low saturation the rules ask for (below 80 %), and keeps 4.5:1 for text on it in both themes. It is deliberately not the grass or creeper greens associated with the game, not the bright green of Modrinth App, and not the saturated blues, purples or reds that other launchers use as their signature. It is also not the AI-default violet or the terracotta-and-cream pairing.
 
 The accent appears on exactly three kinds of element (design-unslop F7):
+
 1. The primary action: the one primary button of a screen or dialog, including the Play button.
 2. The selected state of the navigation: the icon of the active nav item.
 3. The focus ring (`--focus`, the same hue).
@@ -87,60 +89,60 @@ Everything that earlier drafts tinted with the accent uses neutral tokens: selec
 
 Text pairs need 4.5:1; control boundaries, focus ring, icons and the progress fill need 3:1. Every value is computed from the hex values in 2.1 with (L1 + 0.05) / (L2 + 0.05).
 
-| Foreground | Background | Light | Dark | Requirement |
-|---|---|---|---|---|
-| `--text` | `--bg` | 15.37 | 15.17 | 4.5 |
-| `--text` | `--surface` | 16.21 | 13.90 | 4.5 |
-| `--text` | `--surface-raised` | 16.64 | 12.51 | 4.5 |
-| `--text` | `--hover` | 14.29 | 11.09 | 4.5 |
-| `--text` | `--selected` | 13.26 | 10.31 | 4.5 |
-| `--text` | `--selection` | 12.20 | 6.70 | 4.5 |
-| `--text` | `--highlight` | 13.23 | 7.07 | 4.5 |
-| `--text-muted` | `--bg` | 5.69 | 7.23 | 4.5 |
-| `--text-muted` | `--surface` | 6.00 | 6.62 | 4.5 |
-| `--text-muted` | `--surface-raised` | 6.16 | 5.96 | 4.5 |
-| `--text-muted` | `--hover` | 5.29 | 5.28 | 4.5 |
-| `--text-muted` | `--selected` | 4.91 | 4.91 | 4.5 |
-| `--text-disabled` | `--surface` | 3.01 | 3.52 | exempt (WCAG 1.4.3 excludes disabled controls) |
-| `--text-disabled` | `--surface-raised` | 3.09 | 3.17 | exempt |
-| `--text-disabled` | `--hover` (disabled button) | 2.65 | 2.81 | exempt; legibility comes from the visible reason next to every disabled control (10.0) |
-| `--on-accent` | `--accent` | 5.53 | 7.05 | 4.5 |
-| `--on-accent` | `--accent-hover` | 7.03 | 8.34 | 4.5 |
-| `--on-accent` | `--accent-pressed` | 8.87 | 9.86 | 4.5 |
-| `--on-danger` | `--danger` | 6.23 | 6.88 | 4.5 |
-| `--on-danger` | `--danger-hover` | 7.00 | 7.99 | 4.5 |
-| `--on-danger` | `--danger-pressed` | 7.95 | 9.14 | 4.5 |
-| `--accent` (nav icon) | `--selected` | 4.53 | 4.97 | 3 |
-| `--accent` (primary fill) | `--bg` | 5.25 | 7.31 | 3 (plan Task 3 test) |
-| `--accent` (primary fill) | `--surface` | 5.53 | 6.70 | 3 |
-| `--accent` (primary fill) | `--surface-raised` | 5.68 | 6.03 | 3 |
-| `--focus` | `--bg` | 5.25 | 8.65 | 3 |
-| `--focus` | `--surface` | 5.53 | 7.93 | 3 |
-| `--focus` | `--surface-raised` | 5.68 | 7.14 | 3 |
-| `--focus` | `--hover` | 4.88 | 6.33 | 3 |
-| `--focus` | `--selected` | 4.53 | 5.88 | 3 |
-| `--border-control` | `--bg` | 3.08 | 4.01 | 3 |
-| `--border-control` | `--surface` | 3.25 | 3.68 | 3 |
-| `--border-control` | `--surface-raised` | 3.34 | 3.31 | 3 |
-| `--danger` | `--bg` | 5.97 | 6.68 | 4.5 |
-| `--danger` | `--surface` | 6.30 | 6.12 | 4.5 |
-| `--danger` | `--surface-raised` | 6.47 | 5.51 | 4.5 |
-| `--danger` | `--hover` (highlighted "Delete") | 5.55 | 4.89 | 4.5 |
-| `--danger` | `--selected` | 5.15 | 4.54 | 4.5 |
-| `--warning` | `--bg` | 5.39 | 8.71 | 4.5 |
-| `--warning` | `--surface` | 5.68 | 7.98 | 4.5 |
-| `--warning` | `--surface-raised` | 5.83 | 7.18 | 4.5 |
-| `--warning` | `--hover` (badge in a highlighted menu item) | 5.01 | 6.37 | 4.5 |
-| `--warning` | `--selected` | 4.65 | 5.91 | 4.5 |
-| `--success` (icon, dot) | `--bg` | 4.76 | 7.44 | 3 |
-| `--success` | `--surface` | 5.03 | 6.82 | 3 |
-| `--success` | `--surface-raised` | 5.16 | 6.13 | 3 |
-| `--bg` (checkbox check, switch thumb on) | `--text` | 15.37 | 15.17 | 3 |
-| `--text-muted` (switch thumb off) | `--hover` | 5.29 | 5.28 | 3 |
-| `--text` (progress fill) | `--border-strong` (progress track) | 9.06 | 7.14 | 3 |
-| `--border-strong` (progress track) | `--surface` | 1.79 | 1.95 | none (decorative; the track shows the remaining length, the fill carries the value) |
-| Tooltip text `--bg` | `--text` | 15.37 | 15.17 | 4.5 |
-| Brand mark `#1D6F80` | `--bg` | 5.25 | 3.20 | 3 (graphic); the dark margin is small, the mark's own "H" carries it at 5.53 |
+| Foreground                               | Background                                   | Light | Dark  | Requirement                                                                            |
+| ---------------------------------------- | -------------------------------------------- | ----- | ----- | -------------------------------------------------------------------------------------- |
+| `--text`                                 | `--bg`                                       | 15.37 | 15.17 | 4.5                                                                                    |
+| `--text`                                 | `--surface`                                  | 16.21 | 13.90 | 4.5                                                                                    |
+| `--text`                                 | `--surface-raised`                           | 16.64 | 12.51 | 4.5                                                                                    |
+| `--text`                                 | `--hover`                                    | 14.29 | 11.09 | 4.5                                                                                    |
+| `--text`                                 | `--selected`                                 | 13.26 | 10.31 | 4.5                                                                                    |
+| `--text`                                 | `--selection`                                | 12.20 | 6.70  | 4.5                                                                                    |
+| `--text`                                 | `--highlight`                                | 13.23 | 7.07  | 4.5                                                                                    |
+| `--text-muted`                           | `--bg`                                       | 5.69  | 7.23  | 4.5                                                                                    |
+| `--text-muted`                           | `--surface`                                  | 6.00  | 6.62  | 4.5                                                                                    |
+| `--text-muted`                           | `--surface-raised`                           | 6.16  | 5.96  | 4.5                                                                                    |
+| `--text-muted`                           | `--hover`                                    | 5.29  | 5.28  | 4.5                                                                                    |
+| `--text-muted`                           | `--selected`                                 | 4.91  | 4.91  | 4.5                                                                                    |
+| `--text-disabled`                        | `--surface`                                  | 3.01  | 3.52  | exempt (WCAG 1.4.3 excludes disabled controls)                                         |
+| `--text-disabled`                        | `--surface-raised`                           | 3.09  | 3.17  | exempt                                                                                 |
+| `--text-disabled`                        | `--hover` (disabled button)                  | 2.65  | 2.81  | exempt; legibility comes from the visible reason next to every disabled control (10.0) |
+| `--on-accent`                            | `--accent`                                   | 5.53  | 7.05  | 4.5                                                                                    |
+| `--on-accent`                            | `--accent-hover`                             | 7.03  | 8.34  | 4.5                                                                                    |
+| `--on-accent`                            | `--accent-pressed`                           | 8.87  | 9.86  | 4.5                                                                                    |
+| `--on-danger`                            | `--danger`                                   | 6.23  | 6.88  | 4.5                                                                                    |
+| `--on-danger`                            | `--danger-hover`                             | 7.00  | 7.99  | 4.5                                                                                    |
+| `--on-danger`                            | `--danger-pressed`                           | 7.95  | 9.14  | 4.5                                                                                    |
+| `--accent` (nav icon)                    | `--selected`                                 | 4.53  | 4.97  | 3                                                                                      |
+| `--accent` (primary fill)                | `--bg`                                       | 5.25  | 7.31  | 3 (plan Task 3 test)                                                                   |
+| `--accent` (primary fill)                | `--surface`                                  | 5.53  | 6.70  | 3                                                                                      |
+| `--accent` (primary fill)                | `--surface-raised`                           | 5.68  | 6.03  | 3                                                                                      |
+| `--focus`                                | `--bg`                                       | 5.25  | 8.65  | 3                                                                                      |
+| `--focus`                                | `--surface`                                  | 5.53  | 7.93  | 3                                                                                      |
+| `--focus`                                | `--surface-raised`                           | 5.68  | 7.14  | 3                                                                                      |
+| `--focus`                                | `--hover`                                    | 4.88  | 6.33  | 3                                                                                      |
+| `--focus`                                | `--selected`                                 | 4.53  | 5.88  | 3                                                                                      |
+| `--border-control`                       | `--bg`                                       | 3.08  | 4.01  | 3                                                                                      |
+| `--border-control`                       | `--surface`                                  | 3.25  | 3.68  | 3                                                                                      |
+| `--border-control`                       | `--surface-raised`                           | 3.34  | 3.31  | 3                                                                                      |
+| `--danger`                               | `--bg`                                       | 5.97  | 6.68  | 4.5                                                                                    |
+| `--danger`                               | `--surface`                                  | 6.30  | 6.12  | 4.5                                                                                    |
+| `--danger`                               | `--surface-raised`                           | 6.47  | 5.51  | 4.5                                                                                    |
+| `--danger`                               | `--hover` (highlighted "Delete")             | 5.55  | 4.89  | 4.5                                                                                    |
+| `--danger`                               | `--selected`                                 | 5.15  | 4.54  | 4.5                                                                                    |
+| `--warning`                              | `--bg`                                       | 5.39  | 8.71  | 4.5                                                                                    |
+| `--warning`                              | `--surface`                                  | 5.68  | 7.98  | 4.5                                                                                    |
+| `--warning`                              | `--surface-raised`                           | 5.83  | 7.18  | 4.5                                                                                    |
+| `--warning`                              | `--hover` (badge in a highlighted menu item) | 5.01  | 6.37  | 4.5                                                                                    |
+| `--warning`                              | `--selected`                                 | 4.65  | 5.91  | 4.5                                                                                    |
+| `--success` (icon, dot)                  | `--bg`                                       | 4.76  | 7.44  | 3                                                                                      |
+| `--success`                              | `--surface`                                  | 5.03  | 6.82  | 3                                                                                      |
+| `--success`                              | `--surface-raised`                           | 5.16  | 6.13  | 3                                                                                      |
+| `--bg` (checkbox check, switch thumb on) | `--text`                                     | 15.37 | 15.17 | 3                                                                                      |
+| `--text-muted` (switch thumb off)        | `--hover`                                    | 5.29  | 5.28  | 3                                                                                      |
+| `--text` (progress fill)                 | `--border-strong` (progress track)           | 9.06  | 7.14  | 3                                                                                      |
+| `--border-strong` (progress track)       | `--surface`                                  | 1.79  | 1.95  | none (decorative; the track shows the remaining length, the fill carries the value)    |
+| Tooltip text `--bg`                      | `--text`                                     | 15.37 | 15.17 | 4.5                                                                                    |
+| Brand mark `#1D6F80`                     | `--bg`                                       | 5.25  | 3.20  | 3 (graphic); the dark margin is small, the mark's own "H" carries it at 5.53           |
 
 Log colors are aliases, so their contrast on `--surface` (the log background) is the `--danger`, `--warning`, `--text` and `--text-muted` rows (dark error 6.12). The focus outline sits 2 px outside the control and is measured against the surface around it, never against the control fill; inside menus it is drawn inset on the item and measured against `--hover` (row "`--focus` on `--hover`"). The checkbox box keeps its `--surface-raised` interior in every context, so its `--border-control` boundary is measured against that interior (3.34 / 3.31); against a `--hover` highlighted menu item outside it, the boundary is 2.87 / 2.93, which is acceptable because the interior side already meets 3:1.
 
@@ -150,37 +152,39 @@ shadcn/ui (https://ui.shadcn.com/docs/theming, read 21.11.2026) defines `--radiu
 
 Generated components use both the utilities and, in places, the raw variables. So the shadcn names are declared on `:root` (they reference our tokens and need no `.dark` copy, because the tokens they point at change per theme), with one exception: `--accent` is our brand token, so shadcn's "accent" role (the hover fill of menu items and ghost buttons) exists only as the utility.
 
-| shadcn variable on `:root` | Value | Utility in `@theme inline` |
-|---|---|---|
-| `--background` | `var(--bg)` | `--color-background: var(--bg)` |
-| `--foreground` | `var(--text)` | `--color-foreground: var(--text)` |
-| `--card` | `var(--surface)` | `--color-card: var(--surface)` |
-| `--card-foreground` | `var(--text)` | `--color-card-foreground: var(--text)` |
-| `--popover` | `var(--surface-raised)` | `--color-popover: var(--surface-raised)` |
-| `--popover-foreground` | `var(--text)` | `--color-popover-foreground: var(--text)` |
-| `--primary` | `var(--accent)` | `--color-primary: var(--accent)` |
-| `--primary-foreground` | `var(--on-accent)` | `--color-primary-foreground: var(--on-accent)` |
-| `--secondary` | `var(--surface-raised)` | `--color-secondary: var(--surface-raised)` |
-| `--secondary-foreground` | `var(--text)` | `--color-secondary-foreground: var(--text)` |
-| `--muted` | `var(--hover)` | `--color-muted: var(--hover)` |
-| `--muted-foreground` | `var(--text-muted)` | `--color-muted-foreground: var(--text-muted)` |
-| (not declared: name taken) | | `--color-accent: var(--hover)` |
-| `--accent-foreground` | `var(--text)` | `--color-accent-foreground: var(--text)` |
-| `--destructive` | `var(--danger)` | `--color-destructive: var(--danger)` |
-| `--destructive-foreground` | `var(--on-danger)` | `--color-destructive-foreground: var(--on-danger)` |
-| `--border` | (our token, same name and meaning) | `--color-border: var(--border)` |
-| `--input` | `var(--border-control)` | `--color-input: var(--border-control)` |
-| `--ring` | `var(--focus)` | `--color-ring: var(--focus)` |
-| `--radius` | `var(--radius-panel)` | radius scale below |
+| shadcn variable on `:root` | Value                              | Utility in `@theme inline`                         |
+| -------------------------- | ---------------------------------- | -------------------------------------------------- |
+| `--background`             | `var(--bg)`                        | `--color-background: var(--bg)`                    |
+| `--foreground`             | `var(--text)`                      | `--color-foreground: var(--text)`                  |
+| `--card`                   | `var(--surface)`                   | `--color-card: var(--surface)`                     |
+| `--card-foreground`        | `var(--text)`                      | `--color-card-foreground: var(--text)`             |
+| `--popover`                | `var(--surface-raised)`            | `--color-popover: var(--surface-raised)`           |
+| `--popover-foreground`     | `var(--text)`                      | `--color-popover-foreground: var(--text)`          |
+| `--primary`                | `var(--accent)`                    | `--color-primary: var(--accent)`                   |
+| `--primary-foreground`     | `var(--on-accent)`                 | `--color-primary-foreground: var(--on-accent)`     |
+| `--secondary`              | `var(--surface-raised)`            | `--color-secondary: var(--surface-raised)`         |
+| `--secondary-foreground`   | `var(--text)`                      | `--color-secondary-foreground: var(--text)`        |
+| `--muted`                  | `var(--hover)`                     | `--color-muted: var(--hover)`                      |
+| `--muted-foreground`       | `var(--text-muted)`                | `--color-muted-foreground: var(--text-muted)`      |
+| (not declared: name taken) |                                    | `--color-accent: var(--hover)`                     |
+| `--accent-foreground`      | `var(--text)`                      | `--color-accent-foreground: var(--text)`           |
+| `--destructive`            | `var(--danger)`                    | `--color-destructive: var(--danger)`               |
+| `--destructive-foreground` | `var(--on-danger)`                 | `--color-destructive-foreground: var(--on-danger)` |
+| `--border`                 | (our token, same name and meaning) | `--color-border: var(--border)`                    |
+| `--input`                  | `var(--border-control)`            | `--color-input: var(--border-control)`             |
+| `--ring`                   | `var(--focus)`                     | `--color-ring: var(--focus)`                       |
+| `--radius`                 | `var(--radius-panel)`              | radius scale below                                 |
 
 Not declared: `--chart-*` (no charts in v0.1) and `--sidebar-*` (the sidebar is our own `Sidebar.tsx`). Our own tokens also get utilities in the same block (`--color-surface`, `--color-surface-raised`, `--color-border-strong`, `--color-border-control`, `--color-text`, `--color-text-muted`, `--color-text-disabled`, `--color-accent-hover`, `--color-accent-pressed`, `--color-on-accent`, `--color-focus`, `--color-danger`, `--color-danger-hover`, `--color-danger-pressed`, `--color-on-danger`, `--color-warning`, `--color-success`, `--color-hover`, `--color-selected`, `--color-selection`, `--color-highlight`, `--color-overlay`, `--color-log-error`, `--color-log-warn`, `--color-log-info`, `--color-log-debug`, `--color-bg`). In hand-written code the brand accent is `bg-primary`; the utility name `accent` belongs to shadcn and means the hover fill.
 
 Radius, shadow and font scale in `@theme inline`:
+
 - `--radius-sm: var(--radius-control)`, `--radius-md: var(--radius-control)`, `--radius-lg: var(--radius-panel)`, `--radius-xl: var(--radius-panel)`, `--radius-2xl: var(--radius-panel)`, `--radius-3xl: var(--radius-panel)`, `--radius-4xl: var(--radius-panel)`.
 - `--shadow-xs: none`, `--shadow-sm: none`, `--shadow-md: var(--elevation-1)`, `--shadow-lg: var(--elevation-1)`, `--shadow-xl: var(--elevation-1)`.
 - `--font-sans`, `--font-display`, `--font-mono` (section 3), `--ease-out` (section 8), the breakpoints and font sizes of 2.5.
 
 Task 3 duties beyond declaring tokens (the plan lists these generated-component details as unverified, so they are checked when running `shadcn add`):
+
 1. Patch generated components where their defaults contradict this document. Known candidates (verify when running `shadcn add`): `focus-visible:ring-[3px] ring-ring/50` and `focus-visible:border-ring` (replace with the outline in section 9), `outline-ring/50` in the base layer, `hover:bg-primary/90` (use `--accent-hover`, `--accent-pressed`), `hover:bg-destructive/90` and `dark:bg-destructive/60` (use `--danger-hover`, `--danger-pressed`), `dark:bg-input/30` (inputs use `--surface-raised` in both themes), `text-white` on the destructive button (use `text-destructive-foreground`), `rounded-md` on floating layers (popover, dropdown, select and command content use `rounded-lg`), `animate-pulse` on the skeleton (remove), `*-primary` utilities (`bg-primary`, `border-primary`, `text-primary`, `fill-primary`, `ring-primary`) in the checkbox, switch, progress, radio group, badge, tooltip and the button's `link` variant (replace with the neutral tokens of 10.8, 10.12, 10.14, 10.15 and 10.1: `--text` fills, `--bg` check and thumb, `--border-strong` track, badge colors, inverse tooltip colors, `--text` link), and the Sonner wrapper's style variables (`--normal-bg`, `--normal-text`, `--normal-border`, `--border-radius`; verify the names when running `shadcn add`, then point them at `--surface-raised`, `--text`, `--border` / `--border-strong` and `--radius-panel`).
 2. A gate in `src/styles/tokens.test.ts` that runs over `src/components/ui/**`: every `var(--x)` resolves to a property declared in `index.css` (or in Base UI's documented runtime variables such as `--transform-origin`), and none of `ring-ring/`, `outline-ring/`, `dark:`, `shadow-xs`, `shadow-sm` or `rounded-2xl`, `rounded-3xl`, `rounded-4xl` remains, and no raw `var(--accent)` appears (shadcn code that meant its hover role must use the utility). `primary` utility classes (`*-primary`, `*-primary-foreground`) are allowed only in the `primary` variant of `button.tsx`; anywhere else in `src/components/ui/**` the gate fails. The active navigation icon is hand-written code (`Sidebar.tsx`) and uses `text-primary` there. The exact class strings the generated files contain are verified when running `shadcn add`.
 3. A lint rule (ESLint `no-restricted-syntax` on class strings, or a test) that bans `bg-accent`, `text-accent` and `border-accent` outside `src/components/ui/`, so hand-written code cannot use shadcn's hover role by mistake when it means the brand accent.
@@ -191,48 +195,48 @@ Dark mode is class-based: `.dark` on `<html>`, Tailwind variant per https://tail
 
 Where each token is declared in `apps/desktop/src/styles/index.css`:
 
-| Group | Declared on | Notes |
-|---|---|---|
-| Colors of 2.1 (including `--overlay`, `--elevation-1`, the log colors) | `:root` (light) and `.dark` (dark) | The only tokens with two values |
-| shadcn names of 2.4 | `:root` only | They reference color tokens, so they follow the theme without a `.dark` copy |
-| `--space-1` to `--space-7` (section 4), `--radius-control`, `--radius-panel`, `--radius-pill` (section 5), `--dur-press`, `--dur-popover-in`, `--dur-popover-out`, `--dur-dialog-in`, `--dur-dialog-out`, `--dur-progress`, `--ease-out` (section 8) | `:root` only | Theme-independent |
-| Tailwind theme variables (`--color-*`, `--radius-*`, `--shadow-*`, `--font-*`, `--text-*`, `--breakpoint-*`, `--ease-out`) | `@theme inline` | Point at the tokens above; no hex values in this block |
+| Group                                                                                                                                                                                                                                                | Declared on                        | Notes                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
+| Colors of 2.1 (including `--overlay`, `--elevation-1`, the log colors)                                                                                                                                                                               | `:root` (light) and `.dark` (dark) | The only tokens with two values                                              |
+| shadcn names of 2.4                                                                                                                                                                                                                                  | `:root` only                       | They reference color tokens, so they follow the theme without a `.dark` copy |
+| `--space-1` to `--space-7` (section 4), `--radius-control`, `--radius-panel`, `--radius-pill` (section 5), `--dur-press`, `--dur-popover-in`, `--dur-popover-out`, `--dur-dialog-in`, `--dur-dialog-out`, `--dur-progress`, `--ease-out` (section 8) | `:root` only                       | Theme-independent                                                            |
+| Tailwind theme variables (`--color-*`, `--radius-*`, `--shadow-*`, `--font-*`, `--text-*`, `--breakpoint-*`, `--ease-out`)                                                                                                                           | `@theme inline`                    | Point at the tokens above; no hex values in this block                       |
 
 Breakpoints (inner window width; Tailwind's default `sm` to `2xl` are removed with `--breakpoint-*: initial` so nobody builds against them):
 
-| Variable | Value | Meaning |
-|---|---|---|
-| `--breakpoint-medium` | `880px` | Below it (`max-medium:`): narrow layout (7.3) |
-| `--breakpoint-wide` | `1200px` | From it (`wide:`): 216 px sidebar, 32 px content padding |
-| `--breakpoint-full` | `1280px` | From it (`full:`): one-row log toolbar (10.13) |
+| Variable              | Value    | Meaning                                                  |
+| --------------------- | -------- | -------------------------------------------------------- |
+| `--breakpoint-medium` | `880px`  | Below it (`max-medium:`): narrow layout (7.3)            |
+| `--breakpoint-wide`   | `1200px` | From it (`wide:`): 216 px sidebar, 32 px content padding |
+| `--breakpoint-full`   | `1280px` | From it (`full:`): one-row log toolbar (10.13)           |
 
 Font-size utilities (Tailwind v4 `--text-*` namespace with `--line-height` and `--font-weight` companions). The names avoid every color name, so a class such as `text-body` is never ambiguous with a color utility. The color tokens `--text`, `--text-muted` and `--text-disabled` live on `:root` and never inside `@theme`, where Tailwind would read them as font sizes:
 
-| Role (3.2) | Variable | Size / line height / weight |
-|---|---|---|
-| Start title | `--text-display-lg` | 2rem / 2.5rem / 600 (with `font-display`) |
-| Page title (h1) | `--text-display` | 1.5rem / 2rem / 600 (with `font-display`) |
-| Section and dialog title (h2) | `--text-heading` | 1.125rem / 1.625rem / 600 |
-| Body | `--text-body` | 1rem / 1.5rem / 400 |
-| Label, button text | `--text-label` | 0.875rem / 1.25rem / 600 |
-| Secondary | `--text-small` | 0.875rem / 1.25rem / 400 |
-| Caption | `--text-caption` | 0.8125rem / 1.125rem / 400 |
-| Badge | `--text-badge` | 0.8125rem / 1.125rem / 600 |
-| Play button | `--text-play` | 1rem / 1.5rem / 600 |
-| Log, paths, error details | `--text-mono` | 0.8125rem / 1.25rem / 400 (with `font-mono`) |
-| Device code | `--text-code` | 1.75rem / 2.25rem / 600 (with `font-mono`, `tracking-[0.04em]`) |
+| Role (3.2)                    | Variable            | Size / line height / weight                                     |
+| ----------------------------- | ------------------- | --------------------------------------------------------------- |
+| Start title                   | `--text-display-lg` | 2rem / 2.5rem / 600 (with `font-display`)                       |
+| Page title (h1)               | `--text-display`    | 1.5rem / 2rem / 600 (with `font-display`)                       |
+| Section and dialog title (h2) | `--text-heading`    | 1.125rem / 1.625rem / 600                                       |
+| Body                          | `--text-body`       | 1rem / 1.5rem / 400                                             |
+| Label, button text            | `--text-label`      | 0.875rem / 1.25rem / 600                                        |
+| Secondary                     | `--text-small`      | 0.875rem / 1.25rem / 400                                        |
+| Caption                       | `--text-caption`    | 0.8125rem / 1.125rem / 400                                      |
+| Badge                         | `--text-badge`      | 0.8125rem / 1.125rem / 600                                      |
+| Play button                   | `--text-play`       | 1rem / 1.5rem / 600                                             |
+| Log, paths, error details     | `--text-mono`       | 0.8125rem / 1.25rem / 400 (with `font-mono`)                    |
+| Device code                   | `--text-code`       | 1.75rem / 2.25rem / 600 (with `font-mono`, `tracking-[0.04em]`) |
 
 Button variants: `button.tsx` keeps exactly the design's five variants and three sizes (10.1); shadcn's names map as follows, and the unused ones are deleted:
 
-| shadcn variant | Design variant | Change |
-|---|---|---|
-| `default` | `primary` | Renamed; colors per 10.1 |
-| `outline` | `secondary` | Renamed; `--surface-raised` fill, 1 px `--border-control` border (not `--border`) |
-| `secondary` | deleted | shadcn's filled grey button has no place in this design |
-| `ghost` | `ghost` | Hover `--hover`, pressed `--selected` |
-| `destructive` | `destructive` | Danger tokens of 2.1 |
-| `link` | `link` | `--text`, underline per 10.1 |
-| sizes `default`, `icon`, `lg` | `default` 40, `icon` 40 × 40, `lg` 56 | Heights changed; `sm`, `xs`, `icon-sm`, `icon-lg` deleted |
+| shadcn variant                | Design variant                        | Change                                                                            |
+| ----------------------------- | ------------------------------------- | --------------------------------------------------------------------------------- |
+| `default`                     | `primary`                             | Renamed; colors per 10.1                                                          |
+| `outline`                     | `secondary`                           | Renamed; `--surface-raised` fill, 1 px `--border-control` border (not `--border`) |
+| `secondary`                   | deleted                               | shadcn's filled grey button has no place in this design                           |
+| `ghost`                       | `ghost`                               | Hover `--hover`, pressed `--selected`                                             |
+| `destructive`                 | `destructive`                         | Danger tokens of 2.1                                                              |
+| `link`                        | `link`                                | `--text`, underline per 10.1                                                      |
+| sizes `default`, `icon`, `lg` | `default` 40, `icon` 40 × 40, `lg` 56 | Heights changed; `sm`, `xs`, `icon-sm`, `icon-lg` deleted                         |
 
 The default variant of `button.tsx` is `secondary`, so a button without an explicit variant can never become a second accent button.
 
@@ -242,11 +246,11 @@ The default variant of `button.tsx` is `secondary`, so a button without an expli
 
 System fonts only. The app runs on Windows only and should feel like a Windows tool; no font file ships in the bundle and nothing is fetched at runtime (the CSP allows no font hosts).
 
-| Role | Stack | Tailwind variable |
-|---|---|---|
-| UI text | `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif` | `--font-sans` |
-| Headings 24 px and up | `"Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif` | `--font-display` |
-| Log, device code, paths, error details | `"Cascadia Mono", Consolas, monospace` | `--font-mono` |
+| Role                                   | Stack                                                            | Tailwind variable |
+| -------------------------------------- | ---------------------------------------------------------------- | ----------------- |
+| UI text                                | `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`    | `--font-sans`     |
+| Headings 24 px and up                  | `"Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif` | `--font-display`  |
+| Log, device code, paths, error details | `"Cascadia Mono", Consolas, monospace`                           | `--font-mono`     |
 
 License: Segoe UI Variable, Segoe UI, Cascadia Mono and Consolas are part of Windows (Cascadia Mono ships with Windows 11 and with Windows Terminal). They are used from the system, not redistributed, so no license file is needed. Windows 10 has no Segoe UI Variable and may lack Cascadia Mono; the stacks fall back to Segoe UI and Consolas. All sizes below work with both. The log grid uses `ch` columns, which are about 5 % narrower in Consolas than in Cascadia Mono; columns are sized in `ch` so they stay aligned in either font.
 
@@ -256,19 +260,19 @@ Weights: 400 and 600 only. Hierarchy comes from size and color. Letter spacing 0
 
 Sizes are set in `rem` (root 16 px) so WebView zoom scales them; the px values are at 100 %.
 
-| Role | Size / line height | Weight | Font | Color | Where |
-|---|---|---|---|---|---|
-| Start title | 32/40 (2rem/2.5rem) | 600 | display | `--text` | Instance name on the start page (4b); at most two lines, then ellipsis; long unbroken names break anywhere |
-| Page title (h1) | 24/32 (1.5rem/2rem) | 600 | display | `--text` | Header of every view |
-| Section title (h2), dialog title | 18/26 (1.125rem/1.625rem) | 600 | sans | `--text` | Settings sections, dialog titles, empty-state titles |
-| Body | 16/24 (1rem/1.5rem) | 400 | sans | `--text` | Paragraphs, list row name, input text (16 px in fields, FO15), dialog text |
-| Label | 14/20 (0.875rem/1.25rem) | 600 | sans | `--text` | Field labels, button text (default size), ErrorPanel title is 16/24 600 |
-| Secondary | 14/20 | 400 | sans | `--text-muted` | Row meta, help lines, inline errors (in `--danger`), nav labels, menu items (in `--text`), segment labels (in `--text`) |
-| Caption | 13/18 (0.8125rem/1.125rem) | 400 | sans | `--text-muted` | Column labels, timestamps, tooltips, toast description |
-| Badge | 13/18 | 600 | sans | per badge | Badges |
-| Play button | 16/24 | 600 | sans | `--on-accent` | Play button only |
-| Log, paths, error details | 13/20 | 400 | mono | `--log-*` or `--text-muted` | Log lines, data folder and Java paths, ErrorPanel details |
-| Device code | 28/36 (1.75rem/2.25rem) | 600 | mono | `--text` | Sign-in code view |
+| Role                             | Size / line height         | Weight | Font    | Color                       | Where                                                                                                                   |
+| -------------------------------- | -------------------------- | ------ | ------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Start title                      | 32/40 (2rem/2.5rem)        | 600    | display | `--text`                    | Instance name on the start page (4b); at most two lines, then ellipsis; long unbroken names break anywhere              |
+| Page title (h1)                  | 24/32 (1.5rem/2rem)        | 600    | display | `--text`                    | Header of every view                                                                                                    |
+| Section title (h2), dialog title | 18/26 (1.125rem/1.625rem)  | 600    | sans    | `--text`                    | Settings sections, dialog titles, empty-state titles                                                                    |
+| Body                             | 16/24 (1rem/1.5rem)        | 400    | sans    | `--text`                    | Paragraphs, list row name, input text (16 px in fields, FO15), dialog text                                              |
+| Label                            | 14/20 (0.875rem/1.25rem)   | 600    | sans    | `--text`                    | Field labels, button text (default size), ErrorPanel title is 16/24 600                                                 |
+| Secondary                        | 14/20                      | 400    | sans    | `--text-muted`              | Row meta, help lines, inline errors (in `--danger`), nav labels, menu items (in `--text`), segment labels (in `--text`) |
+| Caption                          | 13/18 (0.8125rem/1.125rem) | 400    | sans    | `--text-muted`              | Column labels, timestamps, tooltips, toast description                                                                  |
+| Badge                            | 13/18                      | 600    | sans    | per badge                   | Badges                                                                                                                  |
+| Play button                      | 16/24                      | 600    | sans    | `--on-accent`               | Play button only                                                                                                        |
+| Log, paths, error details        | 13/20                      | 400    | mono    | `--log-*` or `--text-muted` | Log lines, data folder and Java paths, ErrorPanel details                                                               |
+| Device code                      | 28/36 (1.75rem/2.25rem)    | 600    | mono    | `--text`                    | Sign-in code view                                                                                                       |
 
 The window title is the native Windows title bar ("Hengst Client", plus " (Development build)" in dev builds); the app does not draw its own.
 
@@ -289,25 +293,25 @@ Paragraph text is capped at 72 characters (`max-width: 72ch`). Headings use `tex
 
 4 px grid. Tokens and the Tailwind steps they equal (Tailwind's `--spacing` stays at `0.25rem`):
 
-| Token | Value | Tailwind step | Use |
-|---|---|---|---|
-| `--space-1` | 4 px | `1` | Icon to badge, menu padding |
-| `--space-2` | 8 px | `2` | Label to field, icon to label in buttons, gap between buttons, gap between nav items, log column gap |
-| `--space-3` | 12 px | `3` | Row and nav item horizontal padding, icon to label in nav |
-| `--space-4` | 16 px | `4` | Button horizontal padding, field to field, gap between header items, list column gap |
-| `--space-5` | 24 px | `6` | Dialog padding, content padding below 1200 px |
-| `--space-6` | 32 px | `8` | Content padding from 1200 px, between groups on the start page |
-| `--space-7` | 48 px | `12` | Between settings sections, top padding of the start page block |
+| Token       | Value | Tailwind step | Use                                                                                                  |
+| ----------- | ----- | ------------- | ---------------------------------------------------------------------------------------------------- |
+| `--space-1` | 4 px  | `1`           | Icon to badge, menu padding                                                                          |
+| `--space-2` | 8 px  | `2`           | Label to field, icon to label in buttons, gap between buttons, gap between nav items, log column gap |
+| `--space-3` | 12 px | `3`           | Row and nav item horizontal padding, icon to label in nav                                            |
+| `--space-4` | 16 px | `4`           | Button horizontal padding, field to field, gap between header items, list column gap                 |
+| `--space-5` | 24 px | `6`           | Dialog padding, content padding below 1200 px                                                        |
+| `--space-6` | 32 px | `8`           | Content padding from 1200 px, between groups on the start page                                       |
+| `--space-7` | 48 px | `12`          | Between settings sections, top padding of the start page block                                       |
 
 Only these steps are used for layout. Half steps (`0.5`, `1.5`) only inside small controls (badge padding). Inside a group the gap is smaller than between groups.
 
 ## 5. Shape, borders, elevation
 
-| Token | Value | Applies to |
-|---|---|---|
-| `--radius-control` | 6 px | Buttons, inputs, select triggers, segments, list rows, nav items, menu items, tooltips, the device-code box, skeleton blocks |
-| `--radius-panel` | 10 px | Dialogs, popovers, menus, select and combobox content, toasts, error panels, the log area |
-| `--radius-pill` | 999 px | Account chip, badges, progress bar and track, switch, the initial circle |
+| Token              | Value  | Applies to                                                                                                                   |
+| ------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--radius-control` | 6 px   | Buttons, inputs, select triggers, segments, list rows, nav items, menu items, tooltips, the device-code box, skeleton blocks |
+| `--radius-panel`   | 10 px  | Dialogs, popovers, menus, select and combobox content, toasts, error panels, the log area                                    |
+| `--radius-pill`    | 999 px | Account chip, badges, progress bar and track, switch, the initial circle                                                     |
 
 One exception: the checkbox box uses 4 px (6 px on a 20 px box reads as a circle). Nesting: a panel (10) with 4 px padding contains items with 6; a dialog (10) with 24 px padding contains controls with 6.
 
@@ -315,11 +319,11 @@ Borders are 1 px. The focus outline is 2 px. The selected segment carries a 1 px
 
 Elevation has two levels:
 
-| Level | What | Light | Dark |
-|---|---|---|---|
-| 0 | Sidebar, header, views, lists, the log area, inline panels | No shadow. Separation by `--bg` / `--surface` and 1 px `--border` | Same |
-| 1 | Popover, dropdown menu, select content, combobox, dialog, alert dialog, toast | 1 px `--border` plus `--elevation-1` | 1 px `--border-strong` plus `--elevation-1` |
-| 1, tooltip | Tooltip | No border, `--elevation-1` | No border, `--elevation-1` |
+| Level      | What                                                                          | Light                                                             | Dark                                        |
+| ---------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------- |
+| 0          | Sidebar, header, views, lists, the log area, inline panels                    | No shadow. Separation by `--bg` / `--surface` and 1 px `--border` | Same                                        |
+| 1          | Popover, dropdown menu, select content, combobox, dialog, alert dialog, toast | 1 px `--border` plus `--elevation-1`                              | 1 px `--border-strong` plus `--elevation-1` |
+| 1, tooltip | Tooltip                                                                       | No border, `--elevation-1`                                        | No border, `--elevation-1`                  |
 
 Dialogs sit on `--overlay`. Tooltips use inverse colors (background `--text`, text `--bg`).
 
@@ -333,6 +337,7 @@ Dialogs sit on `--overlay`. Tooltips use inverse colors (background `--text`, te
 - Icon names used: `house` (start page), `boxes` (instances), `scroll-text` (log), `settings`, `play`, `square` (stop), `x` (cancel, close), `plus` (create), `ellipsis` (row actions), `folder-open`, `trash-2`, `check`, `chevron-down`, `chevron-up`, `chevron-right` (submenu), `log-in`, `log-out`, `user-plus`, `user-round` (choose account), `copy`, `external-link`, `circle-alert` (error), `triangle-alert` (warning), `info`, `search`, `arrow-down-to-line` (jump to end), `loader-circle` (spinner), `refresh-cw` (retry), `wifi-off` (offline caption); from Phase 5 `puzzle` (content), `package` (the neutral mark of a search hit, 11.13), `import` ("Modpack importieren", 11.1).
 
 An icon needs a text label always, except in these places, where the icon-only button has an `aria-label` and a tooltip with the same text:
+
 1. Nav items in the collapsed 64 px sidebar.
 2. The row action button ("Aktionen für {{name}}" / "Actions for {{name}}").
 3. The close button in dialog headers ("Schließen" / "Close").
@@ -384,6 +389,7 @@ At 1200 px and wider (above). At 960 × 600 (compact):
 ```
 
 Sidebar:
+
 - Background `--bg`, 1 px `--border` on its right edge, full window height, does not scroll.
 - Brand row on top, 56 px (aligned with the header): mark 24 px, 8 px gap, wordmark "Hengst Client" 16/24 weight 600 `--text`, 12 px from the left. Collapsed: mark only, centered. The brand row is not a button.
 - `<nav aria-label="Hauptnavigation" / "Main navigation">` below, 8 px padding: nav items are buttons with `aria-current="page"` on the active one; 40 px high, full width minus 16 px, radius 6, padding 0 12, icon 18, 12 px gap, label 14/20. 8 px gap between items (T2).
@@ -393,11 +399,13 @@ Sidebar:
 - Dev builds: a badge "Entwicklungs-Build" / "Development build" above the settings item (wide only; collapsed, the window title says it).
 
 Header (top of the content column):
+
 - 56 px, background `--surface`, horizontal padding equal to the content padding. h1 on the left, vertically centered, one line with ellipsis (tooltip with the full title when truncated).
 - On the right: the view's primary action (if any), 16 px gap, the account chip. The h1 always keeps at least 160 px; the right group gives way first (section 7.3).
 - The header is sticky; when the content below is scrolled, a 1 px `--border` line appears at its bottom (no shadow, no animation).
 
 Content:
+
 - Background `--surface`, padding 32 px (24 below 1200) on left, right and bottom, 8 px from the header to the first content. Content width at most 1120 px, left-aligned (not centered): wide windows get empty space on the right instead of rows stretched to unreadable widths.
 - The content column scrolls vertically; sidebar and header do not. The log view is the exception: the log area itself scrolls and the page does not.
 - Density: comfortable desktop density, mouse first. Buttons 40, rows 48, nav items 40, Play 56.
@@ -406,24 +414,24 @@ Content:
 
 Thresholds on the inner window width in CSS px (token names in 2.5):
 
-| Width | Layout |
-|---|---|
-| 1280 and wider (`full:`) | As wide, plus the one-row log toolbar (10.13) |
-| 1200 and wider (`wide:`) | Sidebar 216 px, content padding 32 |
-| 880 to 1199 | Sidebar 64 px (icon rail), content padding 24 |
+| Width                                                 | Layout                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1280 and wider (`full:`)                              | As wide, plus the one-row log toolbar (10.13)                                                                                                                                                                                                                                                                                                                                     |
+| 1200 and wider (`wide:`)                              | Sidebar 216 px, content padding 32                                                                                                                                                                                                                                                                                                                                                |
+| 880 to 1199                                           | Sidebar 64 px (icon rail), content padding 24                                                                                                                                                                                                                                                                                                                                     |
 | below 880 (`max-medium:`; zoom or a narrow work area) | Narrow: as above, plus the instance list hides "Zuletzt gespielt" and shows version and loader as two separate spans under the name (16 px gap, no separator; the row grows to 64 px: 8 padding, name 24, 4 gap, spans 20, 8 padding); the header primary action becomes icon-only (name in `aria-label` and tooltip); the account chip shows only the initial circle and chevron |
 
 Arithmetic (content width = window minus sidebar minus padding). The regular row grid needs 600 px fixed (12 + 12 padding, slot 24, version 128, loader 168, last played 136, action 40, five 16 px gaps); the narrow grid needs 120 px fixed (12 + 12 padding, slot 24, action 40, two 16 px gaps).
 
-| Window | Sidebar + padding | Content | Grid | Name column |
-|---|---|---|---|---|
-| 640 (960 at 150 % zoom) | 64 + 48 | 528 | narrow | 408 |
-| 768 (960 at 125 % zoom) | 64 + 48 | 656 | narrow | 536 |
-| 880 | 64 + 48 | 768 | regular | 168 |
-| 960 | 64 + 48 | 848 | regular | 248 |
-| 1199 | 64 + 48 | 1087 | regular | 487 |
-| 1200 | 216 + 64 | 920 | regular | 320 |
-| 1280 | 216 + 64 | 1000 | regular | 400 |
+| Window                  | Sidebar + padding | Content | Grid    | Name column |
+| ----------------------- | ----------------- | ------- | ------- | ----------- |
+| 640 (960 at 150 % zoom) | 64 + 48           | 528     | narrow  | 408         |
+| 768 (960 at 125 % zoom) | 64 + 48           | 656     | narrow  | 536         |
+| 880                     | 64 + 48           | 768     | regular | 168         |
+| 960                     | 64 + 48           | 848     | regular | 248         |
+| 1199                    | 64 + 48           | 1087    | regular | 487         |
+| 1200                    | 216 + 64          | 920     | regular | 320         |
+| 1280                    | 216 + 64          | 1000    | regular | 400         |
 
 The drop at 1200 (1087 to 920) leaves the name column at 320 px, more than at 960. In the narrow layout the header keeps at least 160 px for the h1: at 640 the right group is an icon button (40) plus 16 gap plus the reduced chip (about 68).
 
@@ -431,21 +439,22 @@ The drop at 1200 (1087 to 920) leaves the name column at 320 px, more than at 96
 
 Product UI after `emil-design-eng` and produkt-regelwerk M1 to M8. One curve for everything that eases, few durations, motion only where it shows what changed.
 
-| Token | Value | For |
-|---|---|---|
-| `--ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Everything that animates, except the three linear cases below |
-| `--dur-press` | 120 ms | Color change on hover and release, Play button scale, switch thumb |
-| `--dur-popover-in` | 160 ms | Popover, dropdown menu, select, combobox, tooltip enter |
-| `--dur-popover-out` | 120 ms | The same, exit (25 % shorter) |
-| `--dur-dialog-in` | 220 ms | Dialog and alert dialog enter, overlay fade in |
-| `--dur-dialog-out` | 160 ms | The same, exit (27 % shorter) |
-| `--dur-progress` | 200 ms, linear | Progress fill |
+| Token               | Value                            | For                                                                |
+| ------------------- | -------------------------------- | ------------------------------------------------------------------ |
+| `--ease-out`        | `cubic-bezier(0.23, 1, 0.32, 1)` | Everything that animates, except the three linear cases below      |
+| `--dur-press`       | 120 ms                           | Color change on hover and release, Play button scale, switch thumb |
+| `--dur-popover-in`  | 160 ms                           | Popover, dropdown menu, select, combobox, tooltip enter            |
+| `--dur-popover-out` | 120 ms                           | The same, exit (25 % shorter)                                      |
+| `--dur-dialog-in`   | 220 ms                           | Dialog and alert dialog enter, overlay fade in                     |
+| `--dur-dialog-out`  | 160 ms                           | The same, exit (27 % shorter)                                      |
+| `--dur-progress`    | 200 ms, linear                   | Progress fill                                                      |
 
 Exceptions to the one curve: the progress fill is linear (constant motion), the button spinner rotates linearly (800 ms per turn), and Sonner toasts keep Sonner's own easing and timing (occasional, its swipe needs its physics).
 
 The curve differs from the plan's draft `cubic-bezier(0.2, 0, 0, 1)`: that curve starts with a flat tangent (its first control point is (0.2, 0), so dy/dx = 0 at t = 0) and delays the first visible movement, which M3 and `emil-design-eng` rule out for UI. `cubic-bezier(0.23, 1, 0.32, 1)` is the strong ease-out produkt-regelwerk M3 names.
 
 What animates:
+
 - Pressed state: the fill switches to the pressed color immediately on pointer-down (0 ms, inside the 100 ms of Z1); the return to rest or hover transitions `background-color, color, border-color` over `--dur-press`. Hover color changes use the same transition. Never `transition: all`.
 - Play button only: `scale(0.98)` while pressed, `--dur-press`.
 - Popover, menu, select, combobox, tooltip opened by pointer: opacity 0 to 1 and scale 0.97 to 1 from the trigger, `--dur-popover-in`; exit reverses over `--dur-popover-out`. Tooltips open after 500 ms of hover; once one has been shown, the next opens without delay and without animation for 300 ms.
@@ -455,6 +464,7 @@ What animates:
 - Button spinner: rotates only while a request is actually running.
 
 What never animates:
+
 - View switches, the header border, list loads, list updates, sorting, row selection, the active nav item, theme and language switches, settings changes, dialog height changes between sign-in phases.
 - Anything opened or toggled by keyboard: menus, popovers, selects, comboboxes, tooltips and dialogs opened with Enter, Space, arrow keys or the Delete key appear and disappear without transition; the switch thumb jumps.
 - Skeletons: static blocks in `--hover`, no pulse, no shimmer, shown only if loading takes longer than 200 ms (L2).
@@ -484,19 +494,19 @@ Every new animation is checked with `~/.claude/skills/review-animations/SKILL.md
 
 Height is fixed per size; width follows the text (`min-width`, never a fixed `width`). Text 14/20 weight 600, icon 16 with 8 px gap, padding 0 16. Loading: the label changes to the verb with ellipsis ("Wird angelegt…"), a spinner (10.16) replaces the leading icon, the width does not shrink (min-width from the idle label).
 
-| Variant | Default | Hover | Pressed | Disabled |
-|---|---|---|---|---|
-| `primary` | `--accent` fill, `--on-accent` text | `--accent-hover` | `--accent-pressed` | `--hover` fill, 1 px `--border`, `--text-disabled` text |
-| `secondary` | `--surface-raised` fill, 1 px `--border-control`, `--text` | `--hover` fill | `--selected` fill | `--surface` fill, 1 px `--border`, `--text-disabled` |
-| `ghost` | transparent, `--text` | `--hover` fill | `--selected` fill | `--text-disabled` |
-| `destructive` | `--danger` fill, `--on-danger` text | `--danger-hover` | `--danger-pressed` | as primary disabled |
-| `link` | `--text`, underline 1 px at 3 px offset | underline 2 px | `--text-muted` | `--text-disabled`, no underline |
+| Variant       | Default                                                    | Hover            | Pressed            | Disabled                                                |
+| ------------- | ---------------------------------------------------------- | ---------------- | ------------------ | ------------------------------------------------------- |
+| `primary`     | `--accent` fill, `--on-accent` text                        | `--accent-hover` | `--accent-pressed` | `--hover` fill, 1 px `--border`, `--text-disabled` text |
+| `secondary`   | `--surface-raised` fill, 1 px `--border-control`, `--text` | `--hover` fill   | `--selected` fill  | `--surface` fill, 1 px `--border`, `--text-disabled`    |
+| `ghost`       | transparent, `--text`                                      | `--hover` fill   | `--selected` fill  | `--text-disabled`                                       |
+| `destructive` | `--danger` fill, `--on-danger` text                        | `--danger-hover` | `--danger-pressed` | as primary disabled                                     |
+| `link`        | `--text`, underline 1 px at 3 px offset                    | underline 2 px   | `--text-muted`     | `--text-disabled`, no underline                         |
 
-| Size | Height | Use |
-|---|---|---|
-| `default` | 40 | All buttons (the `link` variant inside running text: section 10.15) |
-| `icon` | 40 × 40 | Icon-only buttons (section 6 list), icon 18 |
-| `lg` | 56 | Play button only |
+| Size      | Height  | Use                                                                 |
+| --------- | ------- | ------------------------------------------------------------------- |
+| `default` | 40      | All buttons (the `link` variant inside running text: section 10.15) |
+| `icon`    | 40 × 40 | Icon-only buttons (section 6 list), icon 18                         |
+| `lg`      | 56      | Play button only                                                    |
 
 All variants show the focus outline. At most one `primary` button per screen or dialog. Button rows: secondary actions left of the primary, primary last (right), 8 px gap; a row that does not fit wraps to two lines rather than truncating a label (WD29).
 
@@ -506,18 +516,18 @@ All variants show the focus outline. At most one `primary` button per screen or 
 
 State precedence, first match wins:
 
-| # | State | Label (de / en) | Variant, icon | On click |
-|---|---|---|---|---|
-| 1 | Stopping | "Wird beendet…" / "Stopping…" | secondary, spinner, inert | nothing; after 10 s a second button "Sofort beenden" / "Force stop" (`destructive`, default size) appears to the right and stays while the state lasts. The 10 s count from the moment the page first sees the run stopping, so after a reload they start again |
-| 2 | Running | "Beenden" / "Stop" | secondary, `square` | stop the game gracefully; a status line above the button: 8 px `--success` dot plus "Läuft seit {{time}}" / "Running since {{time}}". If the game has no window yet, nothing is asked to close: the button stays "Beenden", a status line 24 px below it says "Das Spiel hat noch kein Fenster und wurde nicht gebeten, sich zu schließen." / "The game has no window yet and was not asked to close.", and "Sofort beenden" appears at once |
-| 3 | Starting (click until the first progress event) | "Wird gestartet…" / "Starting…" | primary, spinner, inert | nothing |
-| 4 | Preparing | "Abbrechen" / "Cancel" | secondary, `x`; 600 ms click guard after the change | cancel the launch; the progress panel shows below (10.12) |
-| 5 | No readable instance (none at all, or only unreadable or newer-format ones) | "Instanz anlegen" / "Create instance" | primary, `plus` | open the create dialog; if unreadable instances exist, the caption above the button says "Keine Instanz lässt sich starten." / "No instance can be started." |
-| 6 | Selected instance unreadable or newer format, and at least one readable instance exists | "Instanz wählen" / "Choose instance" | primary, `boxes` | open the instance switcher (it is shown, because there are at least two instances); above the button the caption "{{name}} lässt sich nicht starten." / "{{name}} cannot be started." |
-| 7 | No account | "Anmelden" / "Sign in" | primary, `log-in` | open the sign-in dialog; if this build has no client id (`can_sign_in` false), the dialog is not opened and the no-client-id block of 11.6 is shown instead |
-| 8 | Accounts, but none selected | "Konto wählen" / "Choose account" | primary, `user-round` | open the account menu of the header chip, as its own "Konto wählen" does (10.3) |
-| 9 | Account needs sign-in again | "Erneut anmelden" / "Sign in again" | primary, `log-in` | start sign-in for that account |
-| 10 | Ready | "Spielen" / "Play" | primary, `play` | start the selected instance |
+| #   | State                                                                                   | Label (de / en)                       | Variant, icon                                       | On click                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --- | --------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Stopping                                                                                | "Wird beendet…" / "Stopping…"         | secondary, spinner, inert                           | nothing; after 10 s a second button "Sofort beenden" / "Force stop" (`destructive`, default size) appears to the right and stays while the state lasts. The 10 s count from the moment the page first sees the run stopping, so after a reload they start again                                                                                                                                                                              |
+| 2   | Running                                                                                 | "Beenden" / "Stop"                    | secondary, `square`                                 | stop the game gracefully; a status line above the button: 8 px `--success` dot plus "Läuft seit {{time}}" / "Running since {{time}}". If the game has no window yet, nothing is asked to close: the button stays "Beenden", a status line 24 px below it says "Das Spiel hat noch kein Fenster und wurde nicht gebeten, sich zu schließen." / "The game has no window yet and was not asked to close.", and "Sofort beenden" appears at once |
+| 3   | Starting (click until the first progress event)                                         | "Wird gestartet…" / "Starting…"       | primary, spinner, inert                             | nothing                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 4   | Preparing                                                                               | "Abbrechen" / "Cancel"                | secondary, `x`; 600 ms click guard after the change | cancel the launch; the progress panel shows below (10.12)                                                                                                                                                                                                                                                                                                                                                                                    |
+| 5   | No readable instance (none at all, or only unreadable or newer-format ones)             | "Instanz anlegen" / "Create instance" | primary, `plus`                                     | open the create dialog; if unreadable instances exist, the caption above the button says "Keine Instanz lässt sich starten." / "No instance can be started."                                                                                                                                                                                                                                                                                 |
+| 6   | Selected instance unreadable or newer format, and at least one readable instance exists | "Instanz wählen" / "Choose instance"  | primary, `boxes`                                    | open the instance switcher (it is shown, because there are at least two instances); above the button the caption "{{name}} lässt sich nicht starten." / "{{name}} cannot be started."                                                                                                                                                                                                                                                        |
+| 7   | No account                                                                              | "Anmelden" / "Sign in"                | primary, `log-in`                                   | open the sign-in dialog; if this build has no client id (`can_sign_in` false), the dialog is not opened and the no-client-id block of 11.6 is shown instead                                                                                                                                                                                                                                                                                  |
+| 8   | Accounts, but none selected                                                             | "Konto wählen" / "Choose account"     | primary, `user-round`                               | open the account menu of the header chip, as its own "Konto wählen" does (10.3)                                                                                                                                                                                                                                                                                                                                                              |
+| 9   | Account needs sign-in again                                                             | "Erneut anmelden" / "Sign in again"   | primary, `log-in`                                   | start sign-in for that account                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 10  | Ready                                                                                   | "Spielen" / "Play"                    | primary, `play`                                     | start the selected instance                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Selection fallback: when no instance is selected (first start, or the selected one was deleted), the most recently played readable instance is selected, else the first readable one in list order.
 
@@ -534,6 +544,7 @@ No account: the chip is a `secondary` button "Anmelden" / "Sign in" (`log-in`) t
 Accounts but none selected: the chip is a `secondary` button "Konto wählen" / "Choose account" (`user-round`, then `chevron-down`) that opens the same menu; it never names an account that is not selected. Development builds always list the dev account, so they never show "Anmelden" in the header: without a selected account they show "Konto wählen".
 
 Menu (DropdownMenu, aligned to the chip's right edge, `width: max-content`, `min-width: 280px`, `max-width: 360px`, radius 10, padding 4, items 40 px, radius 6, padding 0 12):
+
 1. Radio group of accounts: a 16 px check slot (check `--text` on the selected one), 8 px gap, name, warning badge "Erneut anmelden" where needed. The name is the only part that shrinks: at the 360 px maximum a wide 16-character name with the badge (about 393 px) truncates with ellipsis and shows the full name in a tooltip; the badge never shrinks or wraps. Choosing an account selects it; choosing one that needs sign-in starts sign-in for it. The dev account (dev builds only) carries the badge "Entwicklungs-Build" / "Development build".
 2. Separator.
 3. "Konto hinzufügen" / "Add account" (`user-plus`). With `can_sign_in` false it stays enabled and shows the no-client-id block of 11.6 instead of opening the sign-in dialog.
@@ -564,6 +575,7 @@ Popover content: width of the trigger, radius 10, padding 4: search input (40 px
 Filters: four checkboxes in one row below the trigger (outside the popover, so the active filter stays visible): "Releases", "Snapshots", "Beta", "Alpha"; default Releases only.
 
 States:
+
 - Default, hover (border `--text-muted`), focus, open (border `--text-muted`, `chevron-up`).
 - Loading: trigger disabled with "Versionen werden geladen…" / "Loading versions…".
 - Offline or service unreachable with a cached list: the cached list is used; caption under the field with `wifi-off` 16: "Offline: gespeicherte Liste" / "Offline: saved list". Cached list but the refresh failed for another reason: "Gespeicherte Liste, nicht aktuell" / "Saved list, not current".
@@ -577,6 +589,7 @@ Loader: a radio group shown as separate segments that wrap: "Kein Loader" / "No 
 The same segment component serves Language and Theme in Settings.
 
 Loader version: Select with label "Loader-Version" / "Loader version", trigger as the version picker. Items 40 px: check slot, version, then a badge "Empfohlen" / "Recommended" or "Instabil" / "Unstable". "Empfohlen" marks the build that a create without an explicit version would install (the core's pick). Fabric and Quilt builds never carry "Instabil": their services mark only the newest build stable, so every older one would read as unstable (owner decision 22.11.). Preselection: the recommended version. Hidden when "Kein Loader" is selected.
+
 - Loading: trigger disabled with "Wird geladen…" / "Loading…".
 - No builds for this game version: the select is replaced by the hint from `errors.noLoaderVersions` with `triangle-alert` 16 in `--warning`; the create button is disabled and described by that text.
 - Offline: "Keine Verbindung. Loader-Versionen können gerade nicht geladen werden." / "No connection. Loader versions cannot be loaded right now." with "Erneut versuchen".
@@ -616,6 +629,7 @@ Switch: 36 × 20 track, pill. Off: `--hover` track, 1 px `--border-control`, thu
 - Bottom right, 24 px from the edges, width 356, at most 3 visible, newest on top.
 - `--surface-raised`, radius 10, level-1 elevation, padding 12 16, title 14/20 weight 600 `--text`, description 13/18 `--text-muted`, icon 16 (success `check` in `--success`, info `info` in `--text-muted`). Names in toasts wrap, never truncate.
 - 4 s, paused while hovered or focused; Sonner's live region announces them.
+- While a modal dialog (dialog or alert dialog, 10.9) is open, toasts take no pointer events: at small window sizes a toast lies over the dialog's footer, and a click there reaches the dialog, never the toast. They stay shown at full opacity and are announced as usual; they are not moved (a dialog at the minimum window height leaves no free place) and not hidden. Hover-pause and swipe work again once the last dialog closes.
 - Toasts confirm results ("{{name}} angelegt", "Angemeldet als {{name}}") and report background events that need no action (settings reset, a version-list refresh that fell back to the saved list). An error that needs the user to act is never only a toast: it appears where it happened. No undo in v0.1.
 
 ### 10.11 ErrorPanel (custom, Task 4) and inline error
@@ -649,6 +663,7 @@ Inline error: under a field or setting, `circle-alert` 16 plus one sentence in `
 - When the user scrolls up, following stops and a `secondary` "Zum Ende springen" / "Jump to end" (`arrow-down-to-line`) appears at the bottom right inside the log area, 12 px from the edges; back at the end, following resumes and the button disappears (no animation).
 
 Toolbar above the log area, 40 px controls, 8 px gaps, 8 px between rows, 16 px below the last row:
+
 - Row 1: visible label "Im Log suchen" / "Search log" (14/20 600) left of the search input (width 240), then the hit count "12 Treffer" / "12 matches" (secondary, tabular), then the icon buttons "Vorheriger Treffer" (`chevron-up`) and "Nächster Treffer" (`chevron-down`). The search finds plain text in the messages, ignoring case (no patterns), and marks every hit; it does not filter. Enter and Shift+Enter in the field step through hits (wrapping around at the ends); Escape clears the field; Ctrl+F focuses the field.
 - Row 2: on the left "Stufen" / "Levels" dropdown (`secondary`, label "Stufen: 4 von 5" / "Levels: 4 of 5") with checkbox items "Fehler" / "Error", "Warnung" / "Warning", "Info", "Debug", "Sonstige" / "Other"; on the right "Kopieren" / "Copy" (`secondary`, `copy`, copies the filtered lines, redacted by the backend) and "Logdatei öffnen" / "Open log file" (`ghost`, `external-link`).
 - The two rows join into one (row 1 left, row 2 right) from a content width of 1000 px, that is, a window of 1280 px and wider (`full:`). Sum of the joined row: row 1 is label about 95 + 8 + input 240 + 8 + count about 65 + 8 + icon button 40 + 8 + icon button 40 = 512; row 2 is "Stufen: 4 von 5" about 160 + 8 + "Kopieren" about 114 + 8 + "Logdatei öffnen" about 166 = 456; with an 8 px gap between them, about 976 px. Each row alone fits the narrow layout (row 1 about 512 px, row 2 about 456 px, against 528 px content at 960 with 150 % zoom).
@@ -658,9 +673,9 @@ Toolbar above the log area, 40 px controls, 8 px gaps, 8 px between rows, 16 px 
 
 Pill, 20 px high, padding 0 8, 13/18 weight 600:
 
-| Badge | Text | Fill | Border |
-|---|---|---|---|
-| "Empfohlen" / "Recommended" | `--text` | `--hover` | none |
+| Badge                                                                                                                                                                      | Text        | Fill               | Border          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------ | --------------- |
+| "Empfohlen" / "Recommended"                                                                                                                                                | `--text`    | `--hover`          | none            |
 | "Instabil" / "Unstable", "Neuere Version" / "Newer format", "Nicht lesbar" / "Unreadable", "Erneut anmelden" / "Sign in again", "Entwicklungs-Build" / "Development build" | `--warning` | `--surface-raised` | 1 px `--border` |
 
 Badges carry text, never a dot or an emoji.
@@ -714,10 +729,12 @@ Name                            Version     Loader           Zuletzt gespielt
 ### 11.2 Create instance (dialog, 4a)
 
 Width 560. Title "Instanz anlegen" / "Create instance". Fields top to bottom, 16 px apart:
+
 1. "Spielversion" / "Game version": combobox with filter checkboxes below (10.5).
 2. "Loader": segments (10.6).
 3. "Loader-Version" / "Loader version": select (hidden for "Kein Loader").
-4. "Name": input, at most 64 characters, prefilled from the selection ("1.20.1 Forge") until the user edits it; help line "So heißt die Instanz in der Liste." / "This is how the instance appears in the list."
+4. "Leistungsprofil" / "Performance profile" (Phase 6): segments "Max FPS", "Ausgewogen" / "Balanced", "Vanilla", one stop, described by the line under them (14/20 muted): "Installiert Mods, die die Bildrate erhöhen. Was es für diese Spielversion nicht gibt, wird ausgelassen." / "Installs mods that raise the frame rate. What is not available for this game version is left out.", "Installiert wenige Mods, die das Spiel schneller machen, ohne sein Aussehen zu ändern." / "Installs a few mods that make the game faster without changing how it looks.", "Installiert keine Mods." / "Installs no mods." With a loader Max FPS is preselected (until the user chooses). Without a loader Vanilla is checked, "Max FPS" and "Ausgewogen" are inert (`data-disabled`) and the line says "Leistungs-Mods brauchen einen Loader." / "Performance mods need a loader." The choice is part of the draft (10.9).
+5. "Name": input, at most 64 characters, prefilled from the selection ("1.20.1 Forge") until the user edits it; help line "So heißt die Instanz in der Liste." / "This is how the instance appears in the list."
 
 Footer: "Abbrechen" / "Cancel" (`secondary`), "Instanz anlegen" / "Create instance" (`primary`, loading "Wird angelegt…" / "Creating…").
 
@@ -725,8 +742,8 @@ Footer: "Abbrechen" / "Cancel" (`secondary`), "Instanz anlegen" / "Create instan
 - Empty: filters hide every version: the combobox empty text with "Filter zurücksetzen". Loader without builds: hint and disabled create button (10.6).
 - Error: version list failed or offline: 10.5. Create failed: ErrorPanel directly above the footer, all inputs kept, focus moves to the panel title (which scrolls it into view at the minimum window height, where the body scrolls).
 - Validation: name empty or whitespace: "Gib einen Namen ein." / "Enter a name."; longer than 64: "Höchstens 64 Zeichen." / "At most 64 characters."; line breaks are removed on paste.
-- Success: dialog closes, toast "{{name}} angelegt" / "{{name}} created", the new row is selected, scrolled into view and focused.
-- Keyboard: focus starts on the version trigger; Tab through filters, loader segments (one tab stop, arrows inside), loader version, name, Cancel, Create. Enter in the name field submits. Escape closes and keeps the draft (10.9).
+- Success: dialog closes, toast "{{name}} angelegt" / "{{name}} created", the new row is selected, scrolled into view and focused. With "Max FPS" or "Ausgewogen" the instance is created first, then the dialog stays for the profile step of 11.17 (title "Leistungsprofil für {{name}}" / "Performance profile for {{name}}"; focus on its primary action); the instance list shows the new instance already.
+- Keyboard: focus starts on the version trigger; Tab through filters, loader segments (one tab stop, arrows inside), loader version, profile segments, name, Cancel, Create. Enter in the name field submits. Escape closes and keeps the draft (10.9).
 
 ### 11.3 Delete instance (alert dialog, 4a)
 
@@ -754,17 +771,17 @@ There is no accounts page; accounts live in the header chip (10.3).
 
 Width 560. Title "Konto hinzufügen" / "Add account"; when signing in an existing account again: "{{name}} erneut anmelden" / "Sign in {{name}} again". The body changes per phase; the height may change between phases (no animation). Footer at most two buttons.
 
-| Phase | Body | Footer |
-|---|---|---|
-| idle | "Die Anmeldung läuft im Browser bei Microsoft. Hengst Client sieht dein Passwort nicht." / "You sign in with Microsoft in your browser. Hengst Client never sees your password." Below it, the link button "Code stattdessen verwenden" / "Use a code instead" | secondary "Abbrechen" / "Cancel", primary "Mit Microsoft anmelden" / "Sign in with Microsoft" (`external-link`) |
-| starting | as idle | the primary shows "Wird geöffnet…" / "Opening…" with spinner, inert; Cancel stays active |
-| waitingBrowser | spinner (16) plus "Melde dich im Browser an. Danach geht es hier automatisch weiter." / "Complete the sign-in in your browser. This window continues on its own afterward."; caption "Wartet höchstens 5 Minuten." / "Waits up to 5 minutes."; link button "Code stattdessen verwenden" | secondary "Abbrechen", secondary "Browser erneut öffnen" / "Open browser again". No primary: waiting is the state |
-| showingCode | "Öffne microsoft.com/link und gib diesen Code ein." / "Open microsoft.com/link and enter this code."; code box (mono 28/36, `--bg`, radius 6, padding 12 16) with `secondary` "Code kopieren" / "Copy code" to its right; caption "Noch 14:32 Min. gültig" / "14:32 left" (tabular, updates each second, not announced) | secondary "Abbrechen", primary "microsoft.com/link öffnen" / "Open microsoft.com/link" |
-| completing | spinner plus "Wird angemeldet…" / "Signing in…" | both inert |
-| failed | ErrorPanel (with "Erneut versuchen", which restarts the same method), copy per the table below | secondary "Schließen" / "Close" |
-| appNotApproved | block in 11.6 | secondary "Schließen" / "Close", primary "Mehr erfahren" / "Learn more" (the next step: read why and what happens next) |
-| done | dialog closes, toast "Angemeldet als {{name}}" / "Signed in as {{name}}" | |
-| cancelled | dialog closes, focus to the chip | |
+| Phase          | Body                                                                                                                                                                                                                                                                                                                    | Footer                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| idle           | "Die Anmeldung läuft im Browser bei Microsoft. Hengst Client sieht dein Passwort nicht." / "You sign in with Microsoft in your browser. Hengst Client never sees your password." Below it, the link button "Code stattdessen verwenden" / "Use a code instead"                                                          | secondary "Abbrechen" / "Cancel", primary "Mit Microsoft anmelden" / "Sign in with Microsoft" (`external-link`)         |
+| starting       | as idle                                                                                                                                                                                                                                                                                                                 | the primary shows "Wird geöffnet…" / "Opening…" with spinner, inert; Cancel stays active                                |
+| waitingBrowser | spinner (16) plus "Melde dich im Browser an. Danach geht es hier automatisch weiter." / "Complete the sign-in in your browser. This window continues on its own afterward."; caption "Wartet höchstens 5 Minuten." / "Waits up to 5 minutes."; link button "Code stattdessen verwenden"                                 | secondary "Abbrechen", secondary "Browser erneut öffnen" / "Open browser again". No primary: waiting is the state       |
+| showingCode    | "Öffne microsoft.com/link und gib diesen Code ein." / "Open microsoft.com/link and enter this code."; code box (mono 28/36, `--bg`, radius 6, padding 12 16) with `secondary` "Code kopieren" / "Copy code" to its right; caption "Noch 14:32 Min. gültig" / "14:32 left" (tabular, updates each second, not announced) | secondary "Abbrechen", primary "microsoft.com/link öffnen" / "Open microsoft.com/link"                                  |
+| completing     | spinner plus "Wird angemeldet…" / "Signing in…"                                                                                                                                                                                                                                                                         | both inert                                                                                                              |
+| failed         | ErrorPanel (with "Erneut versuchen", which restarts the same method), copy per the table below                                                                                                                                                                                                                          | secondary "Schließen" / "Close"                                                                                         |
+| appNotApproved | block in 11.6                                                                                                                                                                                                                                                                                                           | secondary "Schließen" / "Close", primary "Mehr erfahren" / "Learn more" (the next step: read why and what happens next) |
+| done           | dialog closes, toast "Angemeldet als {{name}}" / "Signed in as {{name}}"                                                                                                                                                                                                                                                |                                                                                                                         |
+| cancelled      | dialog closes, focus to the chip                                                                                                                                                                                                                                                                                        |                                                                                                                         |
 
 - "Browser erneut öffnen" fails: inline error under the body text "Der Browser ließ sich nicht öffnen. Verwende stattdessen den Code." / "The browser could not be opened. Use a code instead." (the link button below stays).
 - "microsoft.com/link öffnen" fails: inline error (`role="alert"`) under the code view "Der Browser ließ sich nicht öffnen. Öffne microsoft.com/link selbst in einem Browser und gib den Code ein." / "The browser could not be opened. Open microsoft.com/link in a browser yourself and enter the code."; the code stays. "Mehr erfahren" fails (appNotApproved): inline error (`role="alert"`) at the end of the block "Der Browser ließ sich nicht öffnen." / "The browser could not be opened."
@@ -775,22 +792,22 @@ Width 560. Title "Konto hinzufügen" / "Add account"; when signing in an existin
 
 Error copy in the failed phase (title without full stop, body, action):
 
-| Code | Title (de / en) | Body (de / en) | Action |
-|---|---|---|---|
-| `network`, `offline` | "Keine Verbindung zu Microsoft" / "Cannot reach Microsoft" | "Prüfe die Internetverbindung und versuche es erneut." / "Check your internet connection and try again." | Try again |
-| `loginDeclined` | "Anmeldung abgelehnt" / "Sign-in declined" | "Die Anmeldung wurde im Browser abgebrochen oder nicht erlaubt. Versuche es erneut, wenn du Hengst Client den Zugriff erlauben willst." / "The sign-in was canceled or not allowed in the browser. Try again if you want to give Hengst Client access." | Try again |
-| `browserLoginTimedOut` | "Die Anmeldung ist abgelaufen" / "The sign-in timed out" | "Im Browser kam innerhalb von 5 Minuten keine Anmeldung an. Starte sie erneut." / "No sign-in arrived from the browser within 5 minutes. Start it again." | Try again |
-| `deviceCodeExpired` | "Der Code ist abgelaufen" / "The code expired" | "Fordere einen neuen Code an und gib ihn auf microsoft.com/link ein." / "Request a new code and enter it at microsoft.com/link." | Try again |
-| `loopbackUnavailable` | "Die Browser-Anmeldung ist gerade nicht möglich" / "Browser sign-in is not possible right now" | "Hengst Client konnte keinen lokalen Anschluss für die Rückmeldung öffnen. Verwende stattdessen den Code." / "Hengst Client could not open a local port for the reply. Use a code instead." | "Code stattdessen verwenden" |
-| `openFailed` | "Der Browser ließ sich nicht öffnen" / "The browser could not be opened" | "Verwende stattdessen den Code." / "Use a code instead." | "Code stattdessen verwenden" |
-| `browserLoginFailed` | "Microsoft hat die Anmeldung nicht abgeschlossen" / "Microsoft did not complete the sign-in" | "Versuche es erneut oder verwende stattdessen den Code." / "Try again or use a code instead." | Try again |
-| `appMisconfigured` | "Die Anmeldung ist in diesem Build falsch eingerichtet" / "Sign-in is set up incorrectly in this build" | "Das liegt nicht an deinem Konto. Melde den Fehler mit den Details." / "This is not caused by your account. Report it with the details." | none (Details) |
-| `missingClientId` | title and body equal the no-client-id block of 11.6 (fallback only, see below) | | none |
-| `noXboxAccount` | "Zu diesem Konto gibt es kein Xbox-Profil" / "This account has no Xbox profile" | "Lege einmalig ein Xbox-Profil an, danach klappt die Anmeldung." / "Create an Xbox profile once, then sign-in works." | "Xbox-Profil anlegen" / "Create Xbox profile" |
-| `gameNotOwned` | "Dieses Konto besitzt Minecraft: Java Edition nicht" / "This account does not own Minecraft: Java Edition" | "Melde dich mit dem Konto an, mit dem du das Spiel gekauft hast." / "Sign in with the account you bought the game with." | Try again |
-| `noProfile` | "Zu diesem Konto gibt es noch kein Spielerprofil" / "This account has no player profile yet" | "Lege auf minecraft.net einen Spielernamen an und versuche es dann erneut." / "Choose a player name on minecraft.net, then try again." | "Profil anlegen" / "Create profile" |
-| `credentialStore` | "Die Anmeldung konnte nicht gespeichert werden" / "The sign-in could not be saved" | "Die Windows-Anmeldeinformationsverwaltung hat den Zugriff verweigert. Versuche es erneut." / "Windows Credential Manager refused access. Try again." | Try again |
-| other | from `errorCopy.ts` (Task 4) | | |
+| Code                   | Title (de / en)                                                                                            | Body (de / en)                                                                                                                                                                                                                                          | Action                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `network`, `offline`   | "Keine Verbindung zu Microsoft" / "Cannot reach Microsoft"                                                 | "Prüfe die Internetverbindung und versuche es erneut." / "Check your internet connection and try again."                                                                                                                                                | Try again                                     |
+| `loginDeclined`        | "Anmeldung abgelehnt" / "Sign-in declined"                                                                 | "Die Anmeldung wurde im Browser abgebrochen oder nicht erlaubt. Versuche es erneut, wenn du Hengst Client den Zugriff erlauben willst." / "The sign-in was canceled or not allowed in the browser. Try again if you want to give Hengst Client access." | Try again                                     |
+| `browserLoginTimedOut` | "Die Anmeldung ist abgelaufen" / "The sign-in timed out"                                                   | "Im Browser kam innerhalb von 5 Minuten keine Anmeldung an. Starte sie erneut." / "No sign-in arrived from the browser within 5 minutes. Start it again."                                                                                               | Try again                                     |
+| `deviceCodeExpired`    | "Der Code ist abgelaufen" / "The code expired"                                                             | "Fordere einen neuen Code an und gib ihn auf microsoft.com/link ein." / "Request a new code and enter it at microsoft.com/link."                                                                                                                        | Try again                                     |
+| `loopbackUnavailable`  | "Die Browser-Anmeldung ist gerade nicht möglich" / "Browser sign-in is not possible right now"             | "Hengst Client konnte keinen lokalen Anschluss für die Rückmeldung öffnen. Verwende stattdessen den Code." / "Hengst Client could not open a local port for the reply. Use a code instead."                                                             | "Code stattdessen verwenden"                  |
+| `openFailed`           | "Der Browser ließ sich nicht öffnen" / "The browser could not be opened"                                   | "Verwende stattdessen den Code." / "Use a code instead."                                                                                                                                                                                                | "Code stattdessen verwenden"                  |
+| `browserLoginFailed`   | "Microsoft hat die Anmeldung nicht abgeschlossen" / "Microsoft did not complete the sign-in"               | "Versuche es erneut oder verwende stattdessen den Code." / "Try again or use a code instead."                                                                                                                                                           | Try again                                     |
+| `appMisconfigured`     | "Die Anmeldung ist in diesem Build falsch eingerichtet" / "Sign-in is set up incorrectly in this build"    | "Das liegt nicht an deinem Konto. Melde den Fehler mit den Details." / "This is not caused by your account. Report it with the details."                                                                                                                | none (Details)                                |
+| `missingClientId`      | title and body equal the no-client-id block of 11.6 (fallback only, see below)                             |                                                                                                                                                                                                                                                         | none                                          |
+| `noXboxAccount`        | "Zu diesem Konto gibt es kein Xbox-Profil" / "This account has no Xbox profile"                            | "Lege einmalig ein Xbox-Profil an, danach klappt die Anmeldung." / "Create an Xbox profile once, then sign-in works."                                                                                                                                   | "Xbox-Profil anlegen" / "Create Xbox profile" |
+| `gameNotOwned`         | "Dieses Konto besitzt Minecraft: Java Edition nicht" / "This account does not own Minecraft: Java Edition" | "Melde dich mit dem Konto an, mit dem du das Spiel gekauft hast." / "Sign in with the account you bought the game with."                                                                                                                                | Try again                                     |
+| `noProfile`            | "Zu diesem Konto gibt es noch kein Spielerprofil" / "This account has no player profile yet"               | "Lege auf minecraft.net einen Spielernamen an und versuche es dann erneut." / "Choose a player name on minecraft.net, then try again."                                                                                                                  | "Profil anlegen" / "Create profile"           |
+| `credentialStore`      | "Die Anmeldung konnte nicht gespeichert werden" / "The sign-in could not be saved"                         | "Die Windows-Anmeldeinformationsverwaltung hat den Zugriff verweigert. Versuche es erneut." / "Windows Credential Manager refused access. Try again."                                                                                                   | Try again                                     |
+| other                  | from `errorCopy.ts` (Task 4)                                                                               |                                                                                                                                                                                                                                                         |                                               |
 
 `missingClientId`: a build without a client id never opens this dialog (`can_sign_in` false); the Play button, the account chip menu and the add-account entry show the no-client-id block of 11.6 instead. The row above is only the fallback if the backend reports the error although the dialog was reached, and its text equals that block: one text, one source. It is a different condition from `appNotApproved`, which keeps its own block.
 
@@ -805,10 +822,14 @@ Second block, build without a client id (`missingClientId`, `can_sign_in` false)
 Single column, max-width 640, sections 48 px apart, each with an h2 and controls 24 px below it. Labels above controls. Choices save on selection, text fields on blur or Enter (no save button); if saving takes longer than 400 ms the help line shows "Wird gespeichert…" / "Saving…".
 
 Sections in order:
+
 1. "Sprache" / "Language": segments "System", "Deutsch", "English".
 2. "Design" / "Theme": segments "System", "Hell" / "Light", "Dunkel" / "Dark". The window title bar follows at once (7.1).
-3. "Arbeitsspeicher" / "Memory" (4b): input with suffix "MB" (width 160), help line "Empfohlen: 2048 bis 4096 MB. Installiert: 16,0 GB." / "Recommended: 2048 to 4096 MB. Installed: 16.0 GB." Out of range: "Wähle einen Wert zwischen 512 und 65.536 MB." / "Choose a value between 512 and 65,536 MB." Above the installed memory: saved, with a warning in the help line (`triangle-alert`, `--warning`): "Mehr als installiert. Das Spiel startet dann womöglich nicht." / "More than installed. The game may not start." If Windows does not report the installed memory, the help line is only "Empfohlen: 2048 bis 4096 MB." / "Recommended: 2048 to 4096 MB." The field's accessible name is the section title; "MB" is visual, the help line (its description) names the unit. Then the collapsible "Erweitert" / "Advanced" (closed by default; "Erweitert" is open while the stored Java path cannot be used, from the moment the view opens, so "Einstellungen öffnen" from a refused start lands on the reason; it stays open after the path is fixed; while it is held open its trigger is inert, `aria-disabled` and described by "Bleibt offen, solange sich der gespeicherte Java-Pfad nicht verwenden lässt." / "Stays open while the stored Java path cannot be used.", announced, not shown, since the inline error below already shows the cause, 10.0) with:
+3. "Leistung" / "Performance" (Phase 6; was "Arbeitsspeicher" / "Memory" in 4b). First the switch "Arbeitsspeicher automatisch wählen" / "Choose memory automatically" (10.8, default on, its line holds only "Wird gespeichert…" or the save error). Then the label "Arbeitsspeicher" / "Memory" (14/20 600, 8 px above the field, the field's accessible name) and the memory field. While the switch is on, the field is disabled and shows the memory a start will pick, as the core computes it (`perf::memory::auto_mb`): "2048 bis 8192" / "2048 to 8192" (capped at half the installed memory, rounded down to 512; at most 4096 when Windows does not report it; one number when both ends are equal); its line is the reason (10.0): "Richtet sich beim Start nach der Zahl der Mods, höchstens die Hälfte des installierten Speichers." / "Set at each start from the number of mods, at most half of the installed memory." Switched off, the field is the 4b input below with the saved value: input with suffix "MB" (width 192, so the range fits), help line "Empfohlen: 2048 bis 4096 MB. Installiert: 16,0 GB." / "Recommended: 2048 to 4096 MB. Installed: 16.0 GB." Out of range: "Wähle einen Wert zwischen 512 und 65.536 MB." / "Choose a value between 512 and 65,536 MB." Above the installed memory: saved, with a warning in the help line (`triangle-alert`, `--warning`): "Mehr als installiert. Das Spiel startet dann womöglich nicht." / "More than installed. The game may not start." If Windows does not report the installed memory, the help line is only "Empfohlen: 2048 bis 4096 MB." / "Recommended: 2048 to 4096 MB." The field's accessible name is its label "Arbeitsspeicher" / "Memory"; "MB" is visual, the help line (its description) names the unit. Then the collapsible "Erweitert" / "Advanced" (closed by default; "Erweitert" is open while the stored Java path cannot be used, from the moment the view opens, so "Einstellungen öffnen" from a refused start lands on the reason; it stays open after the path is fixed; while it is held open its trigger is inert, `aria-disabled` and described by "Bleibt offen, solange sich der gespeicherte Java-Pfad nicht verwenden lässt." / "Stays open while the stored Java path cannot be used.", announced, not shown, since the inline error below already shows the cause, 10.0) with:
    - "Java (optional)" (4b): path display (10.15), or "Automatisch passend zur Spielversion" / "Automatic, matching the game version" when unset; buttons `secondary` "Java auswählen…" / "Choose Java…" (opens the Windows file dialog) and `ghost` "Zurücksetzen" / "Reset" (only when set). While the Windows file dialog is open the help line stays as it is (nothing is checked yet); only once a file was picked does it show spinner plus "Wird geprüft…" / "Checking…" (the backend reports the pick, never the path); success shows the detected version as a caption ("Java 21.0.5") until the view is left (the version is not stored); a file that is not `java.exe` or `javaw.exe`: "Wähle eine java.exe oder javaw.exe aus." / "Choose a java.exe or javaw.exe file."; the check fails or times out: "Diese Java-Installation ließ sich nicht starten." / "This Java installation could not be started." A file that no longer exists: "Diese Datei gibt es nicht mehr." / "This file no longer exists."; a path that is not on a local drive (network, UNC, optical): "Wähle eine Java-Datei auf einem lokalen Laufwerk aus." / "Choose a Java file on a local drive."; a drive that is not there right now (a USB stick that is out): "Dieses Laufwerk ist gerade nicht verfügbar." / "This drive is not available right now." In every error case the previous value stays. While a picked file is checked, "Zurücksetzen" is inert (`aria-disabled`, described by the "Wird geprüft…" line, 10.0). A stored path that cannot be used (an older or hand-edited settings file) shows its path display with the matching sentence as the inline error, and "Zurücksetzen" stays available. Reset returns to automatic without a confirmation.
+   - Below Java, 16 px apart (Phase 6): segments (10.6, they wrap) "Speicherbereinigung" / "Garbage collector" (label above; segments rather than a select, so the start bundle does not take in the select) with "Automatisch (G1)" / "Automatic (G1)", "G1", "ZGC (ab Java 21)" / "ZGC (Java 21 and later)", "Keine Vorgabe" / "No flags"; saves on choice, its line holds "Wird gespeichert…" or the save error. A start that cannot use ZGC falls back to G1 and says so in the launch notices (`play.notice.zgcNeedsJava21`).
+   - Switch "Höhere Priorität für das Spiel" / "Higher priority for the game", default off; its line (the switch's description) "Windows teilt dem Spiel mehr Rechenzeit zu als anderen Programmen." / "Windows gives the game more processor time than other programs.", replaced by "Wird gespeichert…" or the save error while those apply.
+   - Switch "Leistungsstarke Grafikkarte für Java" / "High-performance graphics for Java", opt-in, default off; its line "Trägt bei jedem Spielstart in deinen Windows-Grafikeinstellungen „Hohe Leistung“ für die gestartete Java-Datei ein. Das gilt nur für dein Windows-Benutzerkonto. Ausschalten nimmt es zurück." / "At each game start, sets “High performance” for the started Java file in your Windows graphics settings. This applies only to your Windows user. Turning it off takes it back." Under it a state line (secondary, polite live region, mounted empty) from `gpu_status`, read on arrival and after every change: "Für {{count}} Java-Datei(en) eingetragen." / "Set for {{count}} Java file(s)." and "Bei {{count}} Java-Datei(en) von Windows festgelegt. Hengst Client ändert sie nicht." / "Set by Windows for {{count}} Java file(s). Hengst Client does not change it (them)." (both when both apply); with neither "Wird beim nächsten Spielstart eingetragen." / "Set at the next game start." (on) or "Nicht eingetragen." / "Not set." (off). The state cannot be read: "Der Stand ließ sich nicht lesen." / "The state could not be read." with link button "Erneut versuchen". Turning off saves first, then takes back Hengst's values; if taking back fails, the switch shows off, its line is the inline error "Die Windows-Grafikeinstellung ließ sich nicht zurücknehmen." / "The Windows graphics setting could not be taken back." with link button "Erneut versuchen" (sends off again), and the state line shows what is still set.
 4. "Spielstart" / "Launch" (4b): switch "Beim Spielstart in den Infobereich verkleinern" / "Minimize to the notification area when the game starts".
 5. "Datenordner" / "Data folder": path display, `secondary` "Ordner öffnen" / "Open folder".
 6. "Über Hengst Client" / "About Hengst Client": mark 48 px, name 18/26, version (tabular), dev badge if any, "Not an official Minecraft product." (identical in both languages), "Lizenz: GPL-3.0" / "License: GPL-3.0", link button "Quellcode" / "Source code" (opens the repository in the browser), button `secondary` "Lizenzen von Drittanbietern" / "Third-party licenses" (4b, opens 11.10), and the facts from Task 2 as secondary lines (number of known game versions, newest release and snapshot).
@@ -861,6 +882,7 @@ During downloads the panel shows the batch size and no bar; only installer steps
 ### 11.10 Third-party licenses (4b, dialog)
 
 Opened from About. Dialog width 640, title "Lizenzen von Drittanbietern" / "Third-party licenses". Body: a text line "Hengst Client nutzt diese Bibliotheken. Die vollständigen Texte stehen unter jedem Eintrag." / "Hengst Client uses these libraries. The full texts are under each entry.", then two groups with h3-sized labels (16/24 600) "Rust" and "JavaScript", each a list of collapsible entries (40 px): name, version (tabular, secondary), license id (caption, e.g. "MIT OR Apache-2.0"); expanded, the license text in mono 13/20 in a `--bg` box, max-height 240, scrolls. The close button (X) top right as in every `dialog` (10.9). Footer: secondary "Schließen" / "Close" only (a dismiss, not a next action, so the dialog has no primary button). The data is a static file in the bundle; the dialog makes no network request.
+
 - Loading: five skeleton rows per group.
 - Empty: "Keine Lizenzangaben gefunden. Das ist ein Fehler im Build." / "No license data found. This is a build error." (inline error; the build test keeps this from shipping).
 - Error: ErrorPanel "Lizenzangaben konnten nicht geladen werden" / "License data could not be loaded", body "Versuche es erneut. Klappt es wieder nicht, sind die Dateien der App beschädigt; installiere Hengst Client neu." / "Try again. If it fails again, the app files are damaged; reinstall Hengst Client.", with "Erneut versuchen".
@@ -909,6 +931,8 @@ The mods of one instance. The view is its own chunk, loaded lazily like the log 
 - Rendering of platform data (titles, summaries, authors, categories, version and file names, error parameters): always plain text, never markup or a link, bidi controls dropped and the text isolated (`<bdi>` when it stands alone, `lib/bidi.ts` `isolate` inside a sentence); in accessible names without the isolate marks. No image from the network: the CSP keeps `img-src 'self' data:`, so every hit shows the same neutral mark. A project page opens only through the backend (`UrlTarget::projectPage` with provider and slug).
 
 "Installiert":
+
+- Profile line (Phase 6), above the toolbar, 16 px to it: "Profil: Max FPS" / "Profile: Max FPS" (body) or "Profil: keines" / "Profile: none", right of it (16 px) `secondary` "Profil anwenden…" / "Apply profile…", which opens 11.17 and is inert with the lock line as its description while nothing can be changed. Under it the skipped slots of the applied profile as an `info` block (`info` 16 `--text-muted`, 14/20, one line per reason): "Für {{game}} nicht verfügbar: {{list}}" / "Not available for {{game}}: {{list}}", "Wegen {{mod}} ausgelassen: {{list}}" / "Left out because of {{mod}}: {{list}}", "Schon installiert: {{list}}" / "Already installed: {{list}}", "Nur auf der Website des Anbieters erhältlich: {{list}}" / "Only available on the provider's website: {{list}}" (lists per `Intl.ListFormat`, names isolated). No line when no profile range covers the instance (only Vanilla). Loading: nothing, no skeleton and no reserved row; the line appears once the answer says a range covers the instance (a placeholder would collapse again for instances without one and move the toolbar). Error: inline error "Das Profil ließ sich nicht lesen." / "The profile could not be read." with link button "Erneut versuchen".
 - A toolbar row, 8 px gaps: `secondary` "Nach Updates suchen" / "Check for updates" (`refresh-cw`; loading "Wird gesucht…" / "Checking…" with spinner), after a check that found some the screen's one primary "Alle aktualisieren ({{count}})" / "Update all ({{count}})", and a status text (live region, mounted before its text) "{{count}} Updates verfügbar." / "{{count}} updates available." or "Alle Mods sind aktuell." / "All mods are up to date." Hidden "Nach Updates suchen" while the list is empty.
 - The list (`<ul>` named "Installierte Mods" / "Installed mods"), column header row 32 px as 10.4 ("Name", "Herkunft" / "Source", "Aktiv" / "Active"). Row at least 64 px (padding 8, two lines), grid: name `minmax(0, 1fr)` | source 168 | switch 56 | action 40, 16 px gaps. Name: the platform title (body), under it the file name (caption); both wrap anywhere instead of truncating, so a 200-character title stays whole and the row grows. Source: "Modrinth", "CurseForge", "Aus einem Modpack" / "From a modpack" (files a `.mrpack` brought from another host), "Von Hand hinzugefügt" / "Added by hand" (files in `mods/` without a book entry; their file name is also their name, so the row shows it once, without the caption line). A file in the book but gone from `mods/` shows the warning badge "Datei fehlt" / "File missing" in place of the source and its switch is disabled. Switch (10.8) "{{name}} aktiv" / "{{name}} active": on is enabled; one click switches once (a second click while it is on its way is ignored), the list reloads after it. Row action (`ghost`, `ellipsis`, "Aktionen für {{name}}" / "Actions for {{name}}") with one item "Entfernen" / "Remove" (`trash-2`, `--danger`). Below 880 CSS px the source moves under the file name and its column goes.
 - From 50 rows the list is virtualized inside the content column's own scrolling (react-virtuoso, already in the bundle for the log), so 500 mods keep one list without layout change.
@@ -917,6 +941,7 @@ The mods of one instance. The view is its own chunk, loaded lazily like the log 
 - The list follows `dataChanged` for content (installs, updates, removals from anywhere) while it is shown.
 
 "Entdecken":
+
 - A caption "Mods für {{game}} mit {{loader}}" / "Mods for {{game}} with {{loader}}". Then one row that wraps, 16 px gaps, labels above: "Plattform" / "Platform" segments "Modrinth" and "CurseForge" (one platform at a time; the results of both are never mixed, each keeps its own); "Mods suchen" / "Search mods" (search input, 320, `search` icon, at most 200 characters, line breaks become spaces); "Kategorie" / "Category" select (240) with "Alle Kategorien" / "All categories" first, shown when the platform has categories.
 - Typing searches 300 ms after the last key, Enter at once; switching platform or category searches at once. Each settled query asks once; nothing is downloaded from a search.
 - Results: `<ul>` "Suchergebnisse" / "Search results", rows padding 12, grid: mark 40 × 40 (`--hover` fill, radius 6, `package` 18 `--text-muted`) | text (title body, wraps anywhere; caption "von {{author}}" / "by {{author}}" and "{{count}} Downloads", two spans 16 px apart; summary 14/20 muted, at most two lines, 72ch) | `secondary` "Installieren" / "Install" (name "{{name}} installieren" / "Install {{name}}"), which opens 11.14. Under the list a caption "{{shown}} von {{total}} angezeigt" / "{{shown}} of {{total}} shown" and, while more exist, `secondary` "Mehr laden" / "Load more" (20 per page; loading "Wird geladen…"). A project that moves between pages shows once.
@@ -927,6 +952,7 @@ The mods of one instance. The view is its own chunk, loaded lazily like the log 
 ### 11.14 Install plan (dialog, Phase 5)
 
 Width 560, title "{{name}} installieren" / "Install {{name}}", close button. Nothing is downloaded before "Installieren".
+
 - "Version" select (label above), the versions that fit the instance, newest first and preselected; loading "Versionen werden geladen…" / "Loading versions…" (disabled trigger); none: "Keine Version dieses Mods passt zur Instanz." / "No version of this mod fits the instance." Choosing another version plans again.
 - The plan: "Wird zusammengestellt…" / "Working out what is needed…" with one skeleton block, then h3 "Dateien" / "Files" and one line per file (1 px `--border` between): title, under it caption spans "Abhängigkeit" / "Dependency" (for files the chosen mod requires), version name, file name; the size right (tabular, 3.3). Under the list "{{count}} Dateien, insgesamt {{size}}" / "{{count}} files, {{size}} in total".
 - A CurseForge file the author does not let launchers download: "Nur auf CurseForge herunterladbar" / "Only downloadable on CurseForge" and `secondary` "Auf CurseForge öffnen" / "Open on CurseForge" (`external-link`, name with "(öffnet im Browser)"); no plan is made and "Installieren" is inert, described by that line. A browser that does not open: inline error "Der Browser ließ sich nicht öffnen." / "The browser could not be opened."
@@ -943,6 +969,7 @@ Width 560, title "{{name}} installieren" / "Install {{name}}", close button. Not
 ### 11.16 Import modpack (dialog, Phase 5)
 
 Only a Modrinth `.mrpack` file; no modpacks from the search.
+
 - "Modpack importieren" opens the Windows file dialog in Rust (the web view never sees a path). While it is open the button reads "Datei wird gewählt…" / "Choosing file…" with spinner, inert; a closed dialog changes nothing. While the quit dialog is open (11.11) the button is inert and described by "Hengst Client wird geschlossen. Gerade lässt sich nichts ändern." / "Hengst Client is closing. Nothing can be changed now." (announced; the tooltip says it in the narrow layout).
 - A file that cannot be used (not a pack, damaged, too large, an unsupported loader, a path that would leave the instance) shows as ErrorPanel at the top of the instances view with the copy of its code, focus on its title, the action "Andere Datei wählen" / "Choose another file" and `ghost` "Schließen".
 - Dialog, width 560, title "Modpack importieren" / "Import modpack", close button. Body: the pack's name (16/24 600, wraps anywhere), then a two-column list of facts (labels 14/20 muted, values 14/20 tabular): "Pack-Version" / "Pack version", "Spielversion" / "Game version", "Loader" (as 10.4, "Kein Loader" / "No loader"), "Dateien" / "Files" "{{count}} Dateien, {{size}}" / "{{count}} files, {{size}}" (the files to download, size per 3.3).
@@ -951,6 +978,18 @@ Only a Modrinth `.mrpack` file; no modpacks from the search.
 - Every name and path from the pack is plain text with its bidi controls dropped.
 - Footer: `secondary` "Abbrechen" / "Cancel" (closes and forgets the preview), primary "Importieren" / "Import" (guarded before the first await). Importing: "Wird importiert…" / "Importing…" with spinner, inert; above the footer the progress of 11.15; "Abbrechen" cancels the import (inert until the backend named it); Escape and a press outside do nothing; the close button is `aria-disabled` with the tooltip "Schließen geht erst, wenn der Import fertig oder abgebrochen ist." / "Closing works once the import is done or canceled."
 - Done: the dialog closes, toast "{{name}} importiert" / "{{name}} imported", the new instance is selected and its row is scrolled into view and focused. Cancelled: the dialog closes, nothing is left. Failure (host refused, hash mismatch, network): ErrorPanel above the footer with focus on its title; the preview is used up, so the footer offers only `secondary` "Schließen" / "Close"; no half instance is left in the list.
+
+### 11.17 Apply a performance profile (dialog, Phase 6)
+
+Two places use it: the profile step of the create dialog (11.2) and the dialog "Profil auf {{name}} anwenden" / "Apply a profile to {{name}}" from the profile line of 11.13 (width 560, close button).
+
+- "Profil anwenden" only: segments "Leistungsprofil" / "Performance profile" with the profiles the instance can take (Vanilla always), preselected with the applied one, else Max FPS. Each choice resolves anew (the newest request wins); inert while installing.
+- Resolving: "Mods für diese Spielversion werden gesucht…" / "Finding the mods for this game version…" (14/20 muted) over a 48 px skeleton; the primary is inert and described by this line. Nothing installs before the primary click.
+- Plan: h3 "Zu installierende Dateien" / "Files to install", the files of every platform plan as rows of 11.14 (title, "Abhängigkeit" / "Dependency" where it applies, version name, size), the total "{{count}} Dateien, {{size}}". Under it the notes as the `info` block of 11.13 plus "Vorabversionen verwendet: {{list}}" / "Pre-release versions used: {{list}}" ("Sodium 0.7-beta.1"). Nothing to add: in place of the list "Nichts zu installieren. Mods eines früheren Profils bleiben; entferne sie unter „Installiert“, wenn du sie nicht willst." / "Nothing to install. Mods of an earlier profile stay; remove them under Installed if you do not want them." (create step: "Für diese Spielversion gibt es keine Leistungs-Mods hinzuzufügen." / "There are no performance mods to add for this game version."); a smaller profile removes nothing itself.
+- Footer: `secondary` "Abbrechen" / "Cancel" ("Schließen" / "Close" in the create step: the instance exists), primary "Profil installieren" / "Install profile", or "Anwenden" / "Apply" when nothing is to be added (records the profile only). Guarded before the first await. Installing: "Wird installiert…" / "Installing…" with spinner, the plans one after the other with the progress of 11.15; the secondary becomes "Abbrechen" and cancels the running plan; close button inert with "Schließen geht erst, wenn die Installation fertig oder abgebrochen ist."; Escape and a press outside do nothing.
+- Done: dialog closes. Create step: toast "{{name}} angelegt", or "{{name}} angelegt. Einige Profil-Mods wurden ausgelassen; siehe „Inhalte“." / "{{name}} created. Some profile mods were left out; see Content." when slots were skipped; the new row is focused. Apply: toast "{{profile}} auf {{name}} angewendet" / "{{profile}} applied to {{name}}", the installed list and the profile line reload, focus returns to "Profil anwenden…".
+- Failure (offline, error, cancelled, game running, a refused resolve): the profile is not recorded, files already installed stay. Create step: inline error "Instanz angelegt, Profil nicht installiert." / "Instance created, profile not installed." with link button "Erneut versuchen" (resolves anew: a plan works once), the error as ErrorPanel without its own retry, "Die Installation wurde abgebrochen. Schon installierte Dateien bleiben." / "The installation was cancelled. Files already installed stay." after Cancel; the primary is inert and described by the inline error until the new plan is there. Apply: alert line "Das Profil wurde nicht installiert." / "The profile was not installed." with the ErrorPanel, a fresh plan loads at once.
+- Instance running: the profile line's button is inert (11.13); a game started elsewhere is refused by the backend (`instanceRunning`) and shows as failure.
 
 ## 12. Writing
 
@@ -1008,29 +1047,29 @@ The tells an app like this could really show, and what Hengst Client does instea
 
 ## 16. Decisions
 
-| Decision | Reason | Rule that decided |
-|---|---|---|
-| shadcn/ui on Base UI; shadcn variables declared on `:root` pointing at our tokens, except `--accent`; shadcn's hover role only as the `accent` utility; gate test and lint ban | Real design system for app UI; raw `var(--popover)` and `var(--radius)` in generated components must resolve; the `--accent` name collides | design-unslop mode A, plan "UI-Bibliothek" and Task 3 test |
-| `--border-control` for control boundaries, `--border` and `--border-strong` decorative | Control boundaries must reach 3:1; separators need not | plan Task 1, WCAG 1.4.11, produkt-regelwerk A4 |
-| Accent on three element kinds only | One signature, used for the next action | design-unslop F7, F8 |
-| Neutral `--selected` | Selected rows and segments are not accent elements; selection is shown by fill plus check | design-unslop F7, produkt-regelwerk Z6 |
-| Dark `--danger` `#F4756B`, explicit hover and pressed danger tokens | `#F0645A` failed 4.5:1 on `--hover` and `--selected` | produkt-regelwerk A4 |
-| System fonts (Segoe UI Variable, Cascadia Mono) | Windows-only app that should feel native; nothing bundled or fetched | plan Task 1 |
-| Weights 400 and 600 only | Hierarchy through size and color | design-unslop hard rules |
-| 40 px controls, 48 px rows, 56 px Play | Mouse-first desktop density; above the 24 px WCAG minimum | produkt-regelwerk T1 with W7 |
-| Breakpoint 1200 px, narrow layout below 880 CSS px, one-row log toolbar from 1280 px, zoom guaranteed to 150 % | The row grid needs the room; content width must not jump down at the collapse | produkt-regelwerk A7, T10 |
-| Window size clamped to the work area | The app must fit 1366 × 768 at 125 % | produkt-regelwerk T10 |
-| No cards; list rows and background steps | Avoids the card kit and keeps the launcher quiet | frontend-design pattern 4, design-unslop B7 |
-| Ease-out `cubic-bezier(0.23, 1, 0.32, 1)` instead of the draft `cubic-bezier(0.2, 0, 0, 1)` | The draft curve starts flat and delays the first movement | produkt-regelwerk M3 and W4, emil-design-eng |
-| No animation for keyboard-opened layers and view switches | Frequent actions must feel instant | emil-design-eng, produkt-regelwerk M1 |
-| Static skeletons, no pulse | Calm tool; loading is short and local | design-unslop M1, produkt-regelwerk L1, L2 |
-| Confirmation dialog for delete, no undo | Undo is the rule for reversible deletion (Z5), but the Recycle Bin cannot be guaranteed (size limit, drives without a bin); if moving to the bin fails, the app shows an error and never deletes permanently | produkt-regelwerk Z5 (dialog with named buttons for actions that may not be reversible) |
-| Confirmation dialog for sign-out | Removing stored credentials cannot be undone from the app (signing in again is the way back) | produkt-regelwerk Z5 |
-| Sentence case in English too | One style in both languages | plan "Sprache und Ton" over WIG title case (W15) |
-| Settings without a primary button | Settings save on change | produkt-regelwerk N1 concerns competing actions |
-| Log search label left of the field | Visible label without another toolbar row | produkt-regelwerk FO1 |
-| Instance first, account second on first run | Creating an instance works offline and without Mojang approval | produkt-regelwerk N7 (first success without detour) |
-| stitch-design-taste used only for the document shape | Its Inter ban, perpetual motion, springs and hero rules target marketing pages | design-unslop mode A and produkt-regelwerk M1/M2 are the specific rules for app UI |
+| Decision                                                                                                                                                                       | Reason                                                                                                                                                                                                       | Rule that decided                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| shadcn/ui on Base UI; shadcn variables declared on `:root` pointing at our tokens, except `--accent`; shadcn's hover role only as the `accent` utility; gate test and lint ban | Real design system for app UI; raw `var(--popover)` and `var(--radius)` in generated components must resolve; the `--accent` name collides                                                                   | design-unslop mode A, plan "UI-Bibliothek" and Task 3 test                              |
+| `--border-control` for control boundaries, `--border` and `--border-strong` decorative                                                                                         | Control boundaries must reach 3:1; separators need not                                                                                                                                                       | plan Task 1, WCAG 1.4.11, produkt-regelwerk A4                                          |
+| Accent on three element kinds only                                                                                                                                             | One signature, used for the next action                                                                                                                                                                      | design-unslop F7, F8                                                                    |
+| Neutral `--selected`                                                                                                                                                           | Selected rows and segments are not accent elements; selection is shown by fill plus check                                                                                                                    | design-unslop F7, produkt-regelwerk Z6                                                  |
+| Dark `--danger` `#F4756B`, explicit hover and pressed danger tokens                                                                                                            | `#F0645A` failed 4.5:1 on `--hover` and `--selected`                                                                                                                                                         | produkt-regelwerk A4                                                                    |
+| System fonts (Segoe UI Variable, Cascadia Mono)                                                                                                                                | Windows-only app that should feel native; nothing bundled or fetched                                                                                                                                         | plan Task 1                                                                             |
+| Weights 400 and 600 only                                                                                                                                                       | Hierarchy through size and color                                                                                                                                                                             | design-unslop hard rules                                                                |
+| 40 px controls, 48 px rows, 56 px Play                                                                                                                                         | Mouse-first desktop density; above the 24 px WCAG minimum                                                                                                                                                    | produkt-regelwerk T1 with W7                                                            |
+| Breakpoint 1200 px, narrow layout below 880 CSS px, one-row log toolbar from 1280 px, zoom guaranteed to 150 %                                                                 | The row grid needs the room; content width must not jump down at the collapse                                                                                                                                | produkt-regelwerk A7, T10                                                               |
+| Window size clamped to the work area                                                                                                                                           | The app must fit 1366 × 768 at 125 %                                                                                                                                                                         | produkt-regelwerk T10                                                                   |
+| No cards; list rows and background steps                                                                                                                                       | Avoids the card kit and keeps the launcher quiet                                                                                                                                                             | frontend-design pattern 4, design-unslop B7                                             |
+| Ease-out `cubic-bezier(0.23, 1, 0.32, 1)` instead of the draft `cubic-bezier(0.2, 0, 0, 1)`                                                                                    | The draft curve starts flat and delays the first movement                                                                                                                                                    | produkt-regelwerk M3 and W4, emil-design-eng                                            |
+| No animation for keyboard-opened layers and view switches                                                                                                                      | Frequent actions must feel instant                                                                                                                                                                           | emil-design-eng, produkt-regelwerk M1                                                   |
+| Static skeletons, no pulse                                                                                                                                                     | Calm tool; loading is short and local                                                                                                                                                                        | design-unslop M1, produkt-regelwerk L1, L2                                              |
+| Confirmation dialog for delete, no undo                                                                                                                                        | Undo is the rule for reversible deletion (Z5), but the Recycle Bin cannot be guaranteed (size limit, drives without a bin); if moving to the bin fails, the app shows an error and never deletes permanently | produkt-regelwerk Z5 (dialog with named buttons for actions that may not be reversible) |
+| Confirmation dialog for sign-out                                                                                                                                               | Removing stored credentials cannot be undone from the app (signing in again is the way back)                                                                                                                 | produkt-regelwerk Z5                                                                    |
+| Sentence case in English too                                                                                                                                                   | One style in both languages                                                                                                                                                                                  | plan "Sprache und Ton" over WIG title case (W15)                                        |
+| Settings without a primary button                                                                                                                                              | Settings save on change                                                                                                                                                                                      | produkt-regelwerk N1 concerns competing actions                                         |
+| Log search label left of the field                                                                                                                                             | Visible label without another toolbar row                                                                                                                                                                    | produkt-regelwerk FO1                                                                   |
+| Instance first, account second on first run                                                                                                                                    | Creating an instance works offline and without Mojang approval                                                                                                                                               | produkt-regelwerk N7 (first success without detour)                                     |
+| stitch-design-taste used only for the document shape                                                                                                                           | Its Inter ban, perpetual motion, springs and hero rules target marketing pages                                                                                                                               | design-unslop mode A and produkt-regelwerk M1/M2 are the specific rules for app UI      |
 
 ## 17. Review notes
 

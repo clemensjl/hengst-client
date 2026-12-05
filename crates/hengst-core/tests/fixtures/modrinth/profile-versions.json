@@ -1,0 +1,183 @@
+{
+  "SODIUM01": [
+    {
+      "id": "SODv0001",
+      "project_id": "SODIUM01",
+      "name": "Sodium 0.8.0",
+      "version_number": "0.8.0",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric", "quilt"],
+      "date_published": "2025-11-20T00:00:00.000000Z",
+      "dependencies": [],
+      "files": [
+        {
+          "hashes": { "sha1": "1111111111111111111111111111111111111111" },
+          "url": "{{BASE}}/files/sodium-fabric-0.8.0.jar",
+          "filename": "sodium-fabric-0.8.0.jar",
+          "primary": true,
+          "size": 1000
+        }
+      ]
+    }
+  ],
+  "EMBEDD01": [
+    {
+      "id": "EMBv0001",
+      "project_id": "EMBEDD01",
+      "name": "Embeddium 1.0",
+      "version_number": "1.0",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-01-01T00:00:00.000000Z",
+      "dependencies": [],
+      "files": [
+        {
+          "hashes": { "sha1": "2222222222222222222222222222222222222222" },
+          "url": "{{BASE}}/files/embeddium-1.0.jar",
+          "filename": "embeddium-1.0.jar",
+          "primary": true,
+          "size": 900
+        }
+      ]
+    }
+  ],
+  "LITHIUM1": [
+    {
+      "id": "LITv0001",
+      "project_id": "LITHIUM1",
+      "name": "Lithium 0.20",
+      "version_number": "0.20",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-11-01T00:00:00.000000Z",
+      "dependencies": [],
+      "files": [
+        {
+          "hashes": { "sha1": "3333333333333333333333333333333333333333" },
+          "url": "{{BASE}}/files/lithium-0.20.jar",
+          "filename": "lithium-0.20.jar",
+          "primary": true,
+          "size": 800
+        }
+      ]
+    }
+  ],
+  "STARLIG1": [],
+  "SCALABL1": [
+    {
+      "id": "SCLv0001",
+      "project_id": "SCALABL1",
+      "name": "ScalableLux 0.1",
+      "version_number": "0.1",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-11-02T00:00:00.000000Z",
+      "dependencies": [],
+      "files": [
+        {
+          "hashes": { "sha1": "4444444444444444444444444444444444444444" },
+          "url": "{{BASE}}/files/scalablelux-0.1.jar",
+          "filename": "scalablelux-0.1.jar",
+          "primary": true,
+          "size": 700
+        }
+      ]
+    }
+  ],
+  "ENTITYC1": [
+    {
+      "id": "ENTv0001",
+      "project_id": "ENTITYC1",
+      "name": "Entity Culling 1.9",
+      "version_number": "1.9",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-11-03T00:00:00.000000Z",
+      "dependencies": [
+        { "project_id": "FABRICAP", "version_id": null, "dependency_type": "required" }
+      ],
+      "files": [
+        {
+          "hashes": { "sha1": "5555555555555555555555555555555555555555" },
+          "url": "{{BASE}}/files/entityculling-1.9.jar",
+          "filename": "entityculling-1.9.jar",
+          "primary": true,
+          "size": 600
+        }
+      ]
+    }
+  ],
+  "MORECUL1": [
+    {
+      "id": "MORv0001",
+      "project_id": "MORECUL1",
+      "name": "More Culling 1.4",
+      "version_number": "1.4",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-11-04T00:00:00.000000Z",
+      "dependencies": [
+        { "project_id": "FABRICAP", "version_id": null, "dependency_type": "required" }
+      ],
+      "files": [
+        {
+          "hashes": { "sha1": "6666666666666666666666666666666666666666" },
+          "url": "{{BASE}}/files/moreculling-1.4.jar",
+          "filename": "moreculling-1.4.jar",
+          "primary": true,
+          "size": 500
+        }
+      ]
+    }
+  ],
+  "KRYPTON1": [
+    {
+      "id": "KRYv0001",
+      "project_id": "KRYPTON1",
+      "name": "Krypton 0.2",
+      "version_number": "0.2",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-11-05T00:00:00.000000Z",
+      "dependencies": [],
+      "files": [
+        {
+          "hashes": { "sha1": "7777777777777777777777777777777777777777" },
+          "url": "{{BASE}}/files/krypton-0.2.jar",
+          "filename": "krypton-0.2.jar",
+          "primary": true,
+          "size": 400
+        }
+      ]
+    }
+  ],
+  "FABRICAP": [
+    {
+      "id": "FAPv0001",
+      "project_id": "FABRICAP",
+      "name": "Fabric API 0.140",
+      "version_number": "0.140",
+      "version_type": "release",
+      "game_versions": ["1.21.11"],
+      "loaders": ["fabric"],
+      "date_published": "2025-11-06T00:00:00.000000Z",
+      "dependencies": [],
+      "files": [
+        {
+          "hashes": { "sha1": "8888888888888888888888888888888888888888" },
+          "url": "{{BASE}}/files/fabric-api-0.140.jar",
+          "filename": "fabric-api-0.140.jar",
+          "primary": true,
+          "size": 300
+        }
+      ]
+    }
+  ]
+}

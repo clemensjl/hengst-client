@@ -115,6 +115,8 @@ pub struct InstanceDto {
     /// "Details" disclosure.
     pub reason: Option<String>,
     pub selected: bool,
+    /// The performance profile last applied, with the slots it left out.
+    pub profile: Option<crate::dto::profiles::ProfileRecordDto>,
 }
 
 /// The answer of `instances_list`.

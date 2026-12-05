@@ -1,0 +1,443 @@
+use super::*;
+use crate::args::Account;
+use crate::perf::jvm::Priority;
+use serde_json::{json, Value};
+
+/// A result as the companion mod writes it (spec section 13, keys in order).
+fn good() -> Value {
+    json!({
+        "schema": 1, "valid": true, "problems": [], "firstRun": false,
+        "world": "hengst-bench", "seed": 20261203, "warmupSeconds": 30, "measureSeconds": 60,
+        "degreesPerSecond": 6.0, "pitch": 0.0, "frames": 14400, "durationMs": 60000.5,
+        "avgFps": 240.0, "onePercentLowFps": 120.5, "medianFrameMs": 4.1, "p99FrameMs": 8.0,
+        "maxFrameMs": 30.0, "focusShare": 1.0, "gameVersion": "1.21.11",
+        "javaVersion": "21.0.5", "gc": ["G1 Young Generation", "G1 Old Generation"],
+        "maxMemoryMb": 4096, "modCount": 4, "renderer": "Test GPU"
+    })
+}
+
+fn bytes(v: &Value) -> Vec<u8> {
+    serde_json::to_vec(v).unwrap()
+}
+
+fn with(key: &str, value: Value) -> Vec<u8> {
+    let mut v = good();
+    v[key] = value;
+    bytes(&v)
+}
+
+fn invalid(r: Result<BenchResult>) -> String {
+    match r {
+        Err(Error::BenchInvalid(why)) => why,
+        other => panic!("expected BenchInvalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn bench_refuses_unsupported_versions_and_loaders() {
+    check_supported("1.21.11", LoaderKind::Fabric).unwrap();
+    check_supported("26.3", LoaderKind::Fabric).unwrap();
+    check_supported("1.8.9", LoaderKind::LegacyFabric).unwrap();
+    for (game, loader) in [
+        ("1.21.11", LoaderKind::Quilt),
+        ("1.8.9", LoaderKind::Fabric),
+        ("1.21.10", LoaderKind::Fabric),
+        ("26.3", LoaderKind::NeoForge),
+    ] {
+        assert!(
+            matches!(
+                check_supported(game, loader),
+                Err(Error::BenchUnsupported { .. })
+            ),
+            "{game} {loader:?}"
+        );
+    }
+}
+
+#[test]
+fn a_result_as_the_mod_writes_it_is_read() {
+    let r = parse_result(&bytes(&good())).unwrap();
+    assert!(r.counted());
+    assert_eq!(r.avg_fps, 240.0);
+    // Java's Double.toString may write an exponent.
+    let r = parse_result(&with("durationMs", json!(1.0e10))).unwrap();
+    assert_eq!(r.duration_ms, 1.0e10);
+    let text = String::from_utf8(bytes(&good()))
+        .unwrap()
+        .replace("60000.5", "6.00005E4");
+    assert_eq!(parse_result(text.as_bytes()).unwrap().duration_ms, 60000.5);
+}
+
+#[test]
+fn result_outside_limits_is_invalid() {
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("negative fps", with("avgFps", json!(-1.0))),
+        ("share above one", with("focusShare", json!(1.5))),
+        ("negative frame time", with("p99FrameMs", json!(-0.1))),
+        ("pitch", with("pitch", json!(91.0))),
+        ("turn rate", with("degreesPerSecond", json!(400.0))),
+        ("schema", with("schema", json!(2))),
+        (
+            "unknown problem",
+            with("problems", json!(["unfocused", "x"])),
+        ),
+        (
+            "valid with problems",
+            with("problems", json!(["unfocused"])),
+        ),
+        ("fraction frames", with("frames", json!(1.5))),
+        ("string number", with("avgFps", json!("240"))),
+        ("long renderer", with("renderer", json!("x".repeat(300)))),
+        ("many gc", with("gc", json!(vec!["G1"; 20]))),
+        ("truncated", b"{\"schema\":1".to_vec()),
+        ("NaN", {
+            let t = String::from_utf8(bytes(&good())).unwrap();
+            t.replace("240.0", "NaN").into_bytes()
+        }),
+        ("Infinity", {
+            let t = String::from_utf8(bytes(&good())).unwrap();
+            t.replace("240.0", "Infinity").into_bytes()
+        }),
+    ];
+    for (what, b) in cases {
+        let why = invalid(parse_result(&b));
+        assert!(!why.is_empty(), "{what}");
+    }
+    let mut extra = good();
+    extra["token"] = json!("x");
+    invalid(parse_result(&bytes(&extra)));
+    let mut missing = good();
+    missing.as_object_mut().unwrap().remove("renderer");
+    invalid(parse_result(&bytes(&missing)));
+    // A too large file is not read.
+    let dir = tempfile::tempdir().unwrap();
+    let big = dir.path().join("r.json");
+    std::fs::write(&big, vec![b' '; MAX_RESULT_BYTES as usize + 1]).unwrap();
+    invalid(read_result(&big));
+    invalid(read_result(&dir.path().join("missing.json")));
+}
+
+#[test]
+fn unfocused_run_is_not_counted() {
+    let mut v = good();
+    v["valid"] = json!(false);
+    v["problems"] = json!(["unfocused"]);
+    v["focusShare"] = json!(0.9);
+    let r = parse_result(&bytes(&v)).unwrap();
+    assert!(!r.counted());
+    let mut first = good();
+    first["firstRun"] = json!(true);
+    assert!(!parse_result(&bytes(&first)).unwrap().counted());
+    let runs = vec![
+        (ProfileId::Vanilla, r),
+        (ProfileId::Vanilla, parse_result(&bytes(&good())).unwrap()),
+    ];
+    let s = summarize(&[ProfileId::Vanilla], &runs);
+    assert_eq!((s[0].counted, s[0].invalid), (1, 1));
+    assert_eq!(s[0].avg_fps, 240.0);
+}
+
+#[test]
+fn runs_alternate_between_profiles() {
+    use ProfileId::*;
+    assert_eq!(
+        run_order(&[Vanilla, Balanced, MaxFps], 2),
+        [Vanilla, Balanced, MaxFps, Vanilla, Balanced, MaxFps]
+    );
+    assert!(run_order(&[Vanilla], 0).is_empty());
+}
+
+#[test]
+fn summary_uses_medians_of_runs() {
+    let run = |fps: f64, low: f64, median: f64, p99: f64| {
+        let mut v = good();
+        v["avgFps"] = json!(fps);
+        v["onePercentLowFps"] = json!(low);
+        v["medianFrameMs"] = json!(median);
+        v["p99FrameMs"] = json!(p99);
+        parse_result(&bytes(&v)).unwrap()
+    };
+    let runs = vec![
+        (ProfileId::MaxFps, run(300.0, 100.0, 3.0, 9.0)),
+        (ProfileId::Vanilla, run(100.0, 50.0, 10.0, 20.0)),
+        (ProfileId::MaxFps, run(100.0, 300.0, 5.0, 7.0)),
+        (ProfileId::MaxFps, run(200.0, 200.0, 4.0, 8.0)),
+        (ProfileId::Vanilla, run(200.0, 70.0, 6.0, 30.0)),
+    ];
+    let s = summarize(&[ProfileId::Vanilla, ProfileId::MaxFps], &runs);
+    assert_eq!(s[0].profile, ProfileId::Vanilla);
+    // Even count: the mean of the two middle values.
+    assert_eq!(
+        (
+            s[0].avg_fps,
+            s[0].one_percent_low_fps,
+            s[0].median_frame_ms,
+            s[0].p99_frame_ms
+        ),
+        (150.0, 60.0, 8.0, 25.0)
+    );
+    assert_eq!(
+        (
+            s[1].avg_fps,
+            s[1].one_percent_low_fps,
+            s[1].median_frame_ms,
+            s[1].p99_frame_ms
+        ),
+        (200.0, 200.0, 4.0, 8.0)
+    );
+    assert_eq!(s[1].counted, 3);
+    let t = table(&s);
+    assert!(
+        t.contains("| max-fps | 3 | 200.0 | 200.0 | 4.00 | 8.00 |"),
+        "{t}"
+    );
+    // A profile without counted runs.
+    let none = summarize(&[ProfileId::Balanced], &runs);
+    assert_eq!(none[0].counted, 0);
+    assert!(table(&none).contains("| balanced | 0 | - | - | - | - |"));
+}
+
+fn data() -> (tempfile::TempDir, Paths) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().join("root"));
+    std::fs::create_dir_all(paths.root()).unwrap();
+    (dir, paths)
+}
+
+/// A normal instance with the same game, loader and name a benchmark instance would get.
+fn normal(paths: &Paths) -> Instance {
+    instances::create(
+        paths,
+        &NewInstance {
+            name: "Benchmark 1.21.11 max-fps".into(),
+            game: "1.21.11".into(),
+            loader: Some(InstanceLoader {
+                kind: LoaderKind::Fabric,
+                version: None,
+            }),
+        },
+        1,
+    )
+    .unwrap()
+}
+
+fn jar(dir: &Path, name: &str) -> PathBuf {
+    let file = dir.join(name);
+    std::fs::write(&file, b"PK companion").unwrap();
+    file
+}
+
+use std::path::PathBuf;
+
+#[test]
+fn bench_never_writes_into_a_normal_instance() {
+    let (dir, paths) = data();
+    let plain = normal(&paths);
+    let before = std::fs::read(plain.dir.join("instance.json")).unwrap();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::MaxFps, 2).unwrap();
+    assert_ne!(b.id, plain.id, "a new instance, not the normal one");
+    assert!(is_bench(&b) && !is_bench(&plain));
+    assert_eq!(b.config.name, "Benchmark 1.21.11 max-fps");
+    // Found again, not made twice.
+    let again =
+        find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::MaxFps, 3).unwrap();
+    assert_eq!(again.id, b.id);
+    let other =
+        find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 3).unwrap();
+    assert_ne!(other.id, b.id);
+    // Every writing step refuses the normal instance.
+    let j = jar(dir.path(), "hengst-0.3.0+1.21.11.jar");
+    for refused in [
+        copy_mod_jar(&paths, &plain.id, &j).map(|_| ()),
+        write_options(&paths, &plain.id),
+        write_config(&paths, &plain.id, &BenchConfig::new(true)).map(|_| ()),
+    ] {
+        assert!(
+            matches!(refused, Err(Error::BenchInvalid(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(!plain.dir.join("mods").exists());
+    assert!(!plain.dir.join("options.txt").exists());
+    assert!(!plain.dir.join(BENCH_DIR).exists());
+    assert_eq!(
+        std::fs::read(plain.dir.join("instance.json")).unwrap(),
+        before
+    );
+}
+
+/// The API mod is asked for by its Modrinth project id: the client drops versions whose
+/// `project_id` is not the id asked for, so a slug would find nothing.
+#[test]
+fn api_mod_is_named_by_its_modrinth_id() {
+    let catalog = crate::perf::profiles::Catalog::shipped().unwrap();
+    for (loader, key) in [
+        (LoaderKind::Fabric, "fabric-api"),
+        (LoaderKind::LegacyFabric, "legacy-fabric-api"),
+    ] {
+        let id = catalog.project(key).unwrap().modrinth.as_deref().unwrap();
+        assert_eq!(api_project(loader), id, "{key}");
+    }
+}
+
+#[test]
+fn options_file_is_written_only_in_bench_instances() {
+    let (_dir, paths) = data();
+    let b = find_or_create(
+        &paths,
+        "1.8.9",
+        LoaderKind::LegacyFabric,
+        ProfileId::Vanilla,
+        1,
+    )
+    .unwrap();
+    let file = b.dir.join("options.txt");
+    std::fs::write(&file, "lang:de_de\nmaxFps:60\nenableVsync:true\n").unwrap();
+    write_options(&paths, &b.id).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.contains(&"lang:de_de"), "other lines stay: {text}");
+    assert!(lines.contains(&"maxFps:260") && lines.contains(&"enableVsync:false"));
+    assert!(lines.contains(&"pauseOnLostFocus:false"));
+    // Plan: sound off and render distance 12. The accessibility onboarding of 1.21.11 and 26.3
+    // would stand in front of the title screen on a fresh instance (keys as the games write them).
+    assert!(lines.contains(&"soundCategory_master:0.0"), "{text}");
+    assert!(lines.contains(&"renderDistance:12"), "{text}");
+    assert!(lines.contains(&"onboardAccessibility:false"), "{text}");
+    // The default "afk" limits the frame rate when nobody touches mouse or keyboard, which is
+    // exactly a measuring run.
+    assert!(
+        lines.contains(&"inactivityFpsLimit:\"minimized\""),
+        "{text}"
+    );
+    assert_eq!(lines.iter().filter(|l| l.starts_with("maxFps:")).count(), 1);
+    // Written twice: the same file.
+    write_options(&paths, &b.id).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // A normal instance: refused (see also bench_never_writes_into_a_normal_instance).
+    let plain = normal(&paths);
+    assert!(write_options(&paths, &plain.id).is_err());
+}
+
+#[test]
+fn mod_jar_must_match_the_game_version() {
+    let (dir, paths) = data();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    for name in [
+        "hengst-0.3.0+26.3.jar",
+        "hengst-0.3.0+1.21.11.zip",
+        "hengst.jar",
+    ] {
+        let j = jar(dir.path(), name);
+        assert!(
+            matches!(copy_mod_jar(&paths, &b.id, &j), Err(Error::BenchInvalid(_))),
+            "{name}"
+        );
+    }
+    // A folder is no jar.
+    let folder = dir.path().join("x+1.21.11.jar");
+    std::fs::create_dir(&folder).unwrap();
+    assert!(copy_mod_jar(&paths, &b.id, &folder).is_err());
+    // The right one is copied, with its SHA-512.
+    let j = jar(dir.path(), "hengst-0.3.0+1.21.11.jar");
+    let sha = copy_mod_jar(&paths, &b.id, &j).unwrap();
+    assert_eq!(sha.len(), 128);
+    let target = b.dir.join("mods").join("hengst-0.3.0+1.21.11.jar");
+    assert_eq!(std::fs::read(&target).unwrap(), b"PK companion");
+    // Copied again (a new build): replaced, since it is ours.
+    std::fs::write(&j, b"PK companion 2").unwrap();
+    copy_mod_jar(&paths, &b.id, &j).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"PK companion 2");
+    // A newer jar replaces the one put there before.
+    let newer = jar(dir.path(), "hengst-0.3.1+1.21.11.jar");
+    copy_mod_jar(&paths, &b.id, &newer).unwrap();
+    assert!(!target.exists());
+    assert!(b.dir.join("mods").join("hengst-0.3.1+1.21.11.jar").exists());
+    // A file the user put there under the name is not overwritten.
+    let user = b.dir.join("mods").join("hengst-0.4.0+1.21.11.jar");
+    std::fs::write(&user, b"user").unwrap();
+    let j = jar(dir.path(), "hengst-0.4.0+1.21.11.jar");
+    assert!(copy_mod_jar(&paths, &b.id, &j).is_err());
+    assert_eq!(std::fs::read(&user).unwrap(), b"user");
+}
+
+#[test]
+fn mod_jar_on_a_network_path_is_refused() {
+    let (_dir, paths) = data();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    for unc in [
+        r"\\nonexistent.invalid\share\hengst-0.3.0+1.21.11.jar",
+        "//nonexistent.invalid/share/hengst-0.3.0+1.21.11.jar",
+        r"/\nonexistent.invalid\share\hengst-0.3.0+1.21.11.jar",
+    ] {
+        let err = copy_mod_jar(&paths, &b.id, Path::new(unc)).unwrap_err();
+        assert!(
+            err.to_string().contains("plain file on a local drive"),
+            "{unc}: {err}"
+        );
+    }
+}
+
+#[test]
+fn mod_jar_copy_never_writes_through_a_placed_temp_name() {
+    let (dir, paths) = data();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    let mods = b.dir.join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    // A file at the old fixed temp name: neither overwritten nor moved into place.
+    let placed = mods.join(".hengst-0.3.0+1.21.11.jar.tmp");
+    std::fs::write(&placed, b"placed").unwrap();
+    let j = jar(dir.path(), "hengst-0.3.0+1.21.11.jar");
+    copy_mod_jar(&paths, &b.id, &j).unwrap();
+    assert_eq!(std::fs::read(&placed).unwrap(), b"placed");
+    assert_eq!(
+        std::fs::read(mods.join("hengst-0.3.0+1.21.11.jar")).unwrap(),
+        b"PK companion"
+    );
+}
+
+fn prepared(game_dir: &Path) -> Prepared {
+    Prepared {
+        java: PathBuf::from("java"),
+        args: vec!["-Xmx2G".into(), "net.minecraft.Main".into()],
+        game_dir: game_dir.to_path_buf(),
+        version_id: "1.21.11".into(),
+        loader: None,
+        loader_list_from_cache: false,
+        priority: Priority::Normal,
+        account: Account::offline("Dev"),
+        instance: "x".into(),
+        game_log_dir: PathBuf::from("logs/game"),
+        run_lock: PathBuf::from("tmp/run-x.lock"),
+    }
+}
+
+#[test]
+fn property_path_stays_inside_the_game_dir() {
+    let (_dir, paths) = data();
+    let b = find_or_create(&paths, "26.3", LoaderKind::Fabric, ProfileId::Balanced, 1).unwrap();
+    let rel = write_config(&paths, &b.id, &BenchConfig::new(true)).unwrap();
+    let config: Value = serde_json::from_slice(&std::fs::read(b.dir.join(&rel)).unwrap()).unwrap();
+    assert_eq!(config["resultFile"], RESULT_FILE);
+    assert_eq!(config["firstRun"], true);
+    assert_eq!(config["warmupSeconds"], 30);
+    let mut p = prepared(&b.dir);
+    bench_property(&mut p, &rel).unwrap();
+    let expected = format!(
+        "-Dhengst.bench={}",
+        b.dir.join(BENCH_DIR).join(CONFIG_FILE).display()
+    );
+    assert_eq!(p.args[0], expected, "a JVM option before the main class");
+    assert_eq!(
+        p.args
+            .iter()
+            .filter(|a| a.starts_with("-Dhengst.bench="))
+            .count(),
+        1
+    );
+    for bad in ["../x.json", "C:/x.json", "a\\b.json", "/x.json", ""] {
+        let mut p = prepared(&b.dir);
+        assert!(bench_property(&mut p, bad).is_err(), "{bad}");
+        assert_eq!(p.args.len(), 2);
+    }
+}

@@ -1,5 +1,8 @@
 package io.github.clemensjl.hengst.mod.common;
 
+import io.github.clemensjl.hengst.mod.common.bench.BenchConfig;
+import io.github.clemensjl.hengst.mod.common.bench.BenchControl;
+import io.github.clemensjl.hengst.mod.common.bench.BenchRun;
 import io.github.clemensjl.hengst.mod.common.config.ModuleConfig;
 import io.github.clemensjl.hengst.mod.common.config.Profile;
 import io.github.clemensjl.hengst.mod.common.config.ProfileStore;
@@ -87,7 +90,8 @@ public final class HengstCore {
     private static final int SITE_LANGUAGE = 9;
     private static final int SITE_HUD_TICK = 10;
     private static final int SITE_KEY = 11;
-    private static final int SITES = 12;
+    private static final int SITE_BENCH = 12;
+    private static final int SITES = 13;
     private static final int MAX_CONFIG_KINDS = 32;
     private static final int MAX_KINDS = 4;
     // Key handler failures remembered at once (feature and exception class); further ones stay silent until a success.
@@ -141,6 +145,8 @@ public final class HengstCore {
     private int languageAttempts;
     // The language loader; replaced only by tests.
     private Function<String, I18n> languageLoader;
+    // The measuring run; null unless -Dhengst.bench is set and its config was valid (or a test attached one).
+    private BenchRun bench;
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -329,11 +335,15 @@ public final class HengstCore {
     /**
      * Exactly once per rendered game frame, from a per-frame hook that also fires under F1 and while screens are
      * open. It feeds the FPS counter; {@link #onHudRender} does not count frames, because the versions' HUD hooks
-     * stop under F1. Allocation free.
+     * stop under F1. Feeds an attached measuring run (one field read when there is none). Allocation free.
      */
     public void onFrame() {
         try {
             frames.onFrame();
+            BenchRun b = bench;
+            if (b != null) {
+                b.onFrame();
+            }
             ok(SITE_FRAME);
         } catch (RuntimeException e) {
             failure(SITE_FRAME, "frame counter", e);
@@ -344,9 +354,13 @@ public final class HengstCore {
      * From the version's HUD hook, with a valid canvas of the current GUI scale. Draws the active modules unless the
      * HUD is hidden (F1), the player is not in a world, the debug overlay (F3) is open or one of the mod's own
      * screens is open; vanilla screens such as chat and inventory do not hide it. {@code partialTick} is currently
-     * unused. Allocation free.
+     * unused. Draws nothing while a measuring run is attached (the measurement runs with every module off). Allocation
+     * free.
      */
     public void onHudRender(Canvas canvas, float partialTick) {
+        if (bench != null) {
+            return;
+        }
         try {
             renderer.render(canvas, ctx);
             ok(SITE_RENDER);
@@ -402,6 +416,15 @@ public final class HengstCore {
             }
             if ((dirty || settingsDirty) && time.nanoTime() - lastSaveNanos >= SAVE_INTERVAL_NANOS) {
                 trySave();
+            }
+            BenchRun b = bench;
+            if (b != null) {
+                try {
+                    b.tick();
+                    ok(SITE_BENCH);
+                } catch (RuntimeException e) {
+                    failure(SITE_BENCH, "the measuring mode", e);
+                }
             }
             ok(SITE_TICK);
         } catch (RuntimeException e) {
@@ -700,7 +723,39 @@ public final class HengstCore {
         }
     }
 
+    /**
+     * Measuring mode: only with {@code -Dhengst.bench=<config file>} ({@link BenchRun#ACTIVE}); otherwise it returns
+     * at once, reads nothing and never calls the control. Adapters call it once after {@link #start}, and create the
+     * control only when {@link BenchRun#ACTIVE} is true. A config that cannot be used is logged once and the mode stays
+     * off. Client thread.
+     */
+    public void attachBench(BenchControl control) {
+        if (!BenchRun.ACTIVE || bench != null) {
+            return;
+        }
+        BenchConfig config = BenchConfig.load(System.getProperty(BenchConfig.PROPERTY), platform::logWarning);
+        if (config != null) {
+            bench = new BenchRun(config, control, platform.game(), platform.version(), time, platform::logWarning);
+            platform.logWarning("Hengst bench: measuring mode on, result to " + config.resultFile());
+        }
+    }
+
     // ---- for tests ----
+
+    /** Test access only, not for adapters or features: attaches a measuring run without the system property. */
+    public void attachBenchForTest(BenchControl control, BenchConfig config) {
+        bench = new BenchRun(config, control, platform.game(), platform.version(), time, platform::logWarning);
+    }
+
+    /** Test access only, not for adapters or features: the attached measuring run, or null. */
+    public BenchRun benchForTest() {
+        return bench;
+    }
+
+    /** Test access only, not for adapters or features: removes the measuring run (the HUD is drawn again). */
+    public void detachBenchForTest() {
+        bench = null;
+    }
     // Test access only: adapters and features must not use these. They are public because the adapters' in-game tests
     // live in other packages.
 

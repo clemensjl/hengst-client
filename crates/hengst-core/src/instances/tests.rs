@@ -763,7 +763,8 @@ fn launch_options_use_instance_values_before_defaults() {
     );
     assert_eq!(o.version, "1.20.1");
     assert_eq!(o.instance.as_deref(), Some("1.20.1-forge"));
-    assert_eq!(o.memory_mb, 2048);
+    assert_eq!(o.memory, Memory::Mb(2048));
+    assert_eq!((o.gc, o.priority), (GcMode::Auto, Priority::Normal));
     assert_eq!(o.java, Some(PathBuf::from("C:/java.exe")));
     let l = o.loader.unwrap();
     assert_eq!(
@@ -773,7 +774,7 @@ fn launch_options_use_instance_values_before_defaults() {
     inst.config.memory_mb = Some(4096);
     inst.config.java = Some("D:/j/java.exe".into());
     let o = launch_options(&inst, Account::offline("Dev"), 2048, None);
-    assert_eq!(o.memory_mb, 4096);
+    assert_eq!(o.memory, Memory::Mb(4096));
     assert_eq!(o.java, Some(PathBuf::from("D:/j/java.exe")));
     inst.config.loader = None;
     assert!(launch_options(&inst, Account::offline("Dev"), 2048, None)

@@ -1,9 +1,10 @@
-//! Modrinth API v2 client: search, project versions, single versions and the category tags.
+//! Modrinth API v2 client: search, project versions, single versions, project titles and the
+//! category tags.
 //! Requests carry the core's `USER_AGENT` (with the project's contact), as Modrinth asks.
 
 use super::{
     api_get, check_remote_id, hex_hash, Category, ContentProvider, ContentVersion, Dependency,
-    DependencyKind, ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery,
+    DependencyKind, ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery, VersionType,
 };
 use crate::loaders::LoaderKind;
 use crate::{Error, Result};
@@ -124,6 +125,9 @@ struct Version {
     loaders: Vec<String>,
     #[serde(default)]
     date_published: String,
+    /// `release`, `beta` or `alpha`.
+    #[serde(default)]
+    version_type: Option<String>,
     #[serde(default)]
     dependencies: Vec<Dep>,
     #[serde(default)]
@@ -153,6 +157,13 @@ struct File {
 struct Hashes {
     sha1: Option<String>,
     sha512: Option<String>,
+}
+
+/// The part of a project `GET /v2/projects` answers with that a plan uses.
+#[derive(Deserialize)]
+struct ProjectTitle {
+    id: String,
+    title: String,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +215,11 @@ impl Version {
             },
             dependencies,
             published: self.date_published,
+            version_type: match self.version_type.as_deref() {
+                Some("release") => VersionType::Release,
+                Some("beta") => VersionType::Beta,
+                _ => VersionType::Alpha,
+            },
         })
     }
 
@@ -304,6 +320,27 @@ impl ContentProvider for Modrinth {
             })
             .collect())
     }
+
+    async fn project_titles(
+        &self,
+        project_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let ids = project_ids
+            .iter()
+            .map(|id| check_remote_id(id))
+            .collect::<Result<Vec<&str>>>()?;
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        // `GET /v2/projects?ids=["a","b"]`: one request for all of them.
+        let url = self.url("projects", &[("ids", serde_json::to_string(&ids)?)])?;
+        let list: Vec<ProjectTitle> = self.get(url).await?;
+        Ok(list
+            .into_iter()
+            .filter(|p| ids.contains(&p.id.as_str()))
+            .map(|p| (p.id, p.title))
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -317,6 +354,7 @@ mod tests {
     const VERSIONS: &str = include_str!("../../tests/fixtures/modrinth/versions.json");
     const NO_HASHES: &str = include_str!("../../tests/fixtures/modrinth/version-no-hashes.json");
     const CATEGORIES: &str = include_str!("../../tests/fixtures/modrinth/categories.json");
+    const PROJECTS: &str = include_str!("../../tests/fixtures/modrinth/projects.json");
 
     fn query(loader: Option<LoaderKind>) -> SearchQuery {
         SearchQuery {
@@ -518,6 +556,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn versions_carry_their_type_and_keep_their_order() {
+        let server = MockServer::start().await;
+        let mut list: Vec<serde_json::Value> = serde_json::from_str(VERSIONS).unwrap();
+        // The newest build becomes an alpha: the list stays newest first, nothing is preferred.
+        for v in list.iter_mut().filter(|v| v["id"] == "NEWv0002") {
+            v["version_type"] = "alpha".into();
+        }
+        serve(
+            &server,
+            "/v2/project/AANobbMI/version",
+            &serde_json::to_string(&list).unwrap(),
+        )
+        .await;
+        serve(&server, "/v2/version/NOHASH01", NO_HASHES).await;
+        let c = client(&server);
+        let got = c
+            .versions("AANobbMI", "1.21.11", LoaderKind::Fabric)
+            .await
+            .unwrap();
+        let types: Vec<(&str, VersionType)> = got
+            .iter()
+            .map(|v| (v.id.as_str(), v.version_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("NEWv0002", VersionType::Alpha),
+                ("OLDv0001", VersionType::Release)
+            ]
+        );
+        assert_eq!(
+            c.version("NOHASH01").await.unwrap().version_type,
+            VersionType::Beta
+        );
+        // A missing or unknown type counts as the least stable one.
+        let mut one: serde_json::Value = serde_json::from_str(NO_HASHES).unwrap();
+        for (id, value) in [("MISSING1", None), ("UNKNOWN1", Some("nightly"))] {
+            one["id"] = id.into();
+            match value {
+                Some(v) => one["version_type"] = v.into(),
+                None => {
+                    one.as_object_mut().unwrap().remove("version_type");
+                }
+            }
+            serve(&server, &format!("/v2/version/{id}"), &one.to_string()).await;
+            assert_eq!(
+                c.version(id).await.unwrap().version_type,
+                VersionType::Alpha,
+                "{id}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn version_without_hashes_keeps_none() {
         let server = MockServer::start().await;
         serve(&server, "/v2/version/NOHASH01", NO_HASHES).await;
@@ -539,6 +631,35 @@ mod tests {
             .map(|c| c.id)
             .collect();
         assert_eq!(names, ["adventure", "optimization"]);
+    }
+
+    #[tokio::test]
+    async fn project_titles_come_in_one_request() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v2/projects"))
+            .and(query_param("ids", r#"["FABRICAP","GONE0001"]"#))
+            .respond_with(ResponseTemplate::new(200).set_body_string(PROJECTS))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = client(&server);
+        let titles = c
+            .project_titles(&["FABRICAP".into(), "GONE0001".into()])
+            .await
+            .unwrap();
+        // A project Modrinth does not know is missing; one that was not asked about is dropped.
+        assert_eq!(
+            titles,
+            std::collections::HashMap::from([("FABRICAP".to_string(), "Fabric API".to_string())])
+        );
+        // Nothing to ask: no request. An id that could leave its query value: refused unsent.
+        assert!(c.project_titles(&[]).await.unwrap().is_empty());
+        assert!(matches!(
+            c.project_titles(&["a\"]".into()]).await,
+            Err(Error::UnsafePath(_))
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

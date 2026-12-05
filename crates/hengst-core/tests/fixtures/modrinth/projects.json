@@ -1,0 +1,38 @@
+[
+  {
+    "id": "FABRICAP",
+    "slug": "fabric-api",
+    "project_type": "mod",
+    "team": "BZoBsPo6",
+    "title": "Fabric API",
+    "description": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain.",
+    "client_side": "optional",
+    "server_side": "optional",
+    "categories": ["library"],
+    "loaders": ["fabric"],
+    "downloads": 123456789,
+    "followers": 23456,
+    "published": "2020-12-10T00:00:00Z",
+    "updated": "2026-11-20T00:00:00Z",
+    "license": { "id": "Apache-2.0", "name": "Apache License 2.0", "url": null },
+    "versions": ["FAPIv140"]
+  },
+  {
+    "id": "SOMEONEX",
+    "slug": "someone-else",
+    "project_type": "mod",
+    "team": "XXXXXXXX",
+    "title": "Not Asked For",
+    "description": "An answer for a project that was not asked about.",
+    "client_side": "optional",
+    "server_side": "optional",
+    "categories": [],
+    "loaders": ["fabric"],
+    "downloads": 1,
+    "followers": 0,
+    "published": "2024-01-01T00:00:00Z",
+    "updated": "2024-01-01T00:00:00Z",
+    "license": { "id": "MIT", "name": "MIT License", "url": null },
+    "versions": []
+  }
+]

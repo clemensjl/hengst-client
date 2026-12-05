@@ -11,7 +11,7 @@
 
 use super::{
     api_get, hex_hash, Category, ContentProvider, ContentVersion, Dependency, DependencyKind,
-    ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery,
+    ProjectHit, Provider, RemoteFile, SearchPage, SearchQuery, VersionType,
 };
 use crate::loaders::LoaderKind;
 use crate::secret::Secret;
@@ -221,6 +221,13 @@ struct Mod {
     allow_mod_distribution: Option<bool>,
 }
 
+/// The part of a mod `POST /v1/mods` answers with that a plan uses.
+#[derive(Deserialize)]
+struct ModTitle {
+    id: u64,
+    name: String,
+}
+
 #[derive(Deserialize)]
 struct Named {
     name: String,
@@ -244,6 +251,9 @@ struct File {
     dependencies: Vec<Dep>,
     #[serde(default)]
     game_versions: Vec<String>,
+    /// 1 release, 2 beta, 3 alpha.
+    #[serde(default)]
+    release_type: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -315,6 +325,11 @@ impl File {
             },
             dependencies,
             published: self.file_date,
+            version_type: match self.release_type {
+                Some(1) => VersionType::Release,
+                Some(2) => VersionType::Beta,
+                _ => VersionType::Alpha,
+            },
         }
     }
 }
@@ -447,6 +462,33 @@ impl ContentProvider for CurseForge {
             })
             .collect())
     }
+
+    async fn project_titles(
+        &self,
+        project_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, String>> {
+        self.key_header()?;
+        let ids = project_ids
+            .iter()
+            .map(|id| numeric_id(id))
+            .collect::<Result<Vec<u64>>>()?;
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        // `POST /v1/mods` with `modIds`: one request for all of them.
+        let list: Vec<ModTitle> = self
+            .post::<Data<Vec<ModTitle>>>(
+                self.url("mods", &[])?,
+                serde_json::json!({ "modIds": ids }),
+            )
+            .await?
+            .data;
+        Ok(list
+            .into_iter()
+            .filter(|m| ids.contains(&m.id))
+            .map(|m| (m.id.to_string(), m.name))
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -460,6 +502,7 @@ mod tests {
     const SEARCH: &str = include_str!("../../tests/fixtures/curseforge/search.json");
     const FILES: &str = include_str!("../../tests/fixtures/curseforge/files.json");
     const CATEGORIES: &str = include_str!("../../tests/fixtures/curseforge/categories.json");
+    const MODS: &str = include_str!("../../tests/fixtures/curseforge/mods.json");
 
     fn cf(server: &MockServer) -> CurseForge {
         CurseForge::new(server.uri(), Some(Secret::new(KEY)))
@@ -548,6 +591,43 @@ mod tests {
         assert!(unavailable(c.version("5000002").await.map(|_| ())));
         assert!(unavailable(c.categories().await.map(|_| ())));
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn project_titles_come_in_one_request() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/mods"))
+            .and(header("x-api-key", KEY))
+            .and(body_json(json!({ "modIds": [306612, 404] })))
+            .respond_with(ResponseTemplate::new(200).set_body_string(MODS))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = cf(&server);
+        let titles = c
+            .project_titles(&["306612".into(), "404".into()])
+            .await
+            .unwrap();
+        // A mod CurseForge does not know is missing; one that was not asked about is dropped.
+        assert_eq!(
+            titles,
+            std::collections::HashMap::from([("306612".to_string(), "Fabric API".to_string())])
+        );
+        // Nothing to ask: no request. Only decimal ids are sent.
+        assert!(c.project_titles(&[]).await.unwrap().is_empty());
+        assert!(matches!(
+            c.project_titles(&["1,2".into()]).await,
+            Err(Error::UnsafePath(_))
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        // Without a key: unavailable, nothing sent.
+        let none = CurseForge::new(server.uri(), None);
+        assert!(matches!(
+            none.project_titles(&["306612".into()]).await,
+            Err(Error::ContentUnavailable { .. })
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -691,6 +771,50 @@ mod tests {
         let v = cf(&server).version("7").await.unwrap();
         assert_eq!(v.file.url, None);
         assert_eq!(v.project_id, "394468");
+    }
+
+    #[tokio::test]
+    async fn release_types_map_to_version_types() {
+        let server = MockServer::start().await;
+        let file = |id: u64, release: Value| {
+            json!({"id": id, "modId": 394468, "displayName": format!("x {id}"),
+                "fileName": format!("x-{id}.jar"), "fileDate": format!("2025-01-0{id}T00:00:00Z"),
+                "fileLength": 1, "downloadUrl": "https://edge.forgecdn.net/files/x.jar",
+                "hashes": [], "gameVersions": ["1.21.11"], "releaseType": release})
+        };
+        // 1 release, 2 beta, 3 alpha; anything else counts as the least stable one.
+        let files = json!({"data": [
+            file(1, json!(1)), file(2, json!(2)), file(3, json!(3)), file(4, json!(9)),
+            file(5, Value::Null)
+        ]});
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/394468"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(mod_json(json!(true))))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/mods/394468/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(files))
+            .mount(&server)
+            .await;
+        let list = cf(&server)
+            .versions("394468", "1.21.11", LoaderKind::Fabric)
+            .await
+            .unwrap();
+        let types: Vec<(&str, VersionType)> = list
+            .iter()
+            .map(|v| (v.id.as_str(), v.version_type))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("5", VersionType::Alpha),
+                ("4", VersionType::Alpha),
+                ("3", VersionType::Alpha),
+                ("2", VersionType::Beta),
+                ("1", VersionType::Release),
+            ]
+        );
     }
 
     #[tokio::test]

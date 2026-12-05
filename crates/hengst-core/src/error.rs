@@ -128,6 +128,19 @@ pub enum Error {
     PackTooLarge,
     #[error("the modpack needs {name}, which the launcher does not support")]
     PackUnsupportedLoader { name: String },
+    /// The profile data is invalid. The text is fixed and never quotes the data.
+    #[error("the performance profile data is invalid: {0}")]
+    ProfileData(String),
+    #[error("this instance has no mod loader; performance profiles other than Vanilla need one")]
+    ProfileNeedsLoader,
+    #[error("no performance profile covers {loader} for game version {game}")]
+    ProfileNoRange { game: String, loader: String },
+    #[error("the Windows graphics preference could not be changed: {0}")]
+    GpuPreference(String),
+    #[error("the benchmark run is invalid: {0}")]
+    BenchInvalid(String),
+    #[error("benchmarks are not supported for {loader} on game version {game}")]
+    BenchUnsupported { game: String, loader: String },
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]

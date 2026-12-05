@@ -80,13 +80,7 @@ pub struct FileRef {
 #[serde(rename_all = "camelCase")]
 pub struct JavaVersion {
     pub component: String,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "format field: parsing requires it, only tests read it"
-        )
-    )]
+    /// Chooses the collector flags (`perf::jvm::flags`).
     pub major_version: u32,
 }
 

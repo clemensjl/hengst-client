@@ -1,8 +1,11 @@
 use crate::accounts::internal;
 use crate::dto::error::{ErrorAction, ErrorCode, ErrorDto};
-use crate::dto::settings::{JavaChoice, JavaPhase, Patch, SettingsDto, SettingsPatch};
+use crate::dto::settings::{
+    GpuStatusDto, JavaChoice, JavaPhase, Patch, SettingsDto, SettingsPatch,
+};
 use crate::error::error_dto;
 use crate::events::{AppEvent, DataScope, EventHub};
+use crate::gpu::GpuService;
 use crate::java::{probe_version, validate_java, JavaProblem, ProbeLimits, PROBE_LIMITS};
 use crate::settings::{Settings, SettingsHandle};
 use crate::state::AppState;
@@ -57,6 +60,18 @@ fn apply(s: &mut Settings, patch: SettingsPatch) {
     if let Some(minimize) = patch.minimize_on_launch {
         s.minimize_on_launch = minimize;
     }
+    if let Some(auto) = patch.memory_auto {
+        s.memory_auto = auto;
+    }
+    if let Some(gc) = patch.gc {
+        s.gc = gc;
+    }
+    if let Some(priority) = patch.priority {
+        s.priority = priority;
+    }
+    if let Some(on) = patch.gpu_high_performance {
+        s.gpu_high_performance = on;
+    }
 }
 
 /// The notice of a reset settings file (from the start or found by an update) is handed out once.
@@ -73,18 +88,38 @@ fn get_blocking(settings: &SettingsHandle) -> Result<SettingsDto, ErrorDto> {
 
 /// Validates, saves and announces a change. Blocking (file I/O): the command runs it on a
 /// blocking thread.
+/// Switching the graphics preference off saves under the GPU lock and then removes what Hengst
+/// wrote (`GpuService::turn_off`); a failed removal is the answer, with the switch already off.
 fn update_blocking(
     settings: &SettingsHandle,
     events: &EventHub,
+    gpu: &GpuService,
     patch: SettingsPatch,
 ) -> Result<SettingsDto, ErrorDto> {
     validate(&patch)?;
-    let saved = settings
-        .update(|s| {
-            apply(s, patch);
-            Ok(())
-        })
-        .map_err(|e| error_dto(&e))?;
+    let turning_off = patch.gpu_high_performance == Some(false);
+    let save = || {
+        settings
+            .update(|s| {
+                apply(s, patch);
+                Ok(())
+            })
+            .map_err(|e| error_dto(&e))
+    };
+    let saved = if turning_off {
+        match gpu.turn_off(save) {
+            Ok((saved, _)) => saved,
+            Err(e) => {
+                // The switch may be off already: the view reloads and shows the error.
+                events.emit(AppEvent::DataChanged {
+                    scope: DataScope::Settings,
+                });
+                return Err(e);
+            }
+        }
+    } else {
+        save()?
+    };
     // An update that found the file damaged reset it; the notice goes out with this answer. It is
     // taken before the event, so the reload the event causes does not announce it a second time.
     let notice = settings.take_notice();
@@ -98,7 +133,34 @@ pub fn settings_update_impl(
     state: &AppState,
     patch: SettingsPatch,
 ) -> Result<SettingsDto, ErrorDto> {
-    update_blocking(&state.settings, &state.events, patch)
+    update_blocking(&state.settings, &state.events, &state.gpu, patch)
+}
+
+/// The graphics preference switch and how the Java files a start may run stand. Blocking.
+pub fn gpu_status_impl(state: &AppState) -> Result<GpuStatusDto, ErrorDto> {
+    status_blocking(&state.paths, &state.settings, &state.gpu)
+}
+
+fn status_blocking(
+    paths: &hengst_core::paths::Paths,
+    settings: &SettingsHandle,
+    gpu: &GpuService,
+) -> Result<GpuStatusDto, ErrorDto> {
+    let s = settings.get();
+    gpu.status(paths, s.java_override.as_deref(), s.gpu_high_performance)
+}
+
+/// Async: the answer reads the registry (or the test store) on a blocking thread.
+#[tauri::command]
+pub async fn gpu_status(state: State<'_, AppState>) -> Result<GpuStatusDto, ErrorDto> {
+    let (paths, settings, gpu) = (
+        state.paths.clone(),
+        state.settings.clone(),
+        state.gpu.clone(),
+    );
+    tauri::async_runtime::spawn_blocking(move || status_blocking(&paths, &settings, &gpu))
+        .await
+        .map_err(|_| internal("a background task failed"))?
 }
 
 /// The error of a Java path that cannot be used. `detail` is English and names no path.
@@ -219,11 +281,16 @@ pub async fn settings_update<R: Runtime>(
     patch: SettingsPatch,
 ) -> Result<SettingsDto, ErrorDto> {
     let theme_changed = patch.theme.is_some();
-    let (settings, events) = (state.settings.clone(), state.events.clone());
-    let dto =
-        tauri::async_runtime::spawn_blocking(move || update_blocking(&settings, &events, patch))
-            .await
-            .map_err(|_| internal("a background task failed"))??;
+    let (settings, events, gpu) = (
+        state.settings.clone(),
+        state.events.clone(),
+        state.gpu.clone(),
+    );
+    let dto = tauri::async_runtime::spawn_blocking(move || {
+        update_blocking(&settings, &events, &gpu, patch)
+    })
+    .await
+    .map_err(|_| internal("a background task failed"))??;
     if theme_changed {
         // The settings are already saved in the new theme; a failing title bar must not undo that.
         if let Err(e) = crate::startup::apply_window_theme(&window, dto.theme) {
@@ -239,10 +306,14 @@ mod tests {
     use crate::dto::error::ErrorCode;
     use crate::dto::settings::{Patch, SettingsPatch};
     use crate::events::{AppEvent, DataScope};
+    use crate::gpu::GpuService;
     use crate::java::JavaProblem;
-    use crate::settings::{load_settings, Language, SettingsNotice, Theme};
+    use crate::settings::{
+        load_settings, GcSetting, Language, PrioritySetting, SettingsNotice, Theme,
+    };
     use hengst_core::launch::Endpoints;
     use hengst_core::paths::Paths;
+    use hengst_core::perf::gpu::{GpuStore, MemoryStore};
     use std::sync::{Arc, Mutex};
 
     fn state_in(dir: &std::path::Path) -> AppState {
@@ -636,9 +707,13 @@ mod tests {
                 .unwrap();
             settings_get_impl(&state).unwrap().java_override.unwrap()
         };
+        // A UNC path is judged by its text, never opened: reaching the share of the unreachable
+        // TEST-NET address would take the TCP connect timeout (about 21 s on Windows). The bound
+        // sits well below that and well above a local check under parallel test load (a 1 s
+        // bound failed once that way in Block W).
         let start = std::time::Instant::now();
         let unc = shown(PathBuf::from(r"\\192.0.2.1\share\java.exe"));
-        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
         assert_eq!(unc.problem, Some(JavaProblem::Location));
         assert_eq!(unc.path, r"\\192.0.2.1\share\java.exe");
         assert_eq!(
@@ -649,11 +724,107 @@ mod tests {
             shown(PathBuf::from(r"C:\Windows\notepad.exe")).problem,
             Some(JavaProblem::Name)
         );
-        // A file that would hang if it were run: showing it is instant.
-        let hangs = fake(dir.path(), "jdk", "java.exe", "sleep 60000\n");
-        let start = std::time::Instant::now();
-        assert_eq!(shown(hangs).problem, None);
-        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        // A Java that leaves a mark in its folder when it is run: showing it does not run it.
+        let java = fake(dir.path(), "jdk", "java.exe", "priority ran.txt\n");
+        assert_eq!(shown(java).problem, None);
+        assert!(!dir.path().join("jdk").join("ran.txt").exists());
+    }
+
+    #[test]
+    fn performance_settings_are_saved_from_a_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_in(dir.path());
+        let patch: SettingsPatch = serde_json::from_str(
+            r#"{"memoryAuto":false,"gc":"zgc","priority":"aboveNormal","gpuHighPerformance":true}"#,
+        )
+        .unwrap();
+        let dto = settings_update_impl(&state, patch).unwrap();
+        assert!(!dto.memory_auto);
+        assert_eq!(dto.gc, GcSetting::Zgc);
+        assert_eq!(dto.priority, PrioritySetting::AboveNormal);
+        assert!(dto.gpu_high_performance);
+        assert_eq!(load_settings(&state.paths, 1).settings.gc, GcSetting::Zgc);
+        // Only the known names: no free text reaches a start.
+        for bad in [
+            r#"{"gc":"-XX:+UseSerialGC"}"#,
+            r#"{"priority":"realtime"}"#,
+            r#"{"priority":"high"}"#,
+            r#"{"memoryAuto":"yes"}"#,
+        ] {
+            assert!(serde_json::from_str::<SettingsPatch>(bad).is_err(), "{bad}");
+        }
+    }
+
+    fn with_gpu(state: &mut AppState) -> Arc<MemoryStore> {
+        let store = Arc::new(MemoryStore::new());
+        state.gpu = Arc::new(GpuService::new(store.clone(), &state.paths));
+        store
+    }
+
+    fn gpu_patch(on: bool) -> SettingsPatch {
+        SettingsPatch {
+            gpu_high_performance: Some(on),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn switching_gpu_on_writes_nothing_until_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_in(dir.path());
+        let store = with_gpu(&mut state);
+        assert!(
+            settings_update_impl(&state, gpu_patch(true))
+                .unwrap()
+                .gpu_high_performance
+        );
+        assert!(store.values().is_empty());
+        assert_eq!(store.sets(), 0);
+    }
+
+    #[test]
+    fn switching_gpu_off_reverts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_in(dir.path());
+        let store = with_gpu(&mut state);
+        let java = dir.path().join("java").join("jre-legacy").join("bin");
+        std::fs::create_dir_all(&java).unwrap();
+        let (ours, foreign) = (java.join("java.exe"), java.join("javaw.exe"));
+        std::fs::write(&ours, b"").unwrap();
+        std::fs::write(&foreign, b"").unwrap();
+        store
+            .set(foreign.to_str().unwrap(), "GpuPreference=1;")
+            .unwrap();
+        settings_update_impl(&state, gpu_patch(true)).unwrap();
+        state.gpu.before_start(&ours, || true).unwrap();
+        let st = gpu_status_impl(&state).unwrap();
+        assert_eq!((st.enabled, st.ours, st.foreign), (true, 1, 1));
+        let log = record(&state);
+        let dto = settings_update_impl(&state, gpu_patch(false)).unwrap();
+        assert!(!dto.gpu_high_performance);
+        assert!(!load_settings(&state.paths, 1).settings.gpu_high_performance);
+        // Only Hengst's own value is gone; the foreign one stays.
+        assert_eq!(
+            store.values().keys().cloned().collect::<Vec<_>>(),
+            [foreign.to_str().unwrap().to_string()]
+        );
+        let st = gpu_status_impl(&state).unwrap();
+        assert_eq!((st.enabled, st.ours, st.foreign), (false, 0, 1));
+        assert_eq!(
+            *log.lock().unwrap(),
+            [AppEvent::DataChanged {
+                scope: DataScope::Settings
+            }]
+        );
+        // Once off, no start writes any more.
+        assert_eq!(
+            state
+                .gpu
+                .before_start(&ours, || state.settings.get().gpu_high_performance)
+                .unwrap(),
+            None
+        );
+        assert!(!store.values().contains_key(ours.to_str().unwrap()));
     }
 
     #[test]

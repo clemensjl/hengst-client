@@ -486,7 +486,9 @@ async fn no_dto_or_event_contains_a_token() {
             "format": 1, "name": "Mira_K world", "game": "9.9",
             "loader": {"kind": "fabric", "version": "0.99.0", "token": FAKE},
             "java": format!("C:\\{FAKE}\\javaw.exe"), "createdAt": 1, "notes": FAKE,
-            "nested": {"deep": FAKE}
+            "nested": {"deep": FAKE},
+            "profile": {"id": "balanced", "revision": "r1", "appliedAt": 1, "token": FAKE,
+                "skipped": [{"slot": "s", "title": "Mod", "reason": "notAvailable"}]}
         })
         .to_string(),
     )
@@ -502,7 +504,17 @@ async fn no_dto_or_event_contains_a_token() {
     let mut seen: Vec<String> = Vec::new();
     let list = instances_list_impl(&state).await.unwrap().instances;
     assert_eq!(list.len(), 2);
+    assert!(
+        list.iter().any(|i| i.profile.is_some()),
+        "the profile is covered"
+    );
     seen.push(serde_json::to_string(&list).unwrap());
+    seen.push(
+        serde_json::to_string(
+            &hengst_desktop_lib::commands::settings::gpu_status_impl(&state).unwrap(),
+        )
+        .unwrap(),
+    );
     seen.push(serde_json::to_string(&loader_kinds_impl()).unwrap());
     let accounts = state.accounts.list(&state.settings.get()).unwrap();
     seen.push(serde_json::to_string(&accounts).unwrap());

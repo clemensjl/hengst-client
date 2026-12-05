@@ -11,6 +11,8 @@ use hengst_core::gamelog::{Level, LogLine, Stream};
 use hengst_core::instances;
 use hengst_core::launch::{prepare, run, LaunchOptions, Prepared};
 use hengst_core::paths::Paths;
+use hengst_core::perf::jvm::{GcMode, Priority};
+use hengst_core::perf::memory::Memory;
 use hengst_core::runlock::is_running;
 use hengst_core::secret::Secret;
 use hengst_core::Error;
@@ -45,6 +47,11 @@ impl std::ops::Deref for Running {
 /// Prepares version `9.9` for a Microsoft account with `TOKEN`, with `fake-java` as java and
 /// `script` as its script.
 async fn prepared(script: &str) -> (tempfile::TempDir, Prepared) {
+    prepared_with(script, Priority::Normal).await
+}
+
+/// `prepared` for a game started with `priority`.
+async fn prepared_with(script: &str, priority: Priority) -> (tempfile::TempDir, Prepared) {
     let server = MockServer::builder().start().await;
     mount_mojang(&server).await;
     let dir = tempfile::tempdir().unwrap();
@@ -71,8 +78,10 @@ async fn prepared(script: &str) -> (tempfile::TempDir, Prepared) {
         instance: Some("fake-9.9".into()),
         account,
         java: Some(env!("CARGO_BIN_EXE_fake-java").into()),
-        memory_mb: 512,
+        memory: Memory::Mb(512),
         loader: None,
+        gc: GcMode::Auto,
+        priority,
     };
     let p = prepare(&paths, &opts, &endpoints(&server.uri()))
         .await
@@ -421,6 +430,63 @@ wait release
     );
     release.now();
     until_free(&paths, id).await;
+}
+
+/// `ABOVE_NORMAL_PRIORITY_CLASS`.
+const ABOVE_NORMAL: &str = "32768";
+
+/// The class Windows gives a child started without a priority flag: `NORMAL_PRIORITY_CLASS`,
+/// unless this test process runs at idle or below normal, which a child inherits.
+fn unchanged_priority() -> String {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS,
+        NORMAL_PRIORITY_CLASS,
+    };
+    // SAFETY: the pseudo handle of the own process is always valid.
+    let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    let class = if own == IDLE_PRIORITY_CLASS || own == BELOW_NORMAL_PRIORITY_CLASS {
+        own
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
+    class.to_string()
+}
+
+/// The priority class the game reports for itself, started through `spawn_game` and through the
+/// CLI's `run`.
+async fn started_priority(priority: Priority) -> (String, String) {
+    let (_dir, p) = prepared_with("priority priority.txt\nexit 0\n", priority).await;
+    let file = p.game_dir.join("priority.txt");
+    let game = Running(spawn_game(&p, Arc::new(|_| {})).await.unwrap());
+    assert_eq!(
+        tokio::time::timeout(WAIT, game.wait())
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    let desktop = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let code = tokio::time::timeout(WAIT, run(&p)).await.unwrap().unwrap();
+    assert_eq!(code, 0);
+    let cli = std::fs::read_to_string(&file).unwrap();
+    (desktop, cli)
+}
+
+#[tokio::test]
+async fn above_normal_priority_reaches_the_process() {
+    let (desktop, cli) = started_priority(Priority::AboveNormal).await;
+    assert_eq!(
+        (desktop.as_str(), cli.as_str()),
+        (ABOVE_NORMAL, ABOVE_NORMAL)
+    );
+}
+
+#[tokio::test]
+async fn normal_priority_is_unchanged() {
+    let (desktop, cli) = started_priority(Priority::Normal).await;
+    let unchanged = unchanged_priority();
+    assert_eq!((desktop, cli), (unchanged.clone(), unchanged));
 }
 
 /// A game that ends at once (before or during the hand-over of the lock) reports its exit code,

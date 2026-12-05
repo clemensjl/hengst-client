@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "revision": "2026-12-03",
+  "projects": {
+    "sodium": { "title": "Sodium", "modrinth": "AANobbMI", "curseforge": null },
+    "embeddium": { "title": "Embeddium", "modrinth": "sk9rgfiA", "curseforge": 908741 },
+    "lithium": { "title": "Lithium", "modrinth": "gvQqBUqZ", "curseforge": null },
+    "ferritecore": { "title": "FerriteCore", "modrinth": "uXXizFIs", "curseforge": null },
+    "entityculling": { "title": "EntityCulling", "modrinth": "NNAgCjsB", "curseforge": null },
+    "patcher": { "title": "Patcher", "modrinth": null, "curseforge": null }
+  },
+  "ranges": [
+    {
+      "id": "1.20.5-1.21.11",
+      "from": "1.20.5",
+      "to": "1.21.11",
+      "loaders": ["fabric", "quilt"],
+      "profiles": {
+        "balanced": [["sodium", "embeddium"], ["lithium"], ["ferritecore"]],
+        "max-fps": [["sodium", "embeddium"], ["lithium"], ["ferritecore"], ["entityculling"]]
+      }
+    },
+    {
+      "id": "26.x",
+      "from": "26.1",
+      "to": null,
+      "loaders": ["fabric", "neoforge"],
+      "profiles": {
+        "balanced": [["sodium"], ["lithium"]],
+        "max-fps": [["sodium"], ["lithium"], ["entityculling"]]
+      }
+    },
+    {
+      "id": "1.8.9",
+      "from": "1.8.9",
+      "to": "1.8.9",
+      "loaders": ["legacy-fabric"],
+      "profiles": {
+        "balanced": [["patcher"]],
+        "max-fps": [["patcher"], ["entityculling"]]
+      }
+    }
+  ],
+  "conflicts": [["sodium", "embeddium"]],
+  "manualConflicts": [{ "project": "sodium", "fileNamePrefix": "optifine" }]
+}

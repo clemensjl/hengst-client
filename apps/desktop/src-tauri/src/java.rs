@@ -703,6 +703,51 @@ mod tests {
         assert_eq!(probe_version(&java, QUICK), Err(ProbeError::Spawn));
     }
 
+    /// What `validate_java` returns (canonical, verbatim prefix removed) is a name the graphics
+    /// preference accepts, and a preference written for it is found and taken back under the same
+    /// name. Against a fake store only, never the registry.
+    #[test]
+    fn a_validated_java_round_trips_through_the_graphics_preference() {
+        use hengst_core::perf::gpu::{
+            ensure_high_performance, revert_all, status, GpuState, MemoryStore, HIGH_PERFORMANCE,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("jdk").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("javaw.exe"), b"not a program").unwrap();
+        // A path with `..` and forward slashes: validation gives the plain canonical form.
+        let given = PathBuf::from(format!("{}/jdk/bin/../bin/javaw.exe", dir.path().display()));
+        let valid = validate_java(&given).unwrap();
+        let name = valid.to_str().unwrap();
+        assert!(!name.starts_with(r"\\"), "{name}");
+        assert!(!name.contains(".."), "{name}");
+
+        let store = MemoryStore::new();
+        let book = dir.path().join("gpu-preferences.json");
+        assert_eq!(
+            ensure_high_performance(&store, &book, &valid).unwrap(),
+            GpuState::Set
+        );
+        let values = store.values();
+        assert_eq!(
+            values.iter().collect::<Vec<_>>(),
+            [(&name.to_string(), &HIGH_PERFORMANCE.to_string())]
+        );
+        // Validated again (as at the next start), it is the same value, Hengst's own.
+        let again = validate_java(&given).unwrap();
+        assert_eq!(status(&store, &book, &again).unwrap(), GpuState::Ours);
+        assert_eq!(
+            ensure_high_performance(&store, &book, &again).unwrap(),
+            GpuState::Ours
+        );
+        assert_eq!(store.sets(), 1);
+
+        let reverted = revert_all(&store, &book).unwrap();
+        assert_eq!(reverted.removed, [name.to_string()]);
+        assert!(reverted.changed.is_empty());
+        assert!(store.values().is_empty());
+    }
+
     #[test]
     fn version_parsing_is_strict() {
         assert_eq!(

@@ -17,7 +17,9 @@
 //!   staging folder is removed.
 
 use super::book::{self, disabled_name, plain_file, taken, Book, BookEntry};
-use super::{safe_file_name, ContentProvider, ContentVersion, DependencyKind, Provider};
+use super::{
+    display_title, safe_file_name, ContentProvider, ContentVersion, DependencyKind, Provider,
+};
 use crate::download::{verify, Downloader, MAX_FILE_BYTES};
 use crate::instances::{instance_dir, load};
 use crate::paths::Paths;
@@ -86,12 +88,57 @@ fn check_file(v: &ContentVersion, title: &str) -> Result<()> {
 /// unless the dependency names a version); projects already in the book are skipped, a visited set
 /// ends cycles, at most `MAX_PLAN_FILES` files. An incompatible dependency that is installed or
 /// planned is `IncompatibleContent`. Optional and embedded dependencies are not fetched.
+/// Dependencies carry their project's title (one `project_titles` request, inside the request
+/// budget; the version name when it is missing, does not fit the budget or fails).
 pub async fn plan_install<P: ContentProvider>(
     paths: &Paths,
     id: &str,
     provider: &P,
     version: ContentVersion,
     title: &str,
+) -> Result<InstallPlan> {
+    plan_many(paths, id, provider, vec![(version, title.to_string())]).await
+}
+
+/// `plan_install` for several chosen projects at once (a performance profile): the walk starts
+/// with all `roots` (version and title, in order), each is planned once, and a dependency shared by
+/// several roots (or a root another root requires) is planned once. `MAX_PLAN_FILES` and the
+/// request budget hold for the whole plan, not per root.
+pub async fn plan_many<P: ContentProvider>(
+    paths: &Paths,
+    id: &str,
+    provider: &P,
+    roots: Vec<(ContentVersion, String)>,
+) -> Result<InstallPlan> {
+    plan_with_installed(paths, id, provider, roots, Vec::new()).await
+}
+
+/// What the walk does with a version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// Planned as a chosen project.
+    Chosen,
+    /// Planned as a required dependency.
+    Dependency,
+    /// Installed already: only its required dependencies are walked; it is not planned.
+    Installed,
+}
+
+/// `plan_many` that also plans the missing required dependencies of `installed`, projects the
+/// book records for this provider (re-applying a profile after an install that stopped midway).
+/// The version the book records is looked up by its id (one request each, inside the request
+/// budget) and its required dependencies are walked like those of a root; the installed file is
+/// not planned, not checked and not touched. A project not in the book, a recorded version the
+/// platform no longer serves (404 or no file), and an answer for another project add nothing. A
+/// dependency of an installed file whose file name is there already (in the book under any
+/// platform, or in `mods/`, also switched off) is not planned: a copy from the other platform
+/// under another name cannot be told apart, the catalogue holds no mapping between platforms.
+pub async fn plan_with_installed<P: ContentProvider>(
+    paths: &Paths,
+    id: &str,
+    provider: &P,
+    roots: Vec<(ContentVersion, String)>,
+    installed_projects: Vec<String>,
 ) -> Result<InstallPlan> {
     let instance = load(paths, id)?;
     let loader = instance
@@ -102,8 +149,8 @@ pub async fn plan_install<P: ContentProvider>(
         .kind;
     let game = instance.config.game.clone();
     let platform = provider.provider();
-    if version.provider != platform {
-        return Err(Error::UnsafePath(version.id));
+    if let Some((v, _)) = roots.iter().find(|(v, _)| v.provider != platform) {
+        return Err(Error::UnsafePath(v.id.clone()));
     }
     let book = book::read(&instance.dir, id)?;
     let installed = |project: &str| {
@@ -111,12 +158,38 @@ pub async fn plan_install<P: ContentProvider>(
             .iter()
             .find(|e| e.same_project(platform, project))
     };
+    // A file of this name is there already: in the book under any platform, or in `mods/` (added
+    // by hand, also switched off). A linked `mods` is refused by `install`, not here. Called with
+    // names that passed `safe_file_name` only.
+    let mods = book::mods_dir(&instance.dir).ok().flatten();
+    let present = |name: &str| {
+        book.entries.iter().any(|e| e.names(name))
+            || mods
+                .as_ref()
+                .is_some_and(|m| taken(&m.join(name)) || taken(&m.join(disabled_name(name))))
+    };
 
+    // Named after the chosen projects (one for `plan_install`).
+    let label = roots
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     let too_many = || Error::TooManyDependencies {
-        project: title.to_string(),
+        project: label.clone(),
         limit: MAX_PLAN_FILES,
     };
-    let mut visited: HashSet<String> = HashSet::from([version.project_id.clone()]);
+    if roots.len() > MAX_PLAN_FILES {
+        return Err(too_many());
+    }
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut queue = VecDeque::new();
+    for (v, title) in roots {
+        // The same project twice is planned once.
+        if visited.insert(v.project_id.clone()) {
+            queue.push_back((v, title, Walk::Chosen));
+        }
+    }
     // Dependencies named by version only: version id -> project, so each is looked up once.
     let mut pinned: HashMap<String, String> = HashMap::new();
     // Every provider request costs one; the walk stops before the budget is exceeded.
@@ -129,14 +202,43 @@ pub async fn plan_install<P: ContentProvider>(
             Ok(())
         }
     };
-    let mut queue = VecDeque::from([(version, title.to_string(), true)]);
+    // Installed entries in the queue: only their dependencies are walked.
+    let mut installed_queued = 0usize;
+    for project in installed_projects {
+        let Some(entry) = installed(&project) else {
+            continue;
+        };
+        if !visited.insert(project) {
+            continue;
+        }
+        spend(&mut requests)?;
+        let v = match provider.version(&entry.version_id).await {
+            Err(Error::Status { status: 404, .. }) | Err(Error::NoCompatibleVersion { .. }) => {
+                continue
+            }
+            other => other?,
+        };
+        // An answer for another project is never walked in its place.
+        if entry.same_project(v.provider, &v.project_id) {
+            queue.push_back((v, entry.title.clone(), Walk::Installed));
+            installed_queued += 1;
+        }
+    }
     let mut files: Vec<PlannedFile> = Vec::new();
-    while let Some((v, name, explicit)) = queue.pop_front() {
-        check_file(&v, &name)?;
+    while let Some((v, name, walk)) = queue.pop_front() {
+        if walk == Walk::Installed {
+            installed_queued -= 1;
+        }
+        if walk != Walk::Installed {
+            check_file(&v, &name)?;
+        }
         let mut requires = Vec::new();
         for dep in &v.dependencies {
             match dep.kind {
                 DependencyKind::Optional | DependencyKind::Embedded => {}
+                // An installed file was checked when it was installed; only what it requires is
+                // looked at.
+                DependencyKind::Incompatible if walk == Walk::Installed => {}
                 DependencyKind::Incompatible => {
                     let Some(project) = &dep.project_id else {
                         continue;
@@ -156,8 +258,9 @@ pub async fn plan_install<P: ContentProvider>(
                 }
                 DependencyKind::Required => {
                     // Bounded before every request: the current file, everything planned or
-                    // queued, and the one this dependency would add.
-                    if files.len() + queue.len() + 2 > MAX_PLAN_FILES {
+                    // queued (installed entries waiting in the queue never become files), and the
+                    // one this dependency would add.
+                    if files.len() + queue.len() - installed_queued + 2 > MAX_PLAN_FILES {
                         return Err(too_many());
                     }
                     let project = match (&dep.project_id, &dep.version_id) {
@@ -180,7 +283,12 @@ pub async fn plan_install<P: ContentProvider>(
                     // Also a pinned version is taken only from the versions the provider lists
                     // for the instance's game version and loader.
                     spend(&mut requests)?;
-                    let fitting = provider.versions(&project, &game, loader).await?;
+                    let fitting = provider
+                        .versions(&project, &game, loader)
+                        .await?
+                        .into_iter()
+                        // An answer for another project is never taken in its place.
+                        .filter(|c| c.project_id == project);
                     let resolved = match &dep.version_id {
                         Some(vid) => fitting.into_iter().find(|c| &c.id == vid),
                         None => fitting.into_iter().next(),
@@ -188,18 +296,30 @@ pub async fn plan_install<P: ContentProvider>(
                     .ok_or_else(|| Error::NoCompatibleVersion {
                         project: project.clone(),
                     })?;
+                    // What an installed file requires can be there from the other platform (another
+                    // project id) or added by hand: the same file name is not planned a second time.
+                    // Only a safe name is looked up; an unsafe one is queued and `check_file`
+                    // refuses it (`UnsafePath`), so no path outside `mods/` is ever touched.
+                    if walk == Walk::Installed
+                        && safe_file_name(&resolved.file.file_name).is_ok_and(|n| present(&n))
+                    {
+                        continue;
+                    }
                     let dep_title = resolved.name.clone();
-                    queue.push_back((resolved, dep_title, false));
+                    queue.push_back((resolved, dep_title, Walk::Dependency));
                 }
             }
+        }
+        if walk == Walk::Installed {
+            continue;
         }
         files.push(PlannedFile {
             version: v,
             title: name,
-            explicit,
+            explicit: walk == Walk::Chosen,
             requires,
         });
-        if files.len() + queue.len() > MAX_PLAN_FILES {
+        if files.len() + queue.len() - installed_queued > MAX_PLAN_FILES {
             return Err(too_many());
         }
     }
@@ -221,6 +341,26 @@ pub async fn plan_install<P: ContentProvider>(
         }
     }
     refuse_duplicate_names(&files)?;
+    // Dependencies are titled by their project, not by their version: display text only, set
+    // after every check above, so it never decides a name, a path or what is fetched. One request
+    // within the budget; when it does not fit or fails, the version name stays.
+    let deps: Vec<String> = files
+        .iter()
+        .filter(|f| !f.explicit)
+        .map(|f| f.version.project_id.clone())
+        .collect();
+    if !deps.is_empty() && spend(&mut requests).is_ok() {
+        if let Ok(titles) = provider.project_titles(&deps).await {
+            for f in files.iter_mut().filter(|f| !f.explicit) {
+                if let Some(title) = titles
+                    .get(&f.version.project_id)
+                    .and_then(|t| display_title(t))
+                {
+                    f.title = title;
+                }
+            }
+        }
+    }
     Ok(InstallPlan {
         instance: id.to_string(),
         files,
@@ -436,6 +576,7 @@ pub async fn install(
             explicit: f.explicit || old.iter().any(|e| e.explicit),
             installed_at: now,
             requires: f.requires.clone(),
+            published: Some(v.published.clone()),
         };
         book.entries
             .retain(|e| !e.same_project(v.provider, &v.project_id));

@@ -96,6 +96,10 @@ describe("instances", () => {
     await expect(dialog()).toBeDisplayed();
 
     await expect(dialog().$("aria/Name")).toHaveValue("9.9 Fabric");
+    // With a loader Max FPS is preselected; Vanilla closes right after creating (the profile
+    // step has its own spec, profile.e2e.ts).
+    await expect(dialog().$('[role="radio"]=Max FPS')).toHaveAttribute("aria-checked", "true");
+    await dialog().$('[role="radio"]=Vanilla').click();
     await dialog().$("button=Create instance").click();
     await expect(dialog()).not.toBeExisting();
     const actions = $("aria/Actions for 9.9 Fabric");
@@ -117,8 +121,9 @@ describe("instances", () => {
 
   it("walks the create dialog by keyboard", async () => {
     await openCreate();
-    // First focus on the version trigger; the loader radio group is one stop; the close button is
-    // last; Tab wraps inside the dialog; every stop shows the focus indicator.
+    // First focus on the version trigger; the loader and the profile radio groups are one stop
+    // each (without a loader the profile group is Vanilla, the other segments are inert); the
+    // close button is last; Tab wraps inside the dialog; every stop shows the focus indicator.
     expect(await focusedName()).toBe("Game version 9.9");
     const expected = [
       "Releases",
@@ -126,6 +131,7 @@ describe("instances", () => {
       "Beta",
       "Alpha",
       "No loader",
+      "Vanilla",
       "Name",
       "Cancel",
       "Create instance",
@@ -212,7 +218,13 @@ describe("instances", () => {
     expect(note.shown).toBe(true);
     expect(note.text).toContain("No Fabric version for b9.9");
     expect(note.text).toContain("Pick another game version or another loader.");
-    // Pressing it creates nothing: no "Creating…", no new folder, the dialog stays.
+    // Pressing it creates nothing: no "Creating…", no new folder, the dialog stays. The toast of
+    // the earlier tests ("… created", "… deleted") sit over the dialog's footer at this window
+    // size until they time out; a click before that lands on a toast.
+    await browser.waitUntil(async () => (await $$("[data-sonner-toast]").length) === 0, {
+      timeout: 15_000,
+      timeoutMsg: "the toasts of the earlier tests did not go away",
+    });
     const before = instanceFolders();
     await create.click();
     await browser.pause(300);

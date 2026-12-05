@@ -1,6 +1,7 @@
 use crate::accounts::{Accounts, Operations};
 use crate::content::ContentService;
 use crate::events::EventHub;
+use crate::gpu::GpuService;
 use crate::log::LiveLog;
 use crate::play::Game;
 use crate::settings::{load_settings, SettingsHandle};
@@ -10,6 +11,8 @@ use hengst_core::content::ContentEndpoints;
 use hengst_core::launch::Endpoints;
 use hengst_core::manifest::{load_cached, VersionManifest};
 use hengst_core::paths::Paths;
+use hengst_core::perf::gpu::MemoryStore;
+use hengst_core::perf::profiles::Catalog;
 use hengst_core::Result;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +53,12 @@ pub struct AppState {
     /// Mods: the platform clients (with the CurseForge key, which never leaves them) and the
     /// content operations (`content.rs`).
     pub content: Arc<ContentService>,
+    /// "High-performance graphics for Java". In memory until a real run of the app swaps in the
+    /// registry (`startup::run`); tests replace it with their own store.
+    pub gpu: Arc<GpuService>,
+    /// The profile catalogue (`Catalog::shipped`, an `e2e` build may load its own); `None` if
+    /// the data could not be read, which the profile commands report.
+    pub catalog: Option<Arc<Catalog>>,
 }
 
 /// The log line for a settings file that cannot be read; folders are cut (`strip_paths`).
@@ -102,7 +111,6 @@ impl AppState {
         let game = Arc::new(Game::new(events.clone(), active_instance.clone()));
         AppState {
             settings: SettingsHandle::from_loaded(paths.clone(), loaded),
-            paths,
             endpoints,
             log: game.log().clone(),
             game,
@@ -119,6 +127,9 @@ impl AppState {
                 ContentEndpoints::default(),
                 curseforge_key(),
             )),
+            gpu: Arc::new(GpuService::new(Arc::new(MemoryStore::new()), &paths)),
+            catalog: Catalog::shipped().ok().map(|c| Arc::new(c.clone())),
+            paths,
         }
     }
 }

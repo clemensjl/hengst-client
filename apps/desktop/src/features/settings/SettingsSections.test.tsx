@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { initI18n, setLanguage } from "@/i18n";
+import type { GpuStatusDto } from "@/ipc/bindings/GpuStatusDto";
 import type { JavaChoice } from "@/ipc/bindings/JavaChoice";
 import type { SettingsDto } from "@/ipc/bindings/SettingsDto";
 import { useApp } from "@/stores/app";
@@ -20,6 +21,11 @@ const saved: SettingsDto = {
   selectedInstance: null,
   devAccount: false,
   notice: null,
+  // The memory field's own tests need it active; the automatic switch has its own tests.
+  memoryAuto: false,
+  gc: "auto",
+  priority: "normal",
+  gpuHighPerformance: false,
 };
 
 let installedMemoryMb: number | null = 16384;
@@ -31,8 +37,12 @@ let javaCalls = 0;
 let javaChannel: { onmessage?: (phase: string) => void } | null = null;
 let update: (patch: Record<string, unknown>) => unknown = () => saved;
 let patches: Record<string, unknown>[] = [];
+let gpu: () => GpuStatusDto = () => ({ enabled: false, ours: 0, foreign: 0 });
+let gpuCalls = 0;
 
 beforeEach(() => {
+  gpu = () => ({ enabled: false, ours: 0, foreign: 0 });
+  gpuCalls = 0;
   setLanguage("en");
   useApp.setState({ ...initial, settings: { status: "ready", data: saved } }, true);
   installedMemoryMb = 16384;
@@ -60,6 +70,10 @@ beforeEach(() => {
       const patch = (args as { patch: Record<string, unknown> }).patch;
       patches.push(patch);
       return update(patch);
+    }
+    if (cmd === "gpu_status") {
+      gpuCalls += 1;
+      return gpu();
     }
     if (cmd === "java_choose") {
       javaCalls += 1;
@@ -205,7 +219,236 @@ describe("memory", () => {
   });
 });
 
+describe("automatic memory", () => {
+  const autoSwitch = () => screen.getByRole("switch", { name: "Choose memory automatically" });
+  const withAuto = () =>
+    useApp.setState({ settings: { status: "ready", data: { ...saved, memoryAuto: true } } });
+
+  it("sits in the Performance section above the memory field", () => {
+    view();
+    const section = screen.getByRole("region", { name: "Performance" });
+    expect(within(section).getByRole("switch", { name: "Choose memory automatically" })).toBe(
+      autoSwitch(),
+    );
+    expect(within(section).getByRole("textbox", { name: "Memory" })).toBe(memory());
+  });
+
+  it("on: the field is disabled, shows the range a start will use and says why", async () => {
+    withAuto();
+    view();
+    expect(autoSwitch().getAttribute("aria-checked")).toBe("true");
+    const field = memory() as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    await waitFor(() => expect(field.value).toBe("2048 to 8192"));
+    const line = document.getElementById(field.getAttribute("aria-describedby")!)!;
+    expect(line.textContent).toBe(
+      "Set at each start from the number of mods, at most half of the installed memory.",
+    );
+  });
+
+  // The same rule as `perf::memory::auto_mb`: 2048 without mods up to 8192, never more than half
+  // of the installed memory (rounded down to 512), at most 4096 when unknown, never below 1024.
+  it.each([
+    [4096, "2048"],
+    [2048, "1024"],
+    [12000, "2048 to 5632"],
+    [null, "2048 to 4096"],
+  ])("on: with %s MB installed the field shows %s", async (installed, shown) => {
+    withAuto();
+    installedMemoryMb = installed;
+    view();
+    await waitFor(() => expect((memory() as HTMLInputElement).value).toBe(shown));
+  });
+
+  it("German range text", async () => {
+    setLanguage("de");
+    withAuto();
+    view();
+    const field = screen.getByRole("textbox", { name: "Arbeitsspeicher" }) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe("2048 bis 8192"));
+    expect(screen.getByRole("switch", { name: "Arbeitsspeicher automatisch wählen" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Leistung" })).toBeTruthy();
+  });
+
+  it("switching off saves once and makes the field editable with the saved value", async () => {
+    withAuto();
+    view();
+    fireEvent.click(autoSwitch());
+    fireEvent.click(autoSwitch());
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ memoryAuto: false }]));
+    await waitFor(() => expect((memory() as HTMLInputElement).disabled).toBe(false));
+    expect((memory() as HTMLInputElement).value).toBe("2048");
+    expect(
+      await screen.findByText("Recommended: 2048 to 4096 MB. Installed: 16.0 GB."),
+    ).toBeTruthy();
+  });
+
+  it("switching on saves and disables the field", async () => {
+    view();
+    expect(autoSwitch().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(autoSwitch());
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ memoryAuto: true }]));
+    await waitFor(() => expect((memory() as HTMLInputElement).disabled).toBe(true));
+  });
+
+  it("a failed switch returns to the saved state and says so", async () => {
+    update = () => {
+      throw { code: "internal", params: {}, action: null, detail: "disk full" };
+    };
+    view();
+    fireEvent.click(autoSwitch());
+    expect(await screen.findByText("The setting could not be saved.")).toBeTruthy();
+    expect(autoSwitch().getAttribute("aria-checked")).toBe("false");
+    expect((memory() as HTMLInputElement).disabled).toBe(false);
+  });
+});
+
 const openAdvanced = () => fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+
+describe("performance, advanced", () => {
+  const gcGroup = () => screen.getByRole("radiogroup", { name: "Garbage collector" });
+  const gcChoice = (name: string) => within(gcGroup()).getByRole("radio", { name });
+  const prioritySwitch = () => screen.getByRole("switch", { name: "Higher priority for the game" });
+  const gpuSwitch = () =>
+    screen.getByRole("switch", { name: "High-performance graphics for Java" });
+
+  it("the garbage collector shows the saved choice and saves a new one", async () => {
+    view();
+    openAdvanced();
+    const names = within(gcGroup())
+      .getAllByRole("radio")
+      .map((r) => r.textContent);
+    expect(names).toEqual(["Automatic (G1)", "G1", "ZGC (Java 21 and later)", "No flags"]);
+    expect(gcChoice("Automatic (G1)").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(gcChoice("ZGC (Java 21 and later)"));
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ gc: "zgc" }]));
+    await waitFor(() =>
+      expect(gcChoice("ZGC (Java 21 and later)").getAttribute("aria-checked")).toBe("true"),
+    );
+  });
+
+  it("a failed garbage collector save returns to the saved choice and says so", async () => {
+    update = () => {
+      throw { code: "internal", params: {}, action: null, detail: "disk full" };
+    };
+    view();
+    openAdvanced();
+    fireEvent.click(gcChoice("No flags"));
+    expect(await screen.findByText("The setting could not be saved.")).toBeTruthy();
+    expect(gcChoice("Automatic (G1)").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("the priority switch explains itself and saves", async () => {
+    view();
+    openAdvanced();
+    const toggle = prioritySwitch();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    const help = document.getElementById(toggle.getAttribute("aria-describedby")!)!;
+    expect(help.textContent).toBe(
+      "Windows gives the game more processor time than other programs.",
+    );
+    fireEvent.click(toggle);
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ priority: "aboveNormal" }]));
+    await waitFor(() => expect(prioritySwitch().getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("the graphics switch is off by default and says what it does and that it can be undone", async () => {
+    view();
+    openAdvanced();
+    const toggle = gpuSwitch();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    const help = document.getElementById(toggle.getAttribute("aria-describedby")!)!;
+    expect(help.textContent).toContain("your Windows graphics settings");
+    expect(help.textContent).toContain("Turning it off takes it back.");
+    expect(await screen.findByText("Not set.")).toBeTruthy();
+  });
+
+  it("shows the real state: set by Hengst, and set by Windows and left alone", async () => {
+    useApp.setState({
+      settings: { status: "ready", data: { ...saved, gpuHighPerformance: true } },
+    });
+    gpu = () => ({ enabled: true, ours: 2, foreign: 1 });
+    view();
+    openAdvanced();
+    expect(await screen.findByText("Set for 2 Java files.")).toBeTruthy();
+    expect(
+      screen.getByText("Set by Windows for 1 Java file. Hengst Client does not change it."),
+    ).toBeTruthy();
+  });
+
+  it("on without any entry yet says it is set at the next start", async () => {
+    useApp.setState({
+      settings: { status: "ready", data: { ...saved, gpuHighPerformance: true } },
+    });
+    gpu = () => ({ enabled: true, ours: 0, foreign: 0 });
+    view();
+    openAdvanced();
+    expect(await screen.findByText("Set at the next game start.")).toBeTruthy();
+  });
+
+  it("switching off asks the backend to take it back and reads the state again", async () => {
+    useApp.setState({
+      settings: { status: "ready", data: { ...saved, gpuHighPerformance: true } },
+    });
+    gpu = () => ({ enabled: true, ours: 1, foreign: 0 });
+    view();
+    openAdvanced();
+    await screen.findByText("Set for 1 Java file.");
+    const before = gpuCalls;
+    gpu = () => ({ enabled: false, ours: 0, foreign: 0 });
+    fireEvent.click(gpuSwitch());
+    await waitFor(() => expect(patches.map(plain)).toEqual([{ gpuHighPerformance: false }]));
+    expect(await screen.findByText("Not set.")).toBeTruthy();
+    expect(gpuCalls).toBeGreaterThan(before);
+  });
+
+  it("a take-back that fails says so and offers to try again", async () => {
+    useApp.setState({
+      settings: { status: "ready", data: { ...saved, gpuHighPerformance: true } },
+    });
+    gpu = () => ({ enabled: true, ours: 1, foreign: 0 });
+    update = () => {
+      throw { code: "gpuPreference", params: {}, action: null, detail: "access denied" };
+    };
+    view();
+    openAdvanced();
+    await screen.findByText("Set for 1 Java file.");
+    fireEvent.click(gpuSwitch());
+    expect(
+      await screen.findByText("The Windows graphics setting could not be taken back."),
+    ).toBeTruthy();
+    update = (p) => ({ ...saved, ...plain(p) });
+    gpu = () => ({ enabled: false, ours: 0, foreign: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(patches.map(plain).at(-1)).toEqual({ gpuHighPerformance: false }));
+    expect(await screen.findByText("Not set.")).toBeTruthy();
+  });
+
+  it("a state that cannot be read says so with a retry", async () => {
+    gpu = () => {
+      throw { code: "internal", params: {}, action: null, detail: "x" };
+    };
+    view();
+    openAdvanced();
+    expect(await screen.findByText("The state could not be read.")).toBeTruthy();
+    gpu = () => ({ enabled: false, ours: 0, foreign: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Not set.")).toBeTruthy();
+  });
+
+  it("German texts", async () => {
+    setLanguage("de");
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Erweitert" }));
+    expect(screen.getByRole("radiogroup", { name: "Speicherbereinigung" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Keine Vorgabe" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Höhere Priorität für das Spiel" })).toBeTruthy();
+    expect(
+      screen.getByRole("switch", { name: "Leistungsstarke Grafikkarte für Java" }),
+    ).toBeTruthy();
+    expect(await screen.findByText("Nicht eingetragen.")).toBeTruthy();
+  });
+});
 
 describe("Java", () => {
   it("sits behind Advanced and shows automatic when unset, without Reset", () => {

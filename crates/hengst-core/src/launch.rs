@@ -1,4 +1,4 @@
-use crate::args::{build_args, Account, AccountKind, LaunchContext};
+use crate::args::{build_args, version_jvm_args, Account, AccountKind, LaunchContext};
 use crate::assets::{install_assets, AssetsLayout, RESOURCES_URL};
 use crate::download::{fill_missing_sha1, http_client, sha1_file, Download, Downloader};
 use crate::game::Redactor;
@@ -12,7 +12,9 @@ use crate::loaders::{
 };
 use crate::manifest::{fetch_manifest, MANIFEST_URL};
 use crate::paths::{validate_id, Paths};
-use crate::progress::{self, ProgressSink, Transfer};
+use crate::perf::jvm::{self, GcMode, Priority};
+use crate::perf::memory::{self, Memory};
+use crate::progress::{self, Progress, ProgressSink, Transfer};
 use crate::rules::Env;
 use crate::version::fetch_version;
 use crate::{Error, Result};
@@ -47,8 +49,13 @@ pub struct LaunchOptions {
     pub account: Account,
     /// Use this java executable instead of a managed runtime.
     pub java: Option<PathBuf>,
-    pub memory_mb: u32,
+    /// `-Xmx`: automatic (installed RAM, enabled mods of the instance) or fixed.
+    pub memory: Memory,
     pub loader: Option<LoaderRequest>,
+    /// Garbage collector flags (`perf::jvm::flags`).
+    pub gc: GcMode,
+    /// Priority class of the game process.
+    pub priority: Priority,
 }
 
 #[derive(Clone)]
@@ -60,6 +67,8 @@ pub struct Prepared {
     pub loader: Option<ResolvedLoader>,
     /// The loader build was picked from the saved version list (its service was unreachable).
     pub loader_list_from_cache: bool,
+    /// Priority class the game is started with (`run`, `spawn_game`).
+    pub priority: Priority,
     pub(crate) account: Account,
     /// The instance folder name, validated: names the game's launcher log files.
     pub(crate) instance: String,
@@ -88,6 +97,7 @@ impl std::fmt::Debug for Prepared {
             .field("version_id", &self.version_id)
             .field("loader", &self.loader)
             .field("loader_list_from_cache", &self.loader_list_from_cache)
+            .field("priority", &self.priority)
             .field("account", &self.account)
             .field("instance", &self.instance)
             .finish()
@@ -255,6 +265,23 @@ pub async fn prepare_with_progress(
     remove_natives(&natives_dir).await?;
     libraries::extract_natives(&libs.natives, &natives_dir)?;
 
+    // The major version of the managed Java (8 when the version names none, as `jre-legacy`);
+    // unknown for a Java of the user's own, which is not started to ask.
+    let major = match &opts.java {
+        Some(_) => None,
+        None => Some(v.java_version.as_ref().map_or(8, |j| j.major_version)),
+    };
+    let (jvm_flags, notice) = jvm::flags(major, opts.gc, &version_jvm_args(&merged, &env));
+    if let Some(kind) = notice {
+        progress(Progress::Notice {
+            kind,
+            params: Default::default(),
+        });
+    }
+    let memory_mb = opts
+        .memory
+        .resolve(&game_dir, memory::installed_memory_mb());
+
     let ctx = LaunchContext {
         account: opts.account.clone(),
         game_dir: game_dir.clone(),
@@ -264,7 +291,8 @@ pub async fn prepare_with_progress(
         assets,
         log_config,
         env,
-        memory_mb: opts.memory_mb,
+        memory_mb,
+        jvm_flags,
     };
     Ok(Prepared {
         java,
@@ -273,6 +301,7 @@ pub async fn prepare_with_progress(
         version_id: merged.id.clone(),
         loader_list_from_cache: setup.as_ref().is_some_and(|s| s.list_from_cache),
         loader: setup.map(|s| s.resolved),
+        priority: opts.priority,
         account: opts.account.clone(),
         instance: instance.to_string(),
         game_log_dir: paths.logs().join("game"),
@@ -357,6 +386,12 @@ pub fn ensure_launch_allowed(kind: AccountKind, dev_offline: bool) -> Result<()>
 /// even if the CLI is killed. A hand-over that fails ends the game again, unless
 /// the game has already exited: then its exit code is returned as before.
 pub async fn run(p: &Prepared) -> Result<i32> {
+    Ok(run_until(p, None).await?.unwrap_or(-1))
+}
+
+/// `run` with a time limit: when the game has not ended after `limit`, the process this call
+/// started is killed (nothing else) and the answer is `None`.
+pub async fn run_until(p: &Prepared, limit: Option<std::time::Duration>) -> Result<Option<i32>> {
     ensure_launch_allowed(p.account.kind(), DEV_OFFLINE)?;
     #[cfg(windows)]
     let lock = {
@@ -366,10 +401,12 @@ pub async fn run(p: &Prepared) -> Result<i32> {
             .map_err(|e| std::io::Error::other(format!("run lock task failed: {e}")))??
             .ok_or(Error::InstanceRunning { id })?
     };
-    let mut child = tokio::process::Command::new(&p.java)
-        .args(&p.args)
-        .current_dir(&p.game_dir)
-        .spawn()?;
+    let mut cmd = tokio::process::Command::new(&p.java);
+    cmd.args(&p.args).current_dir(&p.game_dir);
+    // The only creation flag the CLI sets: the priority class (none for `Normal`).
+    #[cfg(windows)]
+    cmd.creation_flags(p.priority.creation_flags());
+    let mut child = cmd.spawn()?;
     #[cfg(windows)]
     if let Some(raw) = child.raw_handle() {
         // SAFETY: `raw` is the child's process handle, owned by `child`, which outlives this use.
@@ -383,8 +420,18 @@ pub async fn run(p: &Prepared) -> Result<i32> {
             }
         }
     }
-    let status = child.wait().await?;
-    Ok(status.code().unwrap_or(-1))
+    let status = match limit {
+        None => child.wait().await?,
+        Some(limit) => match tokio::time::timeout(limit, child.wait()).await {
+            Ok(status) => status?,
+            Err(_) => {
+                // Our own child only (its handle); waiting reaps it and frees the run lock.
+                let _ = child.kill().await;
+                return Ok(None);
+            }
+        },
+    };
+    Ok(Some(status.code().unwrap_or(-1)))
 }
 
 /// Clears the natives directory of a version. A running game keeps its libraries loaded, which
@@ -420,6 +467,7 @@ mod tests {
             version_id: "1.21".into(),
             loader: None,
             loader_list_from_cache: false,
+            priority: Priority::Normal,
             account,
             instance: "1.21".into(),
             game_log_dir: PathBuf::from("logs/game"),

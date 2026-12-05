@@ -25,6 +25,51 @@ pub enum Theme {
     Dark,
 }
 
+/// The garbage collector flags of a start (`hengst_core::perf::jvm::GcMode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GcSetting {
+    /// G1 as the official launcher tunes it, until measurements say otherwise.
+    #[default]
+    Auto,
+    G1,
+    /// ZGC; needs a managed Java 21 or newer, else G1 with a notice.
+    Zgc,
+    /// No flags: the JVM's own choice.
+    None,
+}
+
+impl From<GcSetting> for hengst_core::perf::jvm::GcMode {
+    fn from(s: GcSetting) -> Self {
+        use hengst_core::perf::jvm::GcMode;
+        match s {
+            GcSetting::Auto => GcMode::Auto,
+            GcSetting::G1 => GcMode::G1,
+            GcSetting::Zgc => GcMode::Zgc,
+            GcSetting::None => GcMode::None,
+        }
+    }
+}
+
+/// The priority class of the game process (`hengst_core::perf::jvm::Priority`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PrioritySetting {
+    #[default]
+    Normal,
+    AboveNormal,
+}
+
+impl From<PrioritySetting> for hengst_core::perf::jvm::Priority {
+    fn from(s: PrioritySetting) -> Self {
+        use hengst_core::perf::jvm::Priority;
+        match s {
+            PrioritySetting::Normal => Priority::Normal,
+            PrioritySetting::AboveNormal => Priority::AboveNormal,
+        }
+    }
+}
+
 /// What happened to the settings file at start, reported to the web view once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +85,14 @@ pub struct Settings {
     pub language: Option<Language>,
     pub theme: Theme,
     pub memory_mb: u32,
+    /// `-Xmx` from the installed memory and the enabled mods of the instance; `memory_mb` is
+    /// used only when this is off. An instance's own value wins either way.
+    pub memory_auto: bool,
+    pub gc: GcSetting,
+    pub priority: PrioritySetting,
+    /// "High-performance graphics for Java": opt-in. Written only for the Java a start is about
+    /// to run (`gpu.rs`); turning it off removes what Hengst wrote.
+    pub gpu_high_performance: bool,
     pub java_override: Option<PathBuf>,
     pub minimize_on_launch: bool,
     pub selected_instance: Option<String>,
@@ -57,6 +110,10 @@ impl Default for Settings {
             language: None,
             theme: Theme::System,
             memory_mb: 2048,
+            memory_auto: true,
+            gc: GcSetting::Auto,
+            priority: PrioritySetting::Normal,
+            gpu_high_performance: false,
             java_override: None,
             minimize_on_launch: true,
             selected_instance: None,
@@ -105,10 +162,17 @@ pub fn load_settings(paths: &Paths, now: u64) -> Loaded {
             };
         }
     };
-    if let Some(s) = serde_json::from_slice::<Settings>(&bytes)
+    if let Some(mut s) = serde_json::from_slice::<Settings>(&bytes)
         .ok()
         .filter(|s| s.format <= SETTINGS_FORMAT)
     {
+        // A file from before `memoryAuto`: a memory value other than the old default was chosen
+        // on purpose and stays in force; otherwise the choice becomes automatic.
+        let has_auto = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .is_ok_and(|v| v.get("memoryAuto").is_some());
+        if !has_auto {
+            s.memory_auto = s.memory_mb == 2048;
+        }
         return Loaded {
             settings: s,
             notice: None,
@@ -544,6 +608,89 @@ mod tests {
             std::fs::read_to_string(dir.path().join("settings.json")).unwrap(),
             "{"
         );
+    }
+
+    #[test]
+    fn an_old_file_gets_the_performance_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"format":1,"theme":"dark","memoryMb":2048}"#,
+        )
+        .unwrap();
+        let loaded = load_settings(&Paths::new(dir.path()), 1);
+        assert_eq!(loaded.notice, None);
+        let s = loaded.settings;
+        assert!(s.memory_auto);
+        assert_eq!(s.gc, GcSetting::Auto);
+        assert_eq!(s.priority, PrioritySetting::Normal);
+        assert!(!s.gpu_high_performance);
+        assert!(s.unknown.is_empty(), "{:?}", s.unknown);
+        let d = Settings::default();
+        assert!(d.memory_auto && !d.gpu_high_performance);
+        assert_eq!(
+            (d.gc, d.priority),
+            (GcSetting::Auto, PrioritySetting::Normal)
+        );
+    }
+
+    #[test]
+    fn memory_auto_migration_keeps_a_chosen_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let file = dir.path().join("settings.json");
+        // Without `memoryAuto`: a value other than the old default was chosen on purpose.
+        for (text, auto, mb) in [
+            (r#"{"format":1,"memoryMb":6144}"#, false, 6144),
+            (r#"{"format":1,"memoryMb":2048}"#, true, 2048),
+            (r#"{"format":1}"#, true, 2048),
+            // Written by this build: the stored choice wins either way.
+            (
+                r#"{"format":1,"memoryMb":6144,"memoryAuto":true}"#,
+                true,
+                6144,
+            ),
+            (
+                r#"{"format":1,"memoryMb":2048,"memoryAuto":false}"#,
+                false,
+                2048,
+            ),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let s = load_settings(&paths, 1).settings;
+            assert_eq!((s.memory_auto, s.memory_mb), (auto, mb), "{text}");
+        }
+        // Saved once, the migrated choice is in the file.
+        std::fs::write(&file, r#"{"format":1,"memoryMb":6144}"#).unwrap();
+        let handle = SettingsHandle::from_loaded(paths.clone(), load_settings(&paths, 1));
+        handle.update(|_| Ok(())).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(json["memoryAuto"], false);
+    }
+
+    #[test]
+    fn performance_settings_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let s = Settings {
+            memory_auto: false,
+            gc: GcSetting::Zgc,
+            priority: PrioritySetting::AboveNormal,
+            gpu_high_performance: true,
+            ..Settings::default()
+        };
+        save_settings(&paths, &s).unwrap();
+        let text = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+        for part in [
+            r#""memoryAuto": false"#,
+            r#""gc": "zgc""#,
+            r#""priority": "aboveNormal""#,
+            r#""gpuHighPerformance": true"#,
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert_eq!(load_settings(&paths, 1).settings, s);
     }
 
     #[test]

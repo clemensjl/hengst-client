@@ -20,6 +20,9 @@ import { AboutPanel } from "@/features/about/AboutPanel";
 import { describeError } from "@/features/errors/errorCopy";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
+import type { GcSetting } from "@/ipc/bindings/GcSetting";
+import type { GpuStatusDto } from "@/ipc/bindings/GpuStatusDto";
+import type { PrioritySetting } from "@/ipc/bindings/PrioritySetting";
 import type { JavaProblem } from "@/ipc/bindings/JavaProblem";
 import { api } from "@/ipc/client";
 import { errorOf } from "@/ipc/errors";
@@ -153,6 +156,17 @@ function FieldLine({
   );
 }
 
+/**
+ * The memory an automatic start can pick, the same rule as `perf::memory::auto_mb`: 2048 without
+ * mods up to 8192 for large packs, never more than half of the installed memory (rounded down to
+ * 512), at most 4096 when it is unknown, never below 1024.
+ */
+function autoRange(installed: number | null): [number, number] {
+  const cap = installed === null ? 4096 : Math.floor(installed / 2 / 512) * 512;
+  const pick = (wanted: number) => Math.max(Math.min(wanted, cap), 1024);
+  return [pick(2048), pick(8192)];
+}
+
 /** Digits only, inside the range; anything else is out of range (DESIGN.md 11.7). */
 function parseMemory(text: string): number | null {
   if (!/^\d{1,6}$/.test(text.trim())) return null;
@@ -164,8 +178,9 @@ function parseMemory(text: string): number | null {
  * DESIGN.md 11.7 "Memory" and 10.7: validated on blur, then live until fixed; saved on blur and on
  * Enter, Escape restores the saved value. Above the installed memory it is saved with a warning.
  */
-function MemoryField({ titleId, saved }: { titleId: string; saved: number }) {
+function MemoryField({ saved, auto }: { saved: number; auto: boolean }) {
   const { t, i18n } = useTranslation();
+  const labelId = useId();
   const lineId = useId();
   const info = useApp((s) => s.info.data);
   const update = useApp((s) => s.updateSettings);
@@ -219,8 +234,17 @@ function MemoryField({ titleId, saved }: { titleId: string; saved: number }) {
   };
 
   const installed = info?.installedMemoryMb ?? null;
+  // Automatic: the field is off and shows what a start will pick; the line under it is the reason.
+  const [low, high] = autoRange(installed);
+  const autoText = !info
+    ? ""
+    : low === high
+      ? String(low)
+      : t("settings.memory.autoRange", { min: low, max: high });
   let line: { tone: "help" | "warning" | "error"; text: string };
-  if (invalid) {
+  if (auto) {
+    line = { tone: "help", text: t("settings.memory.autoHelp") };
+  } else if (invalid) {
     line = {
       tone: "error",
       text: t("settings.memory.range", { min: number(MEMORY_MIN), max: number(MEMORY_MAX) }),
@@ -241,14 +265,18 @@ function MemoryField({ titleId, saved }: { titleId: string; saved: number }) {
   }
 
   return (
-    <div>
-      <div className="flex w-40 items-center gap-2">
+    <div className="mt-4">
+      <p id={labelId} className="mb-2 text-label">
+        {t("settings.memory.title")}
+      </p>
+      <div className="flex w-48 items-center gap-2">
         <Input
-          aria-labelledby={titleId}
+          aria-labelledby={labelId}
           aria-describedby={lineId}
-          aria-invalid={invalid || undefined}
+          aria-invalid={(!auto && invalid) || undefined}
           inputMode="numeric"
-          value={text}
+          disabled={auto}
+          value={auto ? autoText : text}
           onChange={(e) => {
             setText(e.target.value);
             setFailed(false);
@@ -417,6 +445,199 @@ function Advanced({ forced, children }: { forced: boolean; children: ReactNode }
   );
 }
 
+/** DESIGN.md 11.7 "Performance": automatic memory; on, the memory field below is off. */
+function AutoMemorySwitch({ saved }: { saved: boolean }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const choice = useChoice<boolean>(saved, (v) => update({ memoryAuto: v }));
+  return (
+    <>
+      <label className="flex min-h-10 cursor-pointer items-center gap-3 text-small">
+        <Switch checked={choice.value} onCheckedChange={(v) => void choice.choose(v)} />
+        {t("settings.memory.auto")}
+      </label>
+      <HelpLine failed={choice.failed} slow={choice.slow} />
+    </>
+  );
+}
+
+const GC_KEYS: Record<GcSetting, string> = {
+  auto: "settings.gc.auto",
+  g1: "settings.gc.g1",
+  zgc: "settings.gc.zgc",
+  none: "settings.gc.none",
+};
+
+/** DESIGN.md 11.7 "Performance", under "Advanced": the garbage collector flags of a start. */
+function GcSelect({ saved }: { saved: GcSetting }) {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const update = useApp((s) => s.updateSettings);
+  const choice = useChoice<GcSetting>(saved, (v) => update({ gc: v }));
+  const options: SegmentOption<GcSetting>[] = (Object.keys(GC_KEYS) as GcSetting[]).map(
+    (value) => ({ value, label: t(GC_KEYS[value]) }),
+  );
+  // Segments, not a select: the radio group is in the start bundle already, a select is not.
+  return (
+    <div>
+      <p id={labelId} className="mb-2 text-label">
+        {t("settings.gc.label")}
+      </p>
+      <Segments
+        value={choice.value}
+        options={options}
+        onChange={choice.choose}
+        labelledBy={labelId}
+        className="flex flex-wrap gap-2"
+      />
+      <HelpLine failed={choice.failed} slow={choice.slow} />
+    </div>
+  );
+}
+
+/**
+ * A switch with a help sentence under it (DESIGN.md 10.8, 10.7): the whole 40 px row toggles, the
+ * line under it is the switch's description and holds the help, "Saving…" or the error.
+ */
+function SwitchRow({
+  checked,
+  onChange,
+  label,
+  line,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  line: { tone: "help" | "error"; text: string };
+}) {
+  const lineId = useId();
+  return (
+    <div>
+      <label className="flex min-h-10 cursor-pointer items-center gap-3 text-small">
+        <Switch checked={checked} onCheckedChange={onChange} aria-describedby={lineId} />
+        {label}
+      </label>
+      <FieldLine id={lineId} tone={line.tone}>
+        <span className="max-w-[72ch] text-pretty">{line.text}</span>
+      </FieldLine>
+    </div>
+  );
+}
+
+/** DESIGN.md 11.7 "Performance", under "Advanced": above-normal priority for the game. */
+function PrioritySwitch({ saved }: { saved: PrioritySetting }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const choice = useChoice<boolean>(saved === "aboveNormal", (v) =>
+    update({ priority: v ? "aboveNormal" : "normal" }),
+  );
+  return (
+    <SwitchRow
+      checked={choice.value}
+      onChange={(v) => void choice.choose(v)}
+      label={t("settings.priority.label")}
+      line={
+        choice.failed
+          ? { tone: "error", text: t("settings.saveFailed") }
+          : { tone: "help", text: choice.slow ? t("common.saving") : t("settings.priority.help") }
+      }
+    />
+  );
+}
+
+type GpuLoad =
+  { status: "loading" } | { status: "ready"; data: GpuStatusDto } | { status: "error" };
+
+/**
+ * DESIGN.md 11.7 "Performance", under "Advanced": the Windows per-user graphics preference for the
+ * Java a start runs. Opt-in; turning it off takes back what Hengst Client wrote. The state line
+ * comes from `gpu_status` and is read again after every change.
+ */
+function GpuSetting({ saved }: { saved: boolean }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const [state, setState] = useState<GpuLoad>({ status: "loading" });
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState<"save" | "revert" | null>(null);
+  const [slow, setSlow] = useState(false);
+  const busy = useRef(false);
+
+  const load = async () => {
+    try {
+      setState({ status: "ready", data: await api.gpuStatus() });
+    } catch {
+      setState({ status: "error" });
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  // `again`: the take-back failed, so off is sent once more although the switch is off already.
+  const choose = async (value: boolean, again = false) => {
+    if (busy.current || (value === saved && !again)) return;
+    busy.current = true;
+    setPending(value);
+    setFailed(null);
+    const timer = setTimeout(() => setSlow(true), 400);
+    try {
+      await update({ gpuHighPerformance: value });
+    } catch (e) {
+      setFailed(errorOf(e).code === "gpuPreference" ? "revert" : "save");
+    } finally {
+      clearTimeout(timer);
+      busy.current = false;
+      setSlow(false);
+      setPending(null);
+      void load();
+    }
+  };
+
+  const checked = pending ?? (failed === "revert" ? false : saved);
+  const line: { tone: "help" | "error"; text: string } =
+    failed === "revert"
+      ? { tone: "error", text: t("settings.gpu.revertFailed") }
+      : failed === "save"
+        ? { tone: "error", text: t("settings.saveFailed") }
+        : { tone: "help", text: slow ? t("common.saving") : t("settings.gpu.help") };
+
+  let status: string[] = [];
+  if (state.status === "ready") {
+    const { ours, foreign } = state.data;
+    if (ours > 0) status.push(t("settings.gpu.ours", { count: ours }));
+    if (foreign > 0) status.push(t("settings.gpu.foreign", { count: foreign }));
+    if (status.length === 0) status = [saved ? t("settings.gpu.next") : t("settings.gpu.unset")];
+  }
+
+  return (
+    <div>
+      <SwitchRow
+        checked={checked}
+        onChange={(v) => void choose(v)}
+        label={t("settings.gpu.label")}
+        line={line}
+      />
+      {failed === "revert" && (
+        <Button variant="link" onClick={() => void choose(false, true)}>
+          {t("common.retry")}
+        </Button>
+      )}
+      {/* Mounted empty, so the first state is announced too. */}
+      <div role="status" className="mt-1 flex flex-col text-small text-muted-foreground">
+        {status.map((s) => (
+          <span key={s}>{s}</span>
+        ))}
+        {state.status === "error" ? t("settings.gpu.statusFailed") : null}
+      </div>
+      {state.status === "error" && (
+        <Button variant="link" onClick={() => void load()}>
+          {t("common.retry")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** DESIGN.md 11.7 "Launch": the whole 40 px row (label and switch) toggles. */
 function MinimizeSwitch({ saved }: { saved: boolean }) {
   const { t } = useTranslation();
@@ -554,10 +775,16 @@ export function SettingsView() {
         />
         <HelpLine failed={theme.failed} slow={theme.slow} />
       </Section>
-      <Section title={t("settings.memory.title")} titleId={ids[2]}>
-        <MemoryField titleId={ids[2]} saved={settings.memoryMb} />
+      <Section title={t("settings.performance.title")} titleId={ids[2]}>
+        <AutoMemorySwitch saved={settings.memoryAuto} />
+        <MemoryField saved={settings.memoryMb} auto={settings.memoryAuto} />
         <Advanced forced={Boolean(settings.javaOverride?.problem)}>
-          <JavaSetting />
+          <div className="flex flex-col gap-4">
+            <JavaSetting />
+            <GcSelect saved={settings.gc} />
+            <PrioritySwitch saved={settings.priority} />
+            <GpuSetting saved={settings.gpuHighPerformance} />
+          </div>
         </Advanced>
       </Section>
       <Section title={t("settings.launch.title")} titleId={ids[3]}>

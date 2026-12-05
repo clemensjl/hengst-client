@@ -45,14 +45,16 @@ use crate::dto::play::{
 };
 use crate::error::{error_dto, instance_id_error, redact, strip_paths};
 use crate::events::{AppEvent, DataScope, EventHub, EventSink};
+use crate::gpu::GpuService;
 use crate::log::{LiveLog, RunCloser};
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsHandle};
 use hengst_core::auth::unix_now;
 use hengst_core::game::{spawn_game, GameProcess, LineSink};
 use hengst_core::gamelog::LogLine;
 use hengst_core::instances::{self, Instance};
 use hengst_core::launch::{prepare_with_progress, Endpoints, LaunchOptions, Prepared};
 use hengst_core::paths::Paths;
+use hengst_core::perf::memory::Memory;
 use hengst_core::process::{CancelFlag, JobRunner};
 use hengst_core::progress::{NoticeKey, Progress, ProgressSink, Transfer};
 use std::collections::BTreeMap;
@@ -332,6 +334,8 @@ impl From<NoticeKey> for NoticeKeyDto {
     fn from(k: NoticeKey) -> NoticeKeyDto {
         match k {
             NoticeKey::InstallLockWait => NoticeKeyDto::InstallLockWait,
+            NoticeKey::ZgcNeedsJava21 => NoticeKeyDto::ZgcNeedsJava21,
+            NoticeKey::GpuPreferenceFailed => NoticeKeyDto::GpuPreferenceFailed,
         }
     }
 }
@@ -365,6 +369,9 @@ pub struct PlayRequest {
     pub paths: Paths,
     pub endpoints: Endpoints,
     pub settings: Settings,
+    /// The live settings: the graphics preference switch is asked again right before the start.
+    pub live_settings: SettingsHandle,
+    pub gpu: Arc<GpuService>,
     pub instance: Instance,
     /// The instance's run lock is held: a game of it runs that this session did not start (an
     /// earlier session that crashed or was closed, `hengst_core::runlock`).
@@ -489,9 +496,9 @@ impl PlayTask {
         // CLI's business) reaches the JVM arguments only from the range the settings allow, and
         // the Java path that would be started is checked again (text before any file-system
         // call, so a stored UNC path never connects); its canonical path is the one started.
-        if r.instance.config.memory_mb.is_none()
-            && !crate::commands::settings::MEMORY_MB.contains(&r.settings.memory_mb)
-        {
+        // With the automatic choice the stored value is not used, so it does not stop a start.
+        let app_memory = r.instance.config.memory_mb.is_none() && !r.settings.memory_auto;
+        if app_memory && !crate::commands::settings::MEMORY_MB.contains(&r.settings.memory_mb) {
             return Err(ErrorDto {
                 action: Some(ErrorAction::OpenSettings),
                 ..crate::commands::settings::invalid_input("memoryMb")
@@ -523,6 +530,13 @@ impl PlayTask {
         let (account, chosen) = account.map_err(|e| error_dto(&e))?;
         let mut opts = instances::launch_options(&r.instance, account, r.settings.memory_mb, None);
         opts.java = java;
+        // Memory: the instance's own value, else automatic, else the app's value. GC and
+        // priority are enums from the settings: only the core's fixed flags reach the JVM.
+        if r.instance.config.memory_mb.is_none() && r.settings.memory_auto {
+            opts.memory = Memory::Auto;
+        }
+        opts.gc = r.settings.gc.into();
+        opts.priority = r.settings.priority.into();
         let progress: ProgressSink = {
             let (out, root) = (self.out.clone(), r.paths.root().to_path_buf());
             Arc::new(move |p| {
@@ -552,6 +566,7 @@ impl PlayTask {
         if self.cancel.is_cancelled() || !r.ops.try_commit(self.op) {
             return Ok(());
         }
+        self.graphics_preference(&prepared.java).await;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<LogLine>();
         let sink: LineSink = Arc::new(move |line| {
             let _ = tx.send(line);
@@ -562,6 +577,31 @@ impl PlayTask {
         self.running(Arc::new(process), rx);
         record_launch(r, &prepared).await;
         Ok(())
+    }
+
+    /// "High-performance graphics" for exactly the Java about to start, if the switch is on right
+    /// now. A failure never stops the start: it becomes the notice `GpuPreferenceFailed` and one
+    /// log line without paths.
+    async fn graphics_preference(&self, java: &Path) {
+        let r = &self.req;
+        if !r.settings.gpu_high_performance {
+            return;
+        }
+        let (gpu, live, java) = (r.gpu.clone(), r.live_settings.clone(), java.to_path_buf());
+        let done = tokio::task::spawn_blocking(move || {
+            gpu.before_start(&java, || live.get().gpu_high_performance)
+        })
+        .await;
+        let failed = match done {
+            Ok(Ok(_)) => return,
+            Ok(Err(e)) => strip_paths(&e.to_string()),
+            Err(_) => "the task failed".to_string(),
+        };
+        eprintln!("play: the graphics preference was not set: {failed}");
+        self.out.progress(PlayEvent::Notice {
+            key: NoticeKeyDto::GpuPreferenceFailed,
+            params: BTreeMap::new(),
+        });
     }
 
     /// The process runs: `Running`, `Started` to the channel, the watcher and the line drain.
@@ -809,6 +849,8 @@ pub async fn play(
             paths: state.paths.clone(),
             endpoints: state.endpoints.clone(),
             settings: state.settings.get(),
+            live_settings: state.settings.clone(),
+            gpu: state.gpu.clone(),
             instance,
             running_elsewhere,
         },

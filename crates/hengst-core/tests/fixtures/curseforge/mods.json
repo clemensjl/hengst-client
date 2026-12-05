@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "id": 306612,
+      "gameId": 432,
+      "name": "Fabric API",
+      "slug": "fabric-api",
+      "summary": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain.",
+      "status": 4,
+      "downloadCount": 123456789.0,
+      "isFeatured": false,
+      "primaryCategoryId": 421,
+      "classId": 6,
+      "authors": [{ "id": 1, "name": "modmuss50", "url": "https://www.curseforge.com/members/modmuss50" }],
+      "categories": [{ "id": 421, "gameId": 432, "name": "API and Library", "slug": "library-api" }],
+      "allowModDistribution": true,
+      "dateModified": "2026-11-20T00:00:00Z"
+    },
+    {
+      "id": 999999,
+      "gameId": 432,
+      "name": "Not Asked For",
+      "slug": "not-asked-for",
+      "summary": "An answer for a mod that was not asked about.",
+      "status": 4,
+      "downloadCount": 1.0,
+      "classId": 6,
+      "authors": [],
+      "categories": [],
+      "allowModDistribution": true
+    }
+  ]
+}

@@ -7,7 +7,12 @@ use hengst_core::auth::store::KeyringSecretStore;
 use hengst_core::auth::store::MemorySecretStore;
 use hengst_core::auth::store::{load_accounts_file, AccountStore};
 use hengst_core::auth::{client_id, unix_now, AuthEndpoints, MicrosoftAuth};
+use hengst_core::content::curseforge::{curseforge_key, CurseForge};
+use hengst_core::content::install::install;
+use hengst_core::content::modrinth::Modrinth;
+use hengst_core::content::ContentEndpoints;
 use hengst_core::download::http_client;
+use hengst_core::instances::load;
 use hengst_core::launch::{
     ensure_launch_allowed, prepare_with_progress, resolve, run, Endpoints, LaunchOptions,
     Resolution, DEV_OFFLINE,
@@ -18,8 +23,16 @@ use hengst_core::loaders::{
 };
 use hengst_core::manifest::{fetch_manifest, VersionKind, MANIFEST_URL};
 use hengst_core::paths::Paths;
+use hengst_core::perf::apply::{
+    record, resolve as resolve_profile, Prerelease, SkipReason, Skipped,
+};
+use hengst_core::perf::jvm::{GcMode, Priority};
+use hengst_core::perf::memory::Memory;
+use hengst_core::perf::profiles::{Catalog, ProfileId};
+use hengst_core::process::CancelFlag;
 use hengst_core::process::SystemRunner;
 use hengst_core::progress::{Progress, Transfer};
+use std::io::BufRead;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -61,8 +74,17 @@ enum Cmd {
         offline: Option<String>,
         #[arg(long)]
         java: Option<PathBuf>,
-        #[arg(long, default_value_t = 2048)]
-        memory: u32,
+        /// Memory for the game: auto (from the installed RAM and the instance's enabled mods) or
+        /// a number of MB from 512 to 65536
+        #[arg(long, default_value = "auto", value_parser = Memory::from_str)]
+        memory: Memory,
+        /// Garbage collector flags: auto (tuned G1), g1, zgc (needs a managed Java 21 or newer)
+        /// or none
+        #[arg(long, default_value = "auto", value_parser = GcMode::from_str)]
+        gc: GcMode,
+        /// Process priority of the game: normal or above-normal
+        #[arg(long, default_value = "normal", value_parser = Priority::from_str)]
+        priority: Priority,
         /// Mod loader: fabric, quilt, legacy-fabric, neoforge or forge (case-insensitive)
         #[arg(long, value_parser = LoaderKind::from_str)]
         loader: Option<LoaderKind>,
@@ -77,7 +99,7 @@ enum Cmd {
         /// e.g. {"game":"1.21.11","loader":{"kind":"fabric","version":"0.17.3","stable":true}}
         /// ("loader":null without --loader). Fetches only the version manifest and the loader's
         /// version list: no downloads, no account, no Java. Exit code 0; 1 on errors, 2 on invalid arguments.
-        #[arg(long, conflicts_with_all = ["account", "offline", "java", "memory", "instance", "dry_run"])]
+        #[arg(long, conflicts_with_all = ["account", "offline", "java", "memory", "gc", "priority", "instance", "dry_run"])]
         resolve_only: bool,
     },
     /// List loader versions for a game version, newest first
@@ -102,6 +124,55 @@ enum Cmd {
     Logout {
         /// Account name or UUID
         name: String,
+    },
+    /// Performance profiles: list them, or install one into an instance
+    Profile {
+        #[command(subcommand)]
+        action: ProfileCmd,
+    },
+    /// Measure frame rates per performance profile with the companion mod's bench mode. Uses
+    /// benchmark instances of its own ("Benchmark <game> <profile>"), never another instance.
+    Bench {
+        /// 1.21.11 or 26.3 (fabric), 1.8.9 (legacy-fabric)
+        #[arg(long)]
+        game: String,
+        #[arg(long, value_parser = LoaderKind::from_str)]
+        loader: LoaderKind,
+        /// Comma-separated: vanilla, balanced, max-fps
+        #[arg(long, value_delimiter = ',', default_value = "vanilla,balanced,max-fps", value_parser = ProfileId::from_str)]
+        profiles: Vec<ProfileId>,
+        /// Counted runs per profile
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=20))]
+        runs: u32,
+        /// The locally built companion mod jar (`hengst-<version>+<game>.jar`)
+        #[arg(long)]
+        mod_jar: PathBuf,
+        /// Garbage collector flags: auto, g1, zgc or none
+        #[arg(long, default_value = "auto", value_parser = GcMode::from_str)]
+        gc: GcMode,
+        /// Offline development account with this name (needs a dev-offline build)
+        #[arg(long, value_name = "NAME")]
+        offline: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Show which mods each profile has for an instance, and the profile last applied
+    List {
+        /// Instance id (its folder name)
+        instance: String,
+    },
+    /// Install the mods of a profile into an instance. Only adds: installed mods stay as they are.
+    Apply {
+        /// Instance id (its folder name)
+        instance: String,
+        /// vanilla, balanced or max-fps
+        #[arg(value_parser = ProfileId::from_str)]
+        profile: ProfileId,
+        /// Install without asking
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -297,6 +368,8 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             offline,
             java,
             memory,
+            gc,
+            priority,
             loader,
             loader_version,
             dry_run,
@@ -335,8 +408,10 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 instance,
                 account,
                 java,
-                memory_mb: memory,
+                memory,
                 loader: request,
+                gc,
+                priority,
             };
             let sink = Arc::new(|event: Progress| {
                 if let Some(line) = progress_line(&event) {
@@ -430,8 +505,468 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             let a = open_store(&paths)?.remove(&name)?;
             println!("Removed {}", printable(&a.name));
         }
+        Cmd::Profile {
+            action: ProfileCmd::List { instance },
+        } => profile_list(&paths, &instance).await?,
+        Cmd::Profile {
+            action:
+                ProfileCmd::Apply {
+                    instance,
+                    profile,
+                    yes,
+                },
+        } => profile_apply(&paths, &instance, profile, yes).await?,
+        Cmd::Bench {
+            game,
+            loader,
+            profiles,
+            runs,
+            mod_jar,
+            gc,
+            offline,
+        } => {
+            // Before any account or network work.
+            hengst_core::perf::bench::check_supported(&game, loader)?;
+            let account = match offline {
+                Some(name) => Account::offline(&name),
+                None => {
+                    let store = open_store(&paths)?;
+                    let auth = client_id()
+                        .ok()
+                        .map(|id| MicrosoftAuth::new(id, AuthEndpoints::default()));
+                    launch_account(&store, auth.as_ref(), None, unix_now()).await?
+                }
+            };
+            ensure_launch_allowed(account.kind(), DEV_OFFLINE)?;
+            let mut profiles_seen = Vec::new();
+            for p in profiles {
+                if !profiles_seen.contains(&p) {
+                    profiles_seen.push(p);
+                }
+            }
+            bench_cmd(
+                &paths,
+                &game,
+                loader,
+                &profiles_seen,
+                runs,
+                &mod_jar,
+                gc,
+                account,
+            )
+            .await?
+        }
     }
     Ok(())
+}
+
+/// `hengst bench`: prepares one benchmark instance per profile (API mod, profile, companion jar,
+/// options), a first run each that creates the world (not counted), then `runs` rounds in turn.
+#[allow(clippy::too_many_arguments)]
+async fn bench_cmd(
+    paths: &Paths,
+    game: &str,
+    loader: LoaderKind,
+    profiles: &[ProfileId],
+    runs: u32,
+    jar: &std::path::Path,
+    gc: GcMode,
+    account: Account,
+) -> anyhow::Result<()> {
+    use hengst_core::content::book::list as installed;
+    use hengst_core::content::install::plan_install;
+    use hengst_core::content::{ContentProvider, VersionType};
+    use hengst_core::perf::bench;
+    bench::check_supported(game, loader)?;
+    let catalog = Catalog::shipped()?;
+    let manifest = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
+    let endpoints = ContentEndpoints::default();
+    let modrinth = Modrinth::new(http_client(), endpoints.modrinth);
+    let curseforge = CurseForge::new(endpoints.curseforge, curseforge_key());
+    let sink: hengst_core::progress::ProgressSink = Arc::new(|event: Progress| {
+        if let Some(line) = progress_line(&event) {
+            eprintln!("{}", printable(&line));
+        }
+    });
+    let no_trash = |path: &std::path::Path| -> hengst_core::Result<()> {
+        Err(hengst_core::Error::Io(std::io::Error::other(format!(
+            "{} would be replaced; hengst bench never replaces mods",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ))))
+    };
+    let cancel = CancelFlag::new();
+    let mut prepared = Vec::new();
+    for &profile in profiles {
+        let inst = bench::find_or_create(paths, game, loader, profile, unix_now())?;
+        println!(
+            "{}",
+            printable(&format!("{}: instance {}", profile.slug(), inst.id))
+        );
+        // The companion mod needs the API mod, also in Vanilla.
+        let api = modrinth
+            .versions(bench::api_project(loader), game, loader)
+            .await?;
+        let api = api
+            .iter()
+            .find(|v| v.version_type == VersionType::Release)
+            .or(api.first())
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("no {} for {game}", bench::api_project(loader)))?;
+        let has_api = installed(paths, &inst.id)?.iter().any(|i| {
+            i.entry
+                .as_ref()
+                .is_some_and(|e| e.project_id == api.project_id)
+        });
+        let print_and_install = |plan: hengst_core::content::install::InstallPlan| {
+            for f in &plan.files {
+                println!(
+                    "{}",
+                    printable(&format!(
+                        "  install {} {}",
+                        f.title, f.version.file.file_name
+                    ))
+                );
+            }
+            let (sink, cancel, no_trash) = (sink.clone(), &cancel, &no_trash);
+            async move {
+                install(
+                    paths,
+                    &plan,
+                    &http_client(),
+                    no_trash,
+                    sink,
+                    cancel,
+                    unix_now(),
+                )
+                .await
+            }
+        };
+        // The API mod first: the profile is resolved afterwards, so its mods' dependency on the
+        // API mod finds it in the book instead of planning the same file a second time.
+        if !has_api {
+            let plan = plan_install(paths, &inst.id, &modrinth, api.clone(), &api.name).await?;
+            print_and_install(plan).await?;
+        }
+        let r = resolve_profile(
+            paths,
+            &inst.id,
+            catalog,
+            &manifest,
+            profile,
+            &modrinth,
+            curseforge.is_available().then_some(&curseforge),
+        )
+        .await?;
+        for p in &r.prereleases {
+            println!("{}", prerelease_line(p));
+        }
+        for s in &r.skipped {
+            println!("{}", skipped_line(s));
+        }
+        for plan in r.plans {
+            print_and_install(plan).await?;
+        }
+        record(
+            paths,
+            &inst.id,
+            profile,
+            catalog.revision(),
+            r.skipped,
+            unix_now(),
+        )?;
+        let sha = bench::copy_mod_jar(paths, &inst.id, jar)?;
+        println!("  companion jar SHA-512 {sha}");
+        bench::write_options(paths, &inst.id)?;
+        let opts = LaunchOptions {
+            version: game.to_string(),
+            instance: Some(inst.id.clone()),
+            account: account.clone(),
+            java: None,
+            memory: Memory::Auto,
+            loader: Some(LoaderRequest {
+                kind: loader,
+                version: None,
+            }),
+            gc,
+            priority: Priority::Normal,
+        };
+        let mut p = prepare_with_progress(
+            paths,
+            &opts,
+            &Endpoints::default(),
+            Arc::new(SystemRunner),
+            sink.clone(),
+        )
+        .await?;
+        bench::bench_property(
+            &mut p,
+            &format!("{}/{}", bench::BENCH_DIR, bench::CONFIG_FILE),
+        )?;
+        prepared.push((profile, inst.id, p));
+    }
+    let result = format!("{}/{}", bench::BENCH_DIR, bench::RESULT_FILE);
+    let mut results = Vec::new();
+    let order: Vec<(ProfileId, bool)> = profiles
+        .iter()
+        .map(|&p| (p, true))
+        .chain(
+            bench::run_order(profiles, runs)
+                .into_iter()
+                .map(|p| (p, false)),
+        )
+        .collect();
+    for (n, (profile, first)) in order.iter().enumerate() {
+        let (_, id, p) = prepared.iter().find(|(q, _, _)| q == profile).unwrap();
+        let config = bench::BenchConfig::new(*first);
+        bench::write_config(paths, id, &config)?;
+        let label = format!(
+            "run {}/{} {}{}",
+            n + 1,
+            order.len(),
+            profile.slug(),
+            if *first {
+                " (first run, not counted)"
+            } else {
+                ""
+            }
+        );
+        match bench::run_once(p, &result, config.time_limit()).await {
+            Ok(r) => {
+                println!("{}", printable(&bench_line(&label, &r)));
+                results.push((*profile, r));
+            }
+            Err(e) => println!(
+                "{}",
+                printable(&format!("{label}: failed, {}", error_text(&e.into())))
+            ),
+        }
+    }
+    println!();
+    print!("{}", bench::table(&bench::summarize(profiles, &results)));
+    if let Some((_, r)) = results.iter().rev().find(|(_, r)| r.valid) {
+        println!();
+        println!(
+            "{}",
+            printable(&format!(
+                "CPU: {}, RAM: {} MB, renderer: {}, Java {}, GC: {}, max memory {} MB",
+                std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_else(|_| "unknown".into()),
+                hengst_core::perf::memory::installed_memory_mb()
+                    .map_or("unknown".to_string(), |m| m.to_string()),
+                r.renderer,
+                r.java_version,
+                r.gc.join(", "),
+                r.max_memory_mb
+            ))
+        );
+    }
+    Ok(())
+}
+
+/// One line per run: the figures, or why it does not count.
+fn bench_line(label: &str, r: &hengst_core::perf::bench::BenchResult) -> String {
+    if r.valid {
+        format!(
+            "{label}: {:.1} FPS, 1% low {:.1}, median {:.2} ms, p99 {:.2} ms, {} mods",
+            r.avg_fps, r.one_percent_low_fps, r.median_frame_ms, r.p99_frame_ms, r.mod_count
+        )
+    } else {
+        format!("{label}: invalid ({}), not counted", r.problems.join(", "))
+    }
+}
+
+/// The slots of each profile for the instance's game version and loader, and the profile last
+/// applied. Fetches only the version manifest.
+async fn profile_list(paths: &Paths, id: &str) -> anyhow::Result<()> {
+    let instance = load(paths, id)?;
+    let catalog = Catalog::shipped()?;
+    let manifest = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
+    let range = instance
+        .config
+        .loader
+        .as_ref()
+        .and_then(|l| catalog.range_for(&manifest, &instance.config.game, l.kind));
+    for profile in ProfileId::ALL {
+        let mods = match (profile, range) {
+            (ProfileId::Vanilla, _) => "no mods".to_string(),
+            (_, None) => "not available for this instance".to_string(),
+            (_, Some(range)) => catalog
+                .slots(range, profile)
+                .iter()
+                .map(|slot| {
+                    slot.iter()
+                        .map(|key| catalog.project(key).map_or(key.as_str(), |p| &p.title))
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        println!("{}", printable(&format!("{:<9} {mods}", profile.slug())));
+    }
+    if let Some(applied) = &instance.config.profile {
+        println!(
+            "{}",
+            printable(&format!(
+                "Applied: {} (profile data {})",
+                applied.id, applied.revision
+            ))
+        );
+        for s in &applied.skipped {
+            println!("{}", skipped_line(s));
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the profile, shows the plan and what is left out, asks (unless `yes`), installs each
+/// plan through the normal content install, then records the profile in `instance.json`.
+async fn profile_apply(
+    paths: &Paths,
+    id: &str,
+    profile: ProfileId,
+    yes: bool,
+) -> anyhow::Result<()> {
+    let catalog = Catalog::shipped()?;
+    let manifest = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
+    let endpoints = ContentEndpoints::default();
+    let modrinth = Modrinth::new(http_client(), endpoints.modrinth);
+    let curseforge = CurseForge::new(endpoints.curseforge, curseforge_key());
+    let r = resolve_profile(
+        paths,
+        id,
+        catalog,
+        &manifest,
+        profile,
+        &modrinth,
+        curseforge.is_available().then_some(&curseforge),
+    )
+    .await?;
+    let files: Vec<_> = r.plans.iter().flat_map(|p| &p.files).collect();
+    for f in &files {
+        let role = if f.explicit { "" } else { " (dependency)" };
+        println!(
+            "{}",
+            printable(&format!(
+                "  install {} {}{role}, {}",
+                f.title,
+                f.version.file.file_name,
+                megabytes(f.version.file.size)
+            ))
+        );
+    }
+    for p in &r.prereleases {
+        println!("{}", prerelease_line(p));
+    }
+    for s in &r.skipped {
+        println!("{}", skipped_line(s));
+    }
+    let total: u64 = r.plans.iter().map(|p| p.total_bytes()).sum();
+    if !go_ahead(files.len(), total, yes, &mut std::io::stdin().lock()) {
+        println!("Nothing installed.");
+        return Ok(());
+    }
+    let sink: hengst_core::progress::ProgressSink = Arc::new(|event: Progress| {
+        if let Some(line) = progress_line(&event) {
+            eprintln!("{}", printable(&line));
+        }
+    });
+    // A profile only adds files: nothing is ever replaced, so nothing goes to the Recycle Bin.
+    let no_trash = |path: &std::path::Path| -> hengst_core::Result<()> {
+        Err(hengst_core::Error::Io(std::io::Error::other(format!(
+            "{} would be replaced; the command line never replaces mods",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ))))
+    };
+    let cancel = CancelFlag::new();
+    let mut installed = 0;
+    for plan in &r.plans {
+        let done = install(
+            paths,
+            plan,
+            &http_client(),
+            &no_trash,
+            sink.clone(),
+            &cancel,
+            unix_now(),
+        )
+        .await;
+        match done {
+            Ok(_) => installed += plan.files.len(),
+            // An earlier plan stays installed (and in the book); say so instead of only failing.
+            Err(e) if installed > 0 => {
+                return Err(anyhow::Error::from(e).context(partial_failure(installed, files.len())))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    record(
+        paths,
+        id,
+        profile,
+        catalog.revision(),
+        r.skipped,
+        unix_now(),
+    )?;
+    println!(
+        "{}",
+        printable(&format!("Applied profile {profile} to {id}"))
+    );
+    Ok(())
+}
+
+/// Whether to go on: with `yes`, or after a yes read from `input`. Asked also when nothing is to
+/// be installed, as the profile is then still written into `instance.json`.
+fn go_ahead(files: usize, total: u64, yes: bool, input: &mut impl BufRead) -> bool {
+    if yes {
+        return true;
+    }
+    if files == 0 {
+        eprint!("Nothing to install. Record the profile for this instance? [y/N] ");
+    } else {
+        eprint!("Install {files} files ({})? [y/N] ", megabytes(total));
+    }
+    confirmed(input)
+}
+
+/// The context of an error in a later plan, after earlier plans were installed.
+fn partial_failure(installed: usize, planned: usize) -> String {
+    format!(
+        "installed {installed} of {planned} files before the error; the profile was not recorded. \
+         Run the command again to install the rest: installed mods are skipped"
+    )
+}
+
+/// Whether the answer read from `input` is yes (`y` or `yes`, any case). No answer is no.
+fn confirmed(input: &mut impl BufRead) -> bool {
+    let mut line = String::new();
+    if input.read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// One line per slot that is not installed, `printable`.
+fn skipped_line(s: &Skipped) -> String {
+    let why = match &s.reason {
+        SkipReason::NotAvailable => "no version for this game version and loader".to_string(),
+        SkipReason::Conflict { with } => format!("conflicts with {with}"),
+        SkipReason::Installed => "already installed".to_string(),
+        SkipReason::Blocked => "its author allows downloads on CurseForge only".to_string(),
+    };
+    printable(&format!("  skipped {}: {why}", s.title))
+}
+
+/// The note for a slot that takes a beta or alpha, `printable`.
+fn prerelease_line(p: &Prerelease) -> String {
+    printable(&format!(
+        "  note: {} has no stable release for this game version and loader; using {} {}",
+        p.title, p.version_type, p.version
+    ))
+}
+
+/// 1572864 -> "1.5 MB".
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
 }
 
 /// 3402 -> "3,402".
@@ -494,6 +1029,7 @@ fn progress_line(event: &Progress) -> Option<String> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use hengst_core::content::VersionType;
 
     #[test]
     fn progress_events_become_plain_lines() {
@@ -605,6 +1141,192 @@ mod tests {
     }
 
     #[test]
+    fn profile_commands_parse() {
+        let cli = Cli::try_parse_from([
+            "hengst",
+            "profile",
+            "apply",
+            "1.21.11-fabric",
+            "max-fps",
+            "--yes",
+        ])
+        .unwrap();
+        match cli.cmd {
+            Cmd::Profile {
+                action:
+                    ProfileCmd::Apply {
+                        instance,
+                        profile,
+                        yes,
+                    },
+            } => {
+                assert_eq!(instance, "1.21.11-fabric");
+                assert_eq!(profile, ProfileId::MaxFps);
+                assert!(yes);
+            }
+            _ => panic!("not profile apply"),
+        }
+        assert!(Cli::try_parse_from(["hengst", "profile", "apply", "x", "ultra"]).is_err());
+        assert!(Cli::try_parse_from(["hengst", "profile", "list", "x"]).is_ok());
+    }
+
+    #[test]
+    fn profile_apply_without_yes_installs_nothing() {
+        // Only an explicit yes installs; no answer (end of input) and anything else do not.
+        for no in ["", "\n", "n\n", "no\n", "nein\n", "yess\n", "y es\n"] {
+            assert!(!confirmed(&mut no.as_bytes()), "{no:?}");
+        }
+        for yes in ["y\n", "Y\r\n", " yes \n", "YES"] {
+            assert!(confirmed(&mut yes.as_bytes()), "{yes:?}");
+        }
+    }
+
+    #[test]
+    fn profile_lines_are_plain_text() {
+        let s = |reason| Skipped {
+            slot: "sodium".into(),
+            title: "Sodium".into(),
+            reason,
+        };
+        assert_eq!(
+            skipped_line(&s(SkipReason::Conflict {
+                with: "Opti\u{1b}[31mFine.jar".into()
+            })),
+            "  skipped Sodium: conflicts with Opti\u{fffd}[31mFine.jar"
+        );
+        assert_eq!(
+            skipped_line(&s(SkipReason::NotAvailable)),
+            "  skipped Sodium: no version for this game version and loader"
+        );
+        assert_eq!(
+            skipped_line(&s(SkipReason::Installed)),
+            "  skipped Sodium: already installed"
+        );
+        assert_eq!(
+            skipped_line(&s(SkipReason::Blocked)),
+            "  skipped Sodium: its author allows downloads on CurseForge only"
+        );
+        assert_eq!(megabytes(1_572_864), "1.5 MB");
+    }
+
+    #[test]
+    fn nothing_is_written_without_a_yes_even_for_an_empty_plan() {
+        // An empty plan (Vanilla, or every slot left out) still writes `instance.json`: it asks.
+        for (files, answer, expected) in [
+            (0, "", false),
+            (0, "n\n", false),
+            (0, "y\n", true),
+            (3, "", false),
+            (3, "yes\n", true),
+        ] {
+            assert_eq!(
+                go_ahead(files, 1024, false, &mut answer.as_bytes()),
+                expected,
+                "{files} {answer:?}"
+            );
+        }
+        assert!(go_ahead(0, 0, true, &mut "".as_bytes()));
+        assert!(go_ahead(3, 0, true, &mut "n\n".as_bytes()));
+    }
+
+    #[test]
+    fn a_later_plan_that_fails_says_what_was_installed() {
+        assert_eq!(
+            partial_failure(4, 5),
+            "installed 4 of 5 files before the error; the profile was not recorded. \
+             Run the command again to install the rest: installed mods are skipped"
+        );
+    }
+
+    #[test]
+    fn prerelease_slots_get_a_note() {
+        let p = |version_type| Prerelease {
+            slot: "starlight".into(),
+            title: "ScalableLux".into(),
+            version: "0.3.0-alpha\u{1b}[2J".into(),
+            version_type,
+        };
+        assert_eq!(
+            prerelease_line(&p(VersionType::Alpha)),
+            "  note: ScalableLux has no stable release for this game version and loader; using alpha 0.3.0-alpha\u{fffd}[2J"
+        );
+        assert_eq!(
+            prerelease_line(&p(VersionType::Beta)),
+            "  note: ScalableLux has no stable release for this game version and loader; using beta 0.3.0-alpha\u{fffd}[2J"
+        );
+    }
+
+    #[test]
+    fn bench_arguments_parse() {
+        let cli = Cli::try_parse_from([
+            "hengst",
+            "bench",
+            "--game",
+            "1.8.9",
+            "--loader",
+            "legacy-fabric",
+            "--profiles",
+            "max-fps,vanilla",
+            "--runs",
+            "2",
+            "--mod-jar",
+            "C:/m/h+1.8.9.jar",
+            "--gc",
+            "zgc",
+        ])
+        .unwrap();
+        let Cmd::Bench {
+            loader,
+            profiles,
+            runs,
+            gc,
+            offline,
+            ..
+        } = cli.cmd
+        else {
+            panic!("not bench");
+        };
+        assert_eq!(loader, LoaderKind::LegacyFabric);
+        assert_eq!(profiles, [ProfileId::MaxFps, ProfileId::Vanilla]);
+        assert_eq!((runs, gc, offline), (2, GcMode::Zgc, None));
+        let defaults = Cli::try_parse_from([
+            "hengst",
+            "bench",
+            "--game",
+            "26.3",
+            "--loader",
+            "fabric",
+            "--mod-jar",
+            "j.jar",
+        ])
+        .unwrap();
+        let Cmd::Bench { profiles, runs, .. } = defaults.cmd else {
+            panic!("not bench");
+        };
+        assert_eq!(profiles, ProfileId::ALL);
+        assert_eq!(runs, 3);
+        for bad in [
+            &["--runs", "0"][..],
+            &["--profiles", "fast"][..],
+            &["--loader", "forge2"][..],
+        ] {
+            let mut args = vec![
+                "hengst",
+                "bench",
+                "--game",
+                "26.3",
+                "--loader",
+                "fabric",
+                "--mod-jar",
+                "j.jar",
+            ];
+            args.extend_from_slice(bad);
+            assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
+        }
+        assert!(Cli::try_parse_from(["hengst", "bench", "--game", "26.3"]).is_err());
+    }
+
+    #[test]
     fn launch_account_and_offline_conflict() {
         assert!(Cli::try_parse_from([
             "hengst",
@@ -670,6 +1392,66 @@ mod tests {
             &["--java", "java.exe"],
             &["--memory", "1024"],
             &["--instance", "x"],
+        ] {
+            let mut args = vec!["hengst", "launch", "1.21.11", "--resolve-only"];
+            args.extend_from_slice(extra);
+            assert!(Cli::try_parse_from(&args).is_err(), "{extra:?}");
+        }
+    }
+
+    /// The start options of `launch`: memory, collector and priority.
+    fn launch_flags(extra: &[&str]) -> Result<(Memory, GcMode, Priority), clap::Error> {
+        let mut args = vec!["hengst", "launch", "1.21.11"];
+        args.extend_from_slice(extra);
+        match Cli::try_parse_from(&args)?.cmd {
+            Cmd::Launch {
+                memory,
+                gc,
+                priority,
+                ..
+            } => Ok((memory, gc, priority)),
+            _ => panic!("expected launch"),
+        }
+    }
+
+    #[test]
+    fn memory_auto_is_the_default() {
+        assert_eq!(
+            launch_flags(&[]).unwrap(),
+            (Memory::Auto, GcMode::Auto, Priority::Normal)
+        );
+        assert_eq!(launch_flags(&["--memory", "auto"]).unwrap().0, Memory::Auto);
+    }
+
+    #[test]
+    fn memory_accepts_a_number() {
+        assert_eq!(
+            launch_flags(&["--memory", "4096"]).unwrap().0,
+            Memory::Mb(4096)
+        );
+        for bad in ["256", "70000", "4g", "-1", ""] {
+            assert!(launch_flags(&["--memory", bad]).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            launch_flags(&["--gc", "zgc", "--priority", "above-normal"]).unwrap(),
+            (Memory::Auto, GcMode::Zgc, Priority::AboveNormal)
+        );
+        assert_eq!(launch_flags(&["--gc", "none"]).unwrap().1, GcMode::None);
+        for bad in [
+            &["--gc", "shenandoah"][..],
+            &["--priority", "high"],
+            &["--priority", "realtime"],
+        ] {
+            assert!(launch_flags(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_only_conflicts_with_gc_and_priority() {
+        for extra in [
+            &["--gc", "g1"][..],
+            &["--priority", "normal"],
+            &["--memory", "auto"],
         ] {
             let mut args = vec!["hengst", "launch", "1.21.11", "--resolve-only"];
             args.extend_from_slice(extra);

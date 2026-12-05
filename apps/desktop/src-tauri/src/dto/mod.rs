@@ -8,6 +8,7 @@ pub mod instances;
 pub mod log;
 pub mod packs;
 pub mod play;
+pub mod profiles;
 pub mod settings;
 pub mod versions;
 
@@ -50,12 +51,23 @@ pub const ALL_TYPES: &[Export] = &[
     crate::settings::Language::export_all,
     crate::settings::Theme::export_all,
     crate::settings::SettingsNotice::export_all,
+    crate::settings::GcSetting::export_all,
+    crate::settings::PrioritySetting::export_all,
     crate::java::JavaProblem::export_all,
     settings::JavaOverrideDto::export_all,
     settings::SettingsDto::export_all,
     settings::JavaChoice::export_all,
     settings::JavaPhase::export_all,
     settings::SettingsPatch::export_all,
+    settings::GpuStatusDto::export_all,
+    profiles::ProfileIdDto::export_all,
+    profiles::SkipReasonDto::export_all,
+    profiles::SkippedSlotDto::export_all,
+    profiles::VersionTypeDto::export_all,
+    profiles::PrereleaseDto::export_all,
+    profiles::ProfileRecordDto::export_all,
+    profiles::ProfilesDto::export_all,
+    profiles::ProfilePlanDto::export_all,
     play::RunId::export_all,
     play::TransferDto::export_all,
     play::NoticeKeyDto::export_all,

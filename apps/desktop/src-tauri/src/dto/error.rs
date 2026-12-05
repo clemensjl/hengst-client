@@ -116,6 +116,12 @@ pub enum ErrorCode {
     PackTooLarge,
     /// The modpack needs `params.name` (a loader), which the launcher does not support.
     PackUnsupportedLoader,
+    /// A performance profile other than Vanilla was asked for an instance without a mod loader.
+    ProfileNeedsLoader,
+    /// No performance profile covers `params.loader` for game version `params.game`.
+    ProfileNoRange,
+    /// The Windows graphics preference for Java could not be changed.
+    GpuPreference,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

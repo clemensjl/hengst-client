@@ -13,27 +13,8 @@ pub fn app_info_impl(state: &AppState) -> AppInfo {
         dev_build: crate::dev_build(),
         dev_offline: cfg!(feature = "dev-offline"),
         e2e_build: cfg!(feature = "e2e"),
-        installed_memory_mb: installed_memory_mb(),
+        installed_memory_mb: hengst_core::perf::memory::installed_memory_mb(),
     }
-}
-
-#[cfg(windows)]
-fn installed_memory_mb() -> Option<u32> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut status = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `status` is a writable MEMORYSTATUSEX with `dwLength` set, as the call requires.
-    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
-        return None;
-    }
-    u32::try_from(status.ullTotalPhys / (1024 * 1024)).ok()
-}
-
-#[cfg(not(windows))]
-fn installed_memory_mb() -> Option<u32> {
-    None
 }
 
 /// Whether `app_quit` may quit now: no game process exists and none is being created (a start

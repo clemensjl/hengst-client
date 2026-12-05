@@ -2,7 +2,7 @@
 
 An open-source Minecraft: Java Edition launcher focused on a clean interface and maximum FPS on every game version, with mods and modpacks from Modrinth and CurseForge.
 
-**Status:** pre-alpha. The CLI has Microsoft sign-in (`hengst login`), multiple accounts, vanilla launching and mod loader launching (Fabric, Quilt, Legacy Fabric, Forge, NeoForge) implemented; sign-in is not usable until Mojang approves the app id (see below). A desktop app (version 0.2.0) has instances, the start page, the live log, settings and mod and modpack management (see Desktop app below); the roadmap is in [docs/PLAN.md](docs/PLAN.md) (German). Windows x64 only.
+**Status:** pre-alpha. The CLI has Microsoft sign-in (`hengst login`), multiple accounts, vanilla launching and mod loader launching (Fabric, Quilt, Legacy Fabric, Forge, NeoForge) implemented; sign-in is not usable until Mojang approves the app id (see below). A desktop app (version 0.3.0) has instances, the start page, the live log, settings, mod and modpack management and performance profiles (see Desktop app and Performance below); the roadmap is in [docs/PLAN.md](docs/PLAN.md) (German). Windows x64 only.
 
 Microsoft sign-in is implemented, tested against mocked service responses; no real sign-in has been verified yet. It becomes usable once Mojang approves the launcher's Azure app id; until then the Minecraft services answer with HTTP 403 and the CLI reports that the app is not approved. In the meantime, set `HENGST_MS_CLIENT_ID` to your own approved app id.
 
@@ -41,14 +41,29 @@ What the app does today, Windows x64 only:
 - **Instances:** create one for a game version with or without a mod loader (Fabric, Quilt, Legacy Fabric, Forge, NeoForge), list them, delete one (its folder goes to the Recycle Bin).
 - **Start page:** Play with the progress of the preparation, Cancel, Stop and Force stop, a notice when the game closed unexpectedly. While a game runs the app sits in the notification area; closing the window hides it there, and quitting asks first. Play, Stop, hiding on close and the run lock were checked in a development build with real games (Vanilla 1.21.11, Fabric 1.21.11, Forge 1.20.1, offline development account); the notification area icon and the quit dialog are not yet verified with a real game (the quit dialog and the tray menu's actions are covered by the end-to-end tests with a stand-in game).
 - **Log:** the game's output live, with search, level filter, the last two runs and Copy; the known encodings of the access token are replaced by `<redacted>` before any line reaches the app (limits in `docs/PLAN.md`).
-- **Content:** search for mods on Modrinth and CurseForge, install them with their dependencies, enable, disable and remove them, check for updates and apply them, and import a modpack from a local `.mrpack` file. CurseForge needs an API key at build time; without it only Modrinth is searched and the view says so. Mods only (no resource or shader packs); modpacks only from a local `.mrpack` file. Dependencies are listed under their version name instead of their project title (for example "2.8.2+1.21.10" for Placeholder API).
+- **Content:** search for mods on Modrinth and CurseForge, install them with their dependencies, enable, disable and remove them, check for updates and apply them, and import a modpack from a local `.mrpack` file. CurseForge needs an API key at build time; without it only Modrinth is searched and the view says so. Mods only (no resource or shader packs); modpacks only from a local `.mrpack` file. Dependencies installed from 0.3.0 on are listed under their project title (older entries keep their version name), and updates are offered only for later-published versions of mods installed from 0.3.0 on.
   - Verified in a development build against live Modrinth with an offline development account (Fabric 1.21.11): search, the install plan with dependencies, installing, enabling and disabling, the update check, a game start with the installed mods, importing the `.mrpack` of Fabulously Optimized 12.3.0 and starting it (149 mods loaded, no crash report), and cancelling an import.
   - Not verified against live data: removing a mod in the app (covered by the end-to-end tests with a mock server), a Forge or NeoForge modpack, the import warning for files without a platform source, CurseForge with an API key, applying an update end to end, keyboard focus order, screen reader announcements and scrolling a long list by hand.
-- **Settings:** language (German, English), theme, memory, your own Java (optional), minimizing on launch, the data folder; About with the third-party licenses.
+- **Performance profiles:** when you create an instance with a mod loader, pick Vanilla, Balanced or Max FPS (Max FPS is preselected); the app shows the plan with every file and note before it installs anything. In Content, an instance shows its profile and can apply another one. A profile only adds mods; mods of an earlier profile stay until you remove them.
+- **Settings:** language (German, English), theme, memory (automatic by default, from the installed RAM and the number of enabled mods), garbage collector (Automatic = tuned G1, G1, ZGC from Java 21, none), above-normal process priority, the Windows high-performance graphics preference for the game's Java (off by default), your own Java (optional), minimizing on launch, the data folder; About with the third-party licenses.
 
 Builds are not signed: Windows SmartScreen warns when you start a downloaded build ("Windows protected your PC", then "More info" and "Run anyway"). Development builds (`tauri build --debug`) are marked "Development build" in the title bar.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
+
+### Performance
+
+Profiles come from the catalogue in `data/fps-profiles.json` and are resolved on Modrinth for the instance's game version and loader, with their dependencies. A slot without a fitting version is skipped and named; on Legacy Fabric 1.8.9 and 1.12.2 no profile mod exists on Modrinth, so all three profiles install the same files there. Profiles were installed and started for real only with Fabric (1.21.11 and 26.3).
+
+Measured with `hengst bench` on one PC (854 x 480 window, render distance 12, 60 s measured after 30 s warm-up, creative, fixed seed; median of the counted runs, average FPS):
+
+| Game version | Vanilla | Balanced | Max FPS |
+|---|---|---|---|
+| Fabric 1.21.11 | 914 | 1048 | 1061 |
+| Fabric 26.3 | 1032 | 1100 | no counted run |
+| Legacy Fabric 1.8.9 | 551 | same files as Vanilla | same files as Vanilla |
+
+These are very high frame rates in a tiny window and a light scene on a single machine: they show that the profiles cost no FPS there and gain some, not what a player gains in a heavy scene. The run-to-run spread on 1.21.11 is as large as the gap between Balanced and Max FPS, so the numbers do not rank those two. On 26.3, and on 1.8.9, it is not proven that the game window stayed in front for the whole of each counted run; the details, all runs, the G1 and ZGC comparison (G1 stays the default) and what was not checked are in `docs/PLAN.md`, section 11, Stand Phase 6.
 
 ### Microsoft client id
 
@@ -68,6 +83,13 @@ Setting the environment variable `HENGST_MS_CLIENT_ID` before you start the app 
     hengst loaders <loader> <game>            # list loader builds for a game version, newest first
     hengst launch <version> --loader <fabric|quilt|legacy-fabric|forge|neoforge> [--loader-version <build>]
     hengst launch <version> [--loader <loader>] --resolve-only  # print what would start, download nothing
+    hengst launch <version> --memory <auto|MB> --gc <auto|g1|zgc|none> --priority <normal|above-normal>
+
+    hengst profile list <instance>            # the mods of each profile for an instance, and the last one applied
+    hengst profile apply <instance> <vanilla|balanced|max-fps> [--yes]  # show the plan, ask, install
+    hengst bench --game <1.21.11|26.3|1.8.9> --loader <fabric|legacy-fabric> --mod-jar <companion mod jar> [--profiles vanilla,balanced,max-fps] [--runs 3] [--gc auto|g1|zgc|none]
+
+`hengst bench` creates benchmark instances of its own, one per profile, and needs a locally built companion mod (`mod/`, `./gradlew buildAll`). A run counts only if the game window had the focus for the whole measurement (on 1.8.9 the focus check cannot tell a window in the back); the command cannot bring the window to the front itself, so keep the game window in front and do not touch it during the runs.
 
 `--resolve-only` prints one JSON line on stdout and exits with 0 (1 and a message on stderr on errors, 2 on invalid arguments), for example `{"game":"1.21.11","loader":{"kind":"fabric","version":"0.17.3","stable":true}}`, or `{"game":"1.21.11","loader":null}` without `--loader`. It fetches only the version manifest and the loader's version list; it downloads no libraries, assets or installers and needs no account and no Java. A named `--loader-version` must be on the loader's list.
 

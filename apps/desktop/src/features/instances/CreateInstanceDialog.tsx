@@ -39,6 +39,13 @@ import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { LoaderInfoDto } from "@/ipc/bindings/LoaderInfoDto";
 import type { LoaderKindDto } from "@/ipc/bindings/LoaderKindDto";
 import type { LoaderVersionsDto } from "@/ipc/bindings/LoaderVersionsDto";
+import type { ProfileIdDto } from "@/ipc/bindings/ProfileIdDto";
+import type { ProfilePlanDto } from "@/ipc/bindings/ProfilePlanDto";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { Running } from "@/features/content/contentStore";
+import { ProfilePlanView } from "@/features/content/ProfilePlanView";
+import { runProfile } from "@/features/content/profileStore";
+import { OperationProgress } from "@/features/content/UpdatesBar";
 import type { VersionFilter } from "@/ipc/bindings/VersionFilter";
 import { api } from "@/ipc/client";
 import { errorOf } from "@/ipc/errors";
@@ -50,6 +57,7 @@ import { DEFAULT_FILTER, filterVersions } from "./versionFilter";
 /** The whole version list; the dialog filters it itself, so a filter change needs no request. */
 const ALL_KINDS: VersionFilter = { release: true, snapshot: true, beta: true, alpha: true };
 const KINDS = ["release", "snapshot", "beta", "alpha"] as const;
+const PROFILES: ProfileIdDto[] = ["maxFps", "balanced", "vanilla"];
 /** The codes that mean "no connection" (DESIGN.md 10.5, 10.6). */
 const OFFLINE = ["offline", "network"];
 /** DESIGN.md 10.7: the counter shows from 80 % of the limit. */
@@ -106,14 +114,30 @@ export function CreateInstanceDialog() {
   // Created: focus goes to the new row (the list moves it there), not back to the trigger.
   const created = useRef(false);
 
-  const onCreated = (made: InstanceDto) => {
+  // Created with a profile: the dialog stays for the profile step (DESIGN.md 11.17).
+  const [stage, setStage] = useState<{ made: InstanceDto; profile: ProfileIdDto } | null>(null);
+
+  /** The instance exists: focus its row, say so, close. */
+  const finish = (made: InstanceDto, partial = false) => {
     const app = useApp.getState();
     created.current = true;
-    app.setInstanceDraft(null);
     app.setInstanceFocus({ kind: "row", id: made.id });
-    toast(t("instances.created", { name: isolate(made.name) }));
+    const name = isolate(made.name);
+    toast(partial ? t("profile.createdPartial", { name }) : t("instances.created", { name }));
     closeCreate();
     void app.loadInstances();
+  };
+
+  const onCreated = (made: InstanceDto, profile: ProfileIdDto) => {
+    const app = useApp.getState();
+    app.setInstanceDraft(null);
+    if (profile === "vanilla") {
+      finish(made);
+      return;
+    }
+    // The list shows the new instance already; the profile installs into it.
+    void app.loadInstances();
+    setStage({ made, profile });
   };
 
   return (
@@ -122,37 +146,197 @@ export function CreateInstanceDialog() {
       onOpenChange={(next, details) => {
         if (next) return;
         // Escape and the close button keep the draft; a press outside never closes; nothing
-        // closes while the instance is being created.
+        // closes while the instance is being created or its profile installed.
         if (details.reason === "outside-press" || busy) {
           details.cancel();
           return;
         }
-        closeCreate();
+        if (stage) finish(stage.made);
+        else closeCreate();
       }}
       onOpenChangeComplete={(isOpen) => {
         if (isOpen) created.current = false;
+        else setStage(null);
       }}
     >
       <DialogContent
         className="w-140"
         closeLabel={t("common.close")}
-        closeBusyReason={busy ? t("instances.form.closeBusy") : undefined}
+        closeBusyReason={
+          busy ? (stage ? t("content.plan.closeBusy") : t("instances.form.closeBusy")) : undefined
+        }
         // The version trigger, also while the list loads: it is only aria-disabled then, so it
         // can hold focus from the first moment (DESIGN.md 11.2).
         initialFocus={triggerRef}
         finalFocus={() => !created.current}
       >
-        <DialogTitle>{t("instances.create")}</DialogTitle>
-        {/* Mounted with the panel: each opening starts from the draft. */}
-        <CreateForm
-          triggerRef={triggerRef}
-          busy={busy}
-          setBusy={setBusy}
-          onCancel={closeCreate}
-          onCreated={onCreated}
-        />
+        {stage ? (
+          <>
+            <DialogTitle>{t("profile.stepTitle", { name: isolate(stage.made.name) })}</DialogTitle>
+            <ProfileStep
+              made={stage.made}
+              profile={stage.profile}
+              setBusy={setBusy}
+              onDone={(partial) => finish(stage.made, partial)}
+              onClose={() => finish(stage.made)}
+            />
+          </>
+        ) : (
+          <>
+            <DialogTitle>{t("instances.create")}</DialogTitle>
+            {/* Mounted with the panel: each opening starts from the draft. */}
+            <CreateForm
+              triggerRef={triggerRef}
+              busy={busy}
+              setBusy={setBusy}
+              onCancel={closeCreate}
+              onCreated={onCreated}
+            />
+          </>
+        )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+type PlanLoad =
+  | { status: "loading" }
+  | { status: "ready"; plan: ProfilePlanDto }
+  | { status: "error"; error: ErrorDto };
+
+/**
+ * DESIGN.md 11.17 in the create dialog: the instance exists; the profile is resolved and shown
+ * with its notes, and installs only on "Install profile". A failure keeps the instance and says
+ * so, with "Try again" (a new plan: a plan works once) and "Close".
+ */
+function ProfileStep({
+  made,
+  profile,
+  setBusy,
+  onDone,
+  onClose,
+}: {
+  made: InstanceDto;
+  profile: ProfileIdDto;
+  setBusy: (busy: boolean) => void;
+  onDone: (partial: boolean) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const failedId = useId();
+  const planningId = useId();
+  const [load, setLoad] = useState<PlanLoad>({ status: "loading" });
+  const [running, setRunning] = useState<Running | null>(null);
+  const [failure, setFailure] = useState<ErrorDto | "cancelled" | null>(null);
+  const installing = useRef(false);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    // The create button this step replaced had focus: the step's primary action takes it.
+    primaryRef.current?.focus();
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const resolve = useCallback(async () => {
+    setLoad({ status: "loading" });
+    setFailure(null);
+    try {
+      const plan = await api.profilePlan(made.id, profile);
+      if (mounted.current) setLoad({ status: "ready", plan });
+    } catch (e) {
+      if (mounted.current) setLoad({ status: "error", error: errorOf(e) });
+    }
+  }, [made.id, profile]);
+  useEffect(() => {
+    void resolve();
+  }, [resolve]);
+
+  const plan = load.status === "ready" && !failure ? load.plan : null;
+
+  const install = async () => {
+    // Before the first await: a double click installs once.
+    if (installing.current || !plan) return;
+    installing.current = true;
+    setBusy(true);
+    try {
+      const outcome = await runProfile(plan, (r) => mounted.current && setRunning(r));
+      if (!mounted.current) return;
+      if (outcome.kind === "done") onDone(plan.skipped.some((s) => s.reason.kind !== "installed"));
+      else setFailure(outcome.kind === "failed" ? outcome.error : "cancelled");
+    } finally {
+      installing.current = false;
+      setBusy(false);
+    }
+  };
+
+  const cancel = () => {
+    if (running?.op != null && !running.cancelRefused)
+      api.contentCancel(running.op).then(
+        (stopped) =>
+          !stopped && mounted.current && setRunning((r) => r && { ...r, cancelRefused: true }),
+        () => {},
+      );
+  };
+
+  const failed = load.status === "error" || failure !== null;
+  const error = load.status === "error" ? load.error : failure !== "cancelled" ? failure : null;
+
+  return (
+    <>
+      <DialogBody className="flex flex-col gap-4">
+        {load.status === "loading" && (
+          <div aria-busy="true" className="flex flex-col gap-2">
+            <p id={planningId} className="text-small text-muted-foreground">
+              {t("profile.planning")}
+            </p>
+            <Skeleton className="h-12 w-full" />
+          </div>
+        )}
+        {failed && (
+          <div className="flex flex-col gap-2">
+            <InlineError
+              id={failedId}
+              text={t("profile.notInstalled")}
+              onRetry={() => void resolve()}
+            />
+            {failure === "cancelled" && (
+              <p className="text-small text-muted-foreground">{t("profile.cancelled")}</p>
+            )}
+            {error && <ErrorPanel error={error} />}
+          </div>
+        )}
+        {plan && (
+          <ProfilePlanView plan={plan} game={made.game} emptyText={t("profile.nothingAvailable")} />
+        )}
+        {running && <OperationProgress running={running} />}
+      </DialogBody>
+      <DialogFooter>
+        {running ? (
+          <Button
+            aria-disabled={running.op === null || running.cancelRefused || undefined}
+            onClick={cancel}
+          >
+            {t("common.cancel")}
+          </Button>
+        ) : (
+          <Button onClick={onClose}>{t("common.close")}</Button>
+        )}
+        <Button
+          ref={primaryRef}
+          variant="primary"
+          aria-disabled={!plan || running !== null || undefined}
+          aria-describedby={failed ? failedId : load.status === "loading" ? planningId : undefined}
+          className="aria-disabled:border-border aria-disabled:bg-hover aria-disabled:text-text-disabled aria-disabled:hover:bg-hover aria-disabled:active:bg-hover"
+          onClick={() => void install()}
+        >
+          {running && <LoaderCircleIcon className="spinner size-4" aria-hidden="true" />}
+          {running ? t("profile.installing") : t("profile.install")}
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -167,7 +351,7 @@ function CreateForm({
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onCancel: () => void;
-  onCreated: (made: InstanceDto) => void;
+  onCreated: (made: InstanceDto, profile: ProfileIdDto) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -182,6 +366,8 @@ function CreateForm({
     loaderNote: `${id}-ln`,
     name: `${id}-n`,
     nameHelp: `${id}-nh`,
+    profileLabel: `${id}-pl`,
+    profileHelp: `${id}-ph`,
   };
   const versions = useApp((s) => s.versions);
   const stale = useApp((s) => s.versionsStale);
@@ -258,6 +444,14 @@ function CreateForm({
       : ready.recommended
     : null;
 
+  // Without a loader only Vanilla; with one the chosen profile, Max FPS until one is chosen.
+  const profile: ProfileIdDto = draft.loader === "none" ? "vanilla" : (draft.profile ?? "maxFps");
+  const profiles: SegmentOption<ProfileIdDto>[] = PROFILES.map((p) => ({
+    value: p,
+    label: t(`profile.${p}`),
+    disabled: draft.loader === "none" && p !== "vanilla",
+  }));
+
   const name = draft.nameEdited ? draft.name : game ? suggestName(game, loaderInfo) : "";
   const problem = nameProblem(name);
   const shownProblem = validated ? problem : null;
@@ -288,7 +482,7 @@ function CreateForm({
         // Slugs and versions only; the display name stays in the backend.
         loader: draft.loader === "none" ? null : { kind: draft.loader, version: loaderVersion },
       });
-      onCreated(made);
+      onCreated(made, profile);
     } catch (e) {
       setError(errorOf(e));
     } finally {
@@ -508,6 +702,21 @@ function CreateForm({
             )}
           </div>
         )}
+
+        <div className="flex flex-col gap-2">
+          <Label id={ids.profileLabel}>{t("profile.label")}</Label>
+          <Segments
+            value={profile}
+            options={profiles}
+            onChange={(v) => update({ profile: v })}
+            labelledBy={ids.profileLabel}
+            describedBy={ids.profileHelp}
+            className="flex flex-wrap gap-2"
+          />
+          <p id={ids.profileHelp} className="text-small text-muted-foreground">
+            {draft.loader === "none" ? t("profile.needsLoader") : t(`profile.help.${profile}`)}
+          </p>
+        </div>
 
         <div className="flex flex-col gap-2">
           <Label htmlFor={ids.name}>{t("instances.form.name")}</Label>

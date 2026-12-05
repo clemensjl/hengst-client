@@ -243,7 +243,9 @@ mod windows {
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
             let mut game = job
-                .spawn_with(&mut cmd, |child| lock.hand_to(child))
+                .spawn_with(&mut cmd, crate::perf::jvm::Priority::Normal, |child| {
+                    lock.hand_to(child)
+                })
                 .unwrap();
             let pid: u32 = read_tagged(game.stdout.take().unwrap(), "PID ")
                 .parse()
@@ -280,6 +282,7 @@ mod windows {
             let err = job
                 .spawn_with(
                     powershell("Start-Sleep 60").stdout(Stdio::null()),
+                    crate::perf::jvm::Priority::Normal,
                     |child| {
                         // Limited rights: the handle may only be waited on and queried.
                         let weak = open_process(child.id());

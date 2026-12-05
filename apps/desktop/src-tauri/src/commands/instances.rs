@@ -88,6 +88,7 @@ pub(crate) fn ready_dto(i: &Instance, selected: Option<&str>) -> InstanceDto {
         status: InstanceStatus::Ready,
         reason: None,
         selected: selected == Some(i.id.as_str()),
+        profile: c.profile.as_deref().cloned().map(Into::into),
     }
 }
 
@@ -107,11 +108,12 @@ fn listed_dto(l: &Listed, selected: Option<&str>) -> InstanceDto {
         status,
         reason,
         selected: selected == Some(id.as_str()),
+        profile: None,
     }
 }
 
 /// The version list: the saved or loaded copy, else one download (which is then saved).
-async fn manifest(state: &AppState) -> Result<VersionManifest, ErrorDto> {
+pub(crate) async fn manifest(state: &AppState) -> Result<VersionManifest, ErrorDto> {
     if let Some(m) = state
         .versions
         .get(&state.paths)

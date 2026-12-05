@@ -244,11 +244,13 @@ async fn live_launch_with(
         instance: None,
         account: Account::offline("Dev"),
         java: None,
-        memory_mb,
+        memory: hengst_core::perf::memory::Memory::Mb(memory_mb),
         loader: Some(LoaderRequest {
             kind,
             version: loader_version.map(String::from),
         }),
+        gc: hengst_core::perf::jvm::GcMode::Auto,
+        priority: hengst_core::perf::jvm::Priority::Normal,
     };
     let (mut p, started, took) = prepare_counted(&paths, &opts).await;
     println!(

@@ -25,7 +25,14 @@ function memoryLine(): Promise<string> {
 describe("settings", () => {
   it("checks the memory value typed by keyboard and saves a valid one", async () => {
     await openView("Settings");
+    // A fresh data folder chooses memory automatically, and the field is off then (DESIGN.md
+    // 11.7): switch the automatic choice off first.
+    const auto = await byRole("switch", "Choose memory automatically");
+    await expect(auto).toHaveAttribute("aria-checked", "true");
+    await auto.click();
+    await expect(auto).toHaveAttribute("aria-checked", "false");
     const field = await byRole("textbox", "Memory");
+    await expect(field).toBeEnabled();
     await field.click();
     expect(await focusedName()).toBe("Memory");
     await browser.keys(["Control", "a"]);

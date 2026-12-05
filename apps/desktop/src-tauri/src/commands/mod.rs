@@ -6,5 +6,6 @@ pub mod log;
 pub mod open;
 pub mod packs;
 pub mod play;
+pub mod profiles;
 pub mod settings;
 pub mod versions;

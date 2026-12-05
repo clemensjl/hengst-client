@@ -1,6 +1,7 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { cn } from "@/lib/utils";
 import { DialogBody, DialogDescription, DialogFooter, DialogOverlay, DialogTitle } from "./dialog";
+import { ModalMark } from "./modalOpen";
 
 /* DESIGN.md 10.9: a confirmation. It is the dialog of dialog.tsx with the role `alertdialog`, 440
    wide, without a close button, and a pointer-down outside the panel closes it (Base UI's own
@@ -24,6 +25,7 @@ function AlertDialogContent({ className, children, ...props }: DialogPrimitive.P
         )}
         {...props}
       >
+        <ModalMark />
         {children}
       </DialogPrimitive.Popup>
     </DialogPrimitive.Portal>

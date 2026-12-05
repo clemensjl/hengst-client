@@ -12,6 +12,7 @@ macro_rules! with_commands {
             settings::settings_get,
             settings::settings_update,
             settings::java_choose,
+            settings::gpu_status,
             accounts::accounts_list,
             accounts::account_select,
             accounts::account_remove,
@@ -48,7 +49,10 @@ macro_rules! with_commands {
             packs::pack_choose,
             packs::pack_install,
             packs::pack_cancel,
-            packs::pack_discard
+            packs::pack_discard,
+            profiles::profiles_for,
+            profiles::profile_plan,
+            profiles::profile_record
         )
     };
 }

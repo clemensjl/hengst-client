@@ -13,6 +13,7 @@ use crate::download::{read_limited, MAX_JSON_BYTES};
 use crate::loaders::LoaderKind;
 use crate::paths::is_windows_reserved;
 use crate::{Error, Result};
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::time::Duration;
@@ -112,6 +113,31 @@ pub struct ContentVersion {
     pub dependencies: Vec<Dependency>,
     /// As the platform sends it (ISO 8601).
     pub published: String,
+    /// How stable its author calls the version. Informational for searching and installing one
+    /// mod; profile resolution prefers releases (`perf::apply`).
+    pub version_type: VersionType,
+}
+
+/// The stability a platform gives a version. A type the platform does not send, or one this
+/// build does not know, is `Alpha`, the least stable. Ordered from most to least stable.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VersionType {
+    Release,
+    Beta,
+    Alpha,
+}
+
+impl fmt::Display for VersionType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            VersionType::Release => "release",
+            VersionType::Beta => "beta",
+            VersionType::Alpha => "alpha",
+        })
+    }
 }
 
 /// The file of a version. Hashes are lower-case hex and only kept when well formed.
@@ -155,6 +181,25 @@ pub trait ContentProvider: Send + Sync {
     ) -> impl Future<Output = Result<Vec<ContentVersion>>> + Send;
     fn version(&self, version_id: &str) -> impl Future<Output = Result<ContentVersion>> + Send;
     fn categories(&self) -> impl Future<Output = Result<Vec<Category>>> + Send;
+    /// The titles of projects as the platform sends them (display text, unchecked), keyed by
+    /// project id, in one request. Projects the platform does not know are missing; answers for
+    /// projects not asked about are dropped. No ids: no request.
+    fn project_titles(
+        &self,
+        project_ids: &[String],
+    ) -> impl Future<Output = Result<HashMap<String, String>>> + Send;
+}
+
+/// The most characters of a project title taken from a platform.
+const MAX_TITLE: usize = 64;
+
+/// A project title from a platform as display text: control characters dropped, trimmed, at most
+/// 64 characters; `None` when nothing is left.
+pub(crate) fn display_title(raw: &str) -> Option<String> {
+    let clean: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let short: String = clean.trim().chars().take(MAX_TITLE).collect();
+    let short = short.trim_end().to_string();
+    (!short.is_empty()).then_some(short)
 }
 
 /// The longest file name accepted from metadata.
