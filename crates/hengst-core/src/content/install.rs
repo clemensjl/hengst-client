@@ -477,6 +477,35 @@ pub async fn install(
     cancel: &CancelFlag,
     now: u64,
 ) -> Result<Vec<BookEntry>> {
+    install_with(paths, plan, client, trash, progress, cancel, now, false).await
+}
+
+/// `install` for the companion jar (`companion::install` checked the plan): under the content
+/// lock it refuses a `hengst-mod-*` file added by hand (`CompanionManualCopy`), and places the
+/// new jar switched off when the old one is switched off, in the same locked step.
+pub(crate) async fn install_companion_jar(
+    paths: &Paths,
+    plan: &InstallPlan,
+    client: &reqwest::Client,
+    trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+    progress: ProgressSink,
+    cancel: &CancelFlag,
+    now: u64,
+) -> Result<Vec<BookEntry>> {
+    install_with(paths, plan, client, trash, progress, cancel, now, true).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn install_with(
+    paths: &Paths,
+    plan: &InstallPlan,
+    client: &reqwest::Client,
+    trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+    progress: ProgressSink,
+    cancel: &CancelFlag,
+    now: u64,
+    companion: bool,
+) -> Result<Vec<BookEntry>> {
     let id = plan.instance.as_str();
     let dir = instance_dir(paths, id)?;
     refuse_running(paths, id)?;
@@ -535,11 +564,13 @@ pub async fn install(
     for f in &plan.files {
         check_target(Some(&mods), &book, f.version.provider, f)?;
     }
+    if companion {
+        crate::companion::refuse_manual_copy(paths, id)?;
+    }
     let mut added = Vec::new();
     for (i, f) in plan.files.iter().enumerate() {
         let v = &f.version;
         let name = v.file.file_name.clone();
-        let target = mods.join(&name);
         let old: Vec<BookEntry> = book
             .entries
             .iter()
@@ -551,6 +582,17 @@ pub async fn install(
                 mods.join(&e.file_name),
                 mods.join(disabled_name(&e.file_name)),
             ]
+        };
+        // The companion jar keeps the switched-off state of the one it replaces (as on disk).
+        let enabled = !(companion
+            && old.iter().any(|e| {
+                plain_file(&mods.join(disabled_name(&e.file_name)))
+                    && !taken(&mods.join(&e.file_name))
+            }));
+        let target = if enabled {
+            mods.join(&name)
+        } else {
+            mods.join(disabled_name(&name))
         };
         // The same name as the old file: the old one leaves first.
         for e in old.iter().filter(|e| e.names(&name)) {
@@ -572,7 +614,7 @@ pub async fn install(
             file_name: name,
             sha1: v.file.sha1.clone(),
             sha512: v.file.sha512.clone(),
-            enabled: true,
+            enabled,
             explicit: f.explicit || old.iter().any(|e| e.explicit),
             installed_at: now,
             requires: f.requires.clone(),

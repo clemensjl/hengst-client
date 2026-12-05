@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -43,6 +44,8 @@ export interface SpecSetup {
   mojangDelayMs?: number;
   /** Writes extra files into the fresh data folder before the app starts. */
   seed?: (home: string) => void;
+  /** `HENGST_MOCK_COMPANION`: the mock lists 1.21.11 and serves the Hengst mod's jar. */
+  companion?: boolean;
 }
 
 /** The instance the game specs play: version 9.9 of the mock, no loader. */
@@ -167,6 +170,48 @@ function seedProfiles(home: string) {
   );
 }
 
+/**
+ * The companion spec: the Hengst mod manifest of `e2e/fixtures/e2e-companion.json` (1.21.11 with
+ * Fabric, the jar on the mock), which an `e2e` build reads from `<home>/e2e-companion.json`.
+ */
+function seedCompanion(home: string) {
+  copyFileSync(
+    resolve(import.meta.dirname, "../fixtures/e2e-companion.json"),
+    join(home, "e2e-companion.json"),
+  );
+}
+
+/** The instance the bench spec measures: 1.21.11 with Fabric 0.99.0 (the mock's companion pair). */
+export const BENCH_ID = "e2e-bench-source";
+export const BENCH_NAME = "E2E Measured";
+
+/**
+ * The bench spec: the game seed (fake-java as Java, the development account), the companion
+ * manifest, and "E2E Measured" selected. The measurement makes its own benchmark instances; the
+ * spec writes fake-java's script into them once they appear.
+ */
+function seedBench(home: string) {
+  seedGame({ devAccount: true })(home);
+  seedCompanion(home);
+  const settings = JSON.parse(readFileSync(join(home, "settings.json"), "utf8")) as object;
+  writeFileSync(
+    join(home, "settings.json"),
+    JSON.stringify({ ...settings, selectedInstance: BENCH_ID }),
+  );
+  const dir = join(home, "instances", BENCH_ID);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "instance.json"),
+    JSON.stringify({
+      format: 1,
+      name: BENCH_NAME,
+      game: "1.21.11",
+      loader: { kind: "fabric", version: "0.99.0" },
+      createdAt: 1,
+    }),
+  );
+}
+
 /** The `.mrpack` of the pack spec, in the data folder, and the pick file that stands in for the dialog. */
 export const PACK_FILE = "e2e-pack.mrpack";
 export const PACK_NAME = "E2E Pack";
@@ -213,6 +258,8 @@ const SETUPS: Record<string, SpecSetup> = {
   "content.e2e.ts": { scenario: "ok", seed: seedModsInstance },
   "profile.e2e.ts": { scenario: "ok", seed: seedProfiles },
   "pack.e2e.ts": { scenario: "ok", seed: seedPack },
+  "companion.e2e.ts": { scenario: "ok", seed: seedCompanion, companion: true },
+  "bench.e2e.ts": { scenario: "ok", seed: seedBench, companion: true },
   // Signs in E2EPlayer (a Microsoft account, so the token in the game's arguments is a real
   // secret to look for); every Mojang answer waits, so the preparation can be watched and cancelled.
   "play.e2e.ts": { scenario: "ok", mojangDelayMs: 400, seed: seedGame({ devAccount: false }) },
@@ -260,12 +307,17 @@ export interface Mock {
 }
 
 /** Starts `hengst-mock` and waits for its first line `{"url": ...}`. */
-export async function startMock(scenario: string, mojangDelayMs = 0): Promise<Mock> {
+export async function startMock(
+  scenario: string,
+  mojangDelayMs = 0,
+  companion = false,
+): Promise<Mock> {
   const child = spawn(MOCK_EXE, [], {
     env: {
       ...process.env,
       HENGST_MOCK_SCENARIO: scenario,
       HENGST_MOCK_MOJANG_DELAY_MS: String(mojangDelayMs),
+      HENGST_MOCK_COMPANION: companion ? "1" : "0",
     },
     stdio: ["pipe", "pipe", "inherit"],
     windowsHide: true,

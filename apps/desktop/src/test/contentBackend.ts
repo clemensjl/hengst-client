@@ -3,7 +3,11 @@
 // removing change, hands out the channels of installs, updates and imports so a test can play
 // their events, and lets a test decide what each command answers.
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { BenchEvent } from "@/ipc/bindings/BenchEvent";
+import type { BenchOfferDto } from "@/ipc/bindings/BenchOfferDto";
 import type { CategoryDto } from "@/ipc/bindings/CategoryDto";
+import type { CompanionPlanDto } from "@/ipc/bindings/CompanionPlanDto";
+import type { CompanionStatusDto } from "@/ipc/bindings/CompanionStatusDto";
 import type { ContentEvent } from "@/ipc/bindings/ContentEvent";
 import type { ContentVersionDto } from "@/ipc/bindings/ContentVersionDto";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
@@ -19,9 +23,9 @@ import type { ProfilesDto } from "@/ipc/bindings/ProfilesDto";
 import type { ProjectHitDto } from "@/ipc/bindings/ProjectHitDto";
 import type { SearchResultDto } from "@/ipc/bindings/SearchResultDto";
 import type { UpdateCandidateDto } from "@/ipc/bindings/UpdateCandidateDto";
-import { instance } from "./instancesBackend";
+import { companionPlanFor, instance } from "./instancesBackend";
 
-export { deferred, err, instance } from "./instancesBackend";
+export { companionPlanFor, deferred, err, instance } from "./instancesBackend";
 
 export const fabric = (id: string, extra: Partial<InstanceDto> = {}): InstanceDto =>
   instance(id, {
@@ -98,6 +102,7 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
   const installs: Channel<ContentEvent>[] = [];
   const updates: Channel<ContentEvent>[] = [];
   const imports: Channel<PackEvent>[] = [];
+  const benches: Channel<BenchEvent>[] = [];
   let nextOp = 1;
   const b = {
     calls,
@@ -187,6 +192,14 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
     /** Held until resolved: `profile_plan` answers only then. */
     planGate: null as Promise<void> | null,
     recordFails: null as ErrorDto | null,
+    /** What `companion_status` answers: unsupported unless a test says otherwise. */
+    companionStatus: (_instance: string): CompanionStatusDto => ({ kind: "unsupported" }),
+    /** What `companion_plan` answers; a thrown `ErrorDto` is a refusal. */
+    companionPlan: (instance: string): CompanionPlanDto => companionPlanFor(instance),
+    /** What `bench_offer` answers: not measurable unless a test says otherwise. */
+    benchOffer: (_instance: string): BenchOfferDto => ({ kind: "unsupported" }),
+    benchStartFails: null as ErrorDto | null,
+    bench: (n = benches.length - 1) => benches[n],
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
     install: (n = installs.length - 1) => installs[n],
@@ -260,6 +273,18 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
       case "profile_record":
         if (b.recordFails) throw b.recordFails;
         return;
+      case "companion_status":
+        return b.companionStatus(args.instance as string);
+      case "companion_plan":
+        return b.companionPlan(args.instance as string);
+      case "bench_offer":
+        return b.benchOffer(args.instance as string);
+      case "bench_start":
+        if (b.benchStartFails) throw b.benchStartFails;
+        benches.push(args.channel as Channel<BenchEvent>);
+        return nextOp++;
+      case "bench_cancel":
+        return b.cancelAnswer;
       default:
         return;
     }

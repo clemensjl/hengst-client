@@ -134,6 +134,11 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("file", file.clone());
             (ErrorCode::ContentFileExists, None)
         }
+        // A hand-placed Hengst jar blocks installing the shipped one.
+        Error::CompanionManualCopy { file } => {
+            put("file", file.clone());
+            (ErrorCode::CompanionManualCopy, None)
+        }
         Error::ContentNotFound { file } => {
             put("file", file.clone());
             (ErrorCode::ContentNotFound, None)
@@ -154,9 +159,17 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             (ErrorCode::ProfileNoRange, None)
         }
         Error::GpuPreference(_) => (ErrorCode::GpuPreference, None),
-        // The shipped data is checked by a test; the benchmark only runs from the CLI.
+        // The shipped data is checked by a test. A measurement asks only for pairs it offers
+        // (`bench.rs`), and a refused result shows as a failed run: no message of its own.
         Error::ProfileData(_) | Error::BenchInvalid(_) | Error::BenchUnsupported { .. } => {
             (ErrorCode::Internal, None)
+        }
+        // The shipped manifest is checked by a test; a plan that is not the manifest's jar is
+        // refused with it too (no command makes one).
+        Error::CompanionData(_) => (ErrorCode::Internal, None),
+        Error::CompanionUnsupported { game, loader } => {
+            loader_params(&mut put, loader, game);
+            (ErrorCode::CompanionUnsupported, None)
         }
         Error::CredentialStore(_) => (ErrorCode::CredentialStore, None),
         Error::Io(_) => (ErrorCode::FileSystem, None),
@@ -964,6 +977,14 @@ mod mapping_tests {
                 &[("file", "x.jar")],
             ),
             row(
+                Error::CompanionManualCopy {
+                    file: "hengst-mod-0.8.0+1.21.11.jar".into(),
+                },
+                ErrorCode::CompanionManualCopy,
+                None,
+                &[("file", "hengst-mod-0.8.0+1.21.11.jar")],
+            ),
+            row(
                 Error::ContentNotFound {
                     file: "x.jar".into(),
                 },
@@ -1019,7 +1040,7 @@ mod mapping_tests {
                 None,
                 &[],
             ),
-            // Only the shipped data or the CLI benchmark can cause these: internal for the app.
+            // Only the shipped data or a refused measuring result can cause these: internal.
             row(
                 Error::ProfileData("unsupported schema".into()),
                 ErrorCode::Internal,
@@ -1040,6 +1061,26 @@ mod mapping_tests {
                 ErrorCode::Internal,
                 None,
                 &[],
+            ),
+            // The shipped manifest is checked by a test.
+            row(
+                Error::CompanionData("unsupported schema".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::CompanionUnsupported {
+                    game: "1.12.2".into(),
+                    loader: "forge".into(),
+                },
+                ErrorCode::CompanionUnsupported,
+                None,
+                &[
+                    ("game", "1.12.2"),
+                    ("loader", "Forge"),
+                    ("loaderSlug", "forge"),
+                ],
             ),
         ]
     }
@@ -1400,10 +1441,12 @@ mod mapping_tests {
             ErrorCode::ProfileNeedsLoader => "profileNeedsLoader",
             ErrorCode::ProfileNoRange => "profileNoRange",
             ErrorCode::GpuPreference => "gpuPreference",
+            ErrorCode::CompanionManualCopy => "companionManualCopy",
+            ErrorCode::CompanionUnsupported => "companionUnsupported",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 70] = [
+    const ALL_CODES: [ErrorCode; 72] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1474,6 +1517,8 @@ mod mapping_tests {
         ErrorCode::ProfileNeedsLoader,
         ErrorCode::ProfileNoRange,
         ErrorCode::GpuPreference,
+        ErrorCode::CompanionManualCopy,
+        ErrorCode::CompanionUnsupported,
     ];
 
     #[test]

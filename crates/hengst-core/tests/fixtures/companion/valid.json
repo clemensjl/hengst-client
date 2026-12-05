@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "modVersion": "0.9.0",
+  "entries": [
+    {
+      "game": "1.21.11",
+      "loader": "fabric",
+      "file": "hengst-mod-0.9.0+1.21.11.jar",
+      "size": 512345,
+      "sha512": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "url": "https://github.com/clemensjl/hengst-client/releases/download/mod-v0.9.0/hengst-mod-0.9.0+1.21.11.jar",
+      "api": "P7dR8mSH"
+    },
+    {
+      "game": "26.3",
+      "loader": "fabric",
+      "file": "hengst-mod-0.9.0+26.3.jar",
+      "size": 523456,
+      "sha512": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "url": "https://github.com/clemensjl/hengst-client/releases/download/mod-v0.9.0/hengst-mod-0.9.0+26.3.jar",
+      "api": "P7dR8mSH"
+    },
+    {
+      "game": "1.8.9",
+      "loader": "legacy-fabric",
+      "file": "hengst-mod-0.9.0+1.8.9.jar",
+      "size": 498765,
+      "sha512": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "url": "https://github.com/clemensjl/hengst-client/releases/download/mod-v0.9.0/hengst-mod-0.9.0+1.8.9.jar",
+      "api": "9CJED7xi"
+    }
+  ]
+}

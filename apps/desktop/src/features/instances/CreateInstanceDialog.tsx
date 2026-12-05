@@ -43,8 +43,11 @@ import type { ProfileIdDto } from "@/ipc/bindings/ProfileIdDto";
 import type { ProfilePlanDto } from "@/ipc/bindings/ProfilePlanDto";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Running } from "@/features/content/contentStore";
-import { ProfilePlanView } from "@/features/content/ProfilePlanView";
-import { runProfile } from "@/features/content/profileStore";
+import { PlanFiles, ProfilePlanView } from "@/features/content/ProfilePlanView";
+import { runPlans, runProfile } from "@/features/content/profileStore";
+import { Switch } from "@/components/ui/switch";
+import type { CompanionOfferDto } from "@/ipc/bindings/CompanionOfferDto";
+import type { CompanionPlanDto } from "@/ipc/bindings/CompanionPlanDto";
 import { OperationProgress } from "@/features/content/UpdatesBar";
 import type { VersionFilter } from "@/ipc/bindings/VersionFilter";
 import { api } from "@/ipc/client";
@@ -114,8 +117,12 @@ export function CreateInstanceDialog() {
   // Created: focus goes to the new row (the list moves it there), not back to the trigger.
   const created = useRef(false);
 
-  // Created with a profile: the dialog stays for the profile step (DESIGN.md 11.17).
-  const [stage, setStage] = useState<{ made: InstanceDto; profile: ProfileIdDto } | null>(null);
+  // Created with a profile or the Hengst mod: the dialog stays for that step (DESIGN.md 11.17, 11.2).
+  const [stage, setStage] = useState<{
+    made: InstanceDto;
+    profile: ProfileIdDto;
+    companion: boolean;
+  } | null>(null);
 
   /** The instance exists: focus its row, say so, close. */
   const finish = (made: InstanceDto, partial = false) => {
@@ -128,16 +135,16 @@ export function CreateInstanceDialog() {
     void app.loadInstances();
   };
 
-  const onCreated = (made: InstanceDto, profile: ProfileIdDto) => {
+  const onCreated = (made: InstanceDto, profile: ProfileIdDto, companion: boolean) => {
     const app = useApp.getState();
     app.setInstanceDraft(null);
-    if (profile === "vanilla") {
+    if (profile === "vanilla" && !companion) {
       finish(made);
       return;
     }
-    // The list shows the new instance already; the profile installs into it.
+    // The list shows the new instance already; the profile and the mod install into it.
     void app.loadInstances();
-    setStage({ made, profile });
+    setStage({ made, profile, companion });
   };
 
   return (
@@ -172,10 +179,15 @@ export function CreateInstanceDialog() {
       >
         {stage ? (
           <>
-            <DialogTitle>{t("profile.stepTitle", { name: isolate(stage.made.name) })}</DialogTitle>
+            <DialogTitle>
+              {stage.profile === "vanilla"
+                ? t("companion.stepTitle", { name: isolate(stage.made.name) })
+                : t("profile.stepTitle", { name: isolate(stage.made.name) })}
+            </DialogTitle>
             <ProfileStep
               made={stage.made}
               profile={stage.profile}
+              companion={stage.companion}
               setBusy={setBusy}
               onDone={(partial) => finish(stage.made, partial)}
               onClose={() => finish(stage.made)}
@@ -201,23 +213,28 @@ export function CreateInstanceDialog() {
 
 type PlanLoad =
   | { status: "loading" }
-  | { status: "ready"; plan: ProfilePlanDto }
+  | { status: "ready"; plan: { kind: "profile"; dto: ProfilePlanDto } | CompanionPlanLoad }
   | { status: "error"; error: ErrorDto };
+type CompanionPlanLoad = { kind: "companion"; dto: CompanionPlanDto };
 
 /**
- * DESIGN.md 11.17 in the create dialog: the instance exists; the profile is resolved and shown
- * with its notes, and installs only on "Install profile". A failure keeps the instance and says
- * so, with "Try again" (a new plan: a plan works once) and "Close".
+ * DESIGN.md 11.17 and 11.2 in the create dialog: the instance exists; the profile is resolved and
+ * shown with its notes (or, with Vanilla, the Hengst mod's plan), and installs only on the primary
+ * click. With the Hengst mod on, it is planned and installed right after the profile, in the same
+ * progress. A failure keeps the instance and says so, with "Try again" (a new plan of what is
+ * still missing: a plan works once) and "Close".
  */
 function ProfileStep({
   made,
   profile,
+  companion,
   setBusy,
   onDone,
   onClose,
 }: {
   made: InstanceDto;
   profile: ProfileIdDto;
+  companion: boolean;
   setBusy: (busy: boolean) => void;
   onDone: (partial: boolean) => void;
   onClose: () => void;
@@ -225,9 +242,15 @@ function ProfileStep({
   const { t } = useTranslation();
   const failedId = useId();
   const planningId = useId();
+  // What is still to install: the profile (then the mod, if chosen) or only the mod.
+  const [phase, setPhase] = useState<"profile" | "companion">(
+    profile === "vanilla" ? "companion" : "profile",
+  );
   const [load, setLoad] = useState<PlanLoad>({ status: "loading" });
   const [running, setRunning] = useState<Running | null>(null);
+  const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<ErrorDto | "cancelled" | null>(null);
+  const partial = useRef(false);
   const installing = useRef(false);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const mounted = useRef(true);
@@ -244,31 +267,73 @@ function ProfileStep({
     setLoad({ status: "loading" });
     setFailure(null);
     try {
-      const plan = await api.profilePlan(made.id, profile);
+      const plan =
+        phase === "profile"
+          ? { kind: "profile" as const, dto: await api.profilePlan(made.id, profile) }
+          : { kind: "companion" as const, dto: await api.companionPlan(made.id) };
       if (mounted.current) setLoad({ status: "ready", plan });
     } catch (e) {
       if (mounted.current) setLoad({ status: "error", error: errorOf(e) });
     }
-  }, [made.id, profile]);
+  }, [made.id, profile, phase]);
   useEffect(() => {
-    void resolve();
+    // A phase change during an install plans the mod there, not here.
+    if (!installing.current) void resolve();
   }, [resolve]);
 
   const plan = load.status === "ready" && !failure ? load.plan : null;
+
+  /** Plans and installs the Hengst mod; the outcome of the whole step. */
+  const installCompanion = async (
+    known: CompanionPlanDto | null,
+  ): Promise<ErrorDto | "cancelled" | null> => {
+    let dto = known;
+    if (!dto) {
+      try {
+        dto = await api.companionPlan(made.id);
+      } catch (e) {
+        return errorOf(e);
+      }
+    }
+    const outcome = await runPlans(
+      dto.plans.map((p) => p.planId),
+      (r) => mounted.current && setRunning(r),
+    );
+    if (mounted.current) setRunning(null);
+    if (outcome.kind === "done") return null;
+    return outcome.kind === "failed" ? outcome.error : "cancelled";
+  };
 
   const install = async () => {
     // Before the first await: a double click installs once.
     if (installing.current || !plan) return;
     installing.current = true;
     setBusy(true);
+    setWorking(true);
     try {
-      const outcome = await runProfile(plan, (r) => mounted.current && setRunning(r));
+      let result: ErrorDto | "cancelled" | null;
+      if (plan.kind === "profile") {
+        const outcome = await runProfile(plan.dto, (r) => mounted.current && setRunning(r));
+        if (!mounted.current) return;
+        partial.current = plan.dto.skipped.some((s) => s.reason.kind !== "installed");
+        if (outcome.kind !== "done")
+          result = outcome.kind === "failed" ? outcome.error : "cancelled";
+        else if (!companion) result = null;
+        else {
+          // The profile is in (it may have brought the API mod): only now is the mod planned.
+          setPhase("companion");
+          result = await installCompanion(null);
+        }
+      } else {
+        result = await installCompanion(plan.dto);
+      }
       if (!mounted.current) return;
-      if (outcome.kind === "done") onDone(plan.skipped.some((s) => s.reason.kind !== "installed"));
-      else setFailure(outcome.kind === "failed" ? outcome.error : "cancelled");
+      if (result === null) onDone(partial.current);
+      else setFailure(result);
     } finally {
       installing.current = false;
       setBusy(false);
+      setWorking(false);
     }
   };
 
@@ -290,7 +355,7 @@ function ProfileStep({
         {load.status === "loading" && (
           <div aria-busy="true" className="flex flex-col gap-2">
             <p id={planningId} className="text-small text-muted-foreground">
-              {t("profile.planning")}
+              {phase === "profile" ? t("profile.planning") : t("content.plan.loading")}
             </p>
             <Skeleton className="h-12 w-full" />
           </div>
@@ -299,7 +364,7 @@ function ProfileStep({
           <div className="flex flex-col gap-2">
             <InlineError
               id={failedId}
-              text={t("profile.notInstalled")}
+              text={phase === "profile" ? t("profile.notInstalled") : t("companion.notInstalled")}
               onRetry={() => void resolve()}
             />
             {failure === "cancelled" && (
@@ -308,15 +373,23 @@ function ProfileStep({
             {error && <ErrorPanel error={error} />}
           </div>
         )}
-        {plan && (
-          <ProfilePlanView plan={plan} game={made.game} emptyText={t("profile.nothingAvailable")} />
+        {plan?.kind === "profile" && (
+          <ProfilePlanView
+            plan={plan.dto}
+            game={made.game}
+            emptyText={t("profile.nothingAvailable")}
+          />
         )}
+        {plan?.kind === "profile" && companion && (
+          <p className="text-small text-muted-foreground">{t("companion.after")}</p>
+        )}
+        {plan?.kind === "companion" && <PlanFiles plans={plan.dto.plans} />}
         {running && <OperationProgress running={running} />}
       </DialogBody>
       <DialogFooter>
-        {running ? (
+        {running || working ? (
           <Button
-            aria-disabled={running.op === null || running.cancelRefused || undefined}
+            aria-disabled={!running || running.op === null || running.cancelRefused || undefined}
             onClick={cancel}
           >
             {t("common.cancel")}
@@ -327,13 +400,19 @@ function ProfileStep({
         <Button
           ref={primaryRef}
           variant="primary"
-          aria-disabled={!plan || running !== null || undefined}
+          aria-disabled={!plan || working || undefined}
           aria-describedby={failed ? failedId : load.status === "loading" ? planningId : undefined}
           className="aria-disabled:border-border aria-disabled:bg-hover aria-disabled:text-text-disabled aria-disabled:hover:bg-hover aria-disabled:active:bg-hover"
           onClick={() => void install()}
         >
-          {running && <LoaderCircleIcon className="spinner size-4" aria-hidden="true" />}
-          {running ? t("profile.installing") : t("profile.install")}
+          {working && <LoaderCircleIcon className="spinner size-4" aria-hidden="true" />}
+          {working
+            ? t("profile.installing")
+            : phase === "companion"
+              ? t("companion.install")
+              : companion
+                ? t("companion.installBoth")
+                : t("profile.install")}
         </Button>
       </DialogFooter>
     </>
@@ -351,9 +430,9 @@ function CreateForm({
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onCancel: () => void;
-  onCreated: (made: InstanceDto, profile: ProfileIdDto) => void;
+  onCreated: (made: InstanceDto, profile: ProfileIdDto, companion: boolean) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const id = useId();
   const ids = {
     versionLabel: `${id}-vl`,
@@ -368,6 +447,7 @@ function CreateForm({
     nameHelp: `${id}-nh`,
     profileLabel: `${id}-pl`,
     profileHelp: `${id}-ph`,
+    companionHelp: `${id}-ch`,
   };
   const versions = useApp((s) => s.versions);
   const stale = useApp((s) => s.versionsStale);
@@ -409,6 +489,14 @@ function CreateForm({
     );
   }, []);
   useEffect(() => loadKinds(), [loadKinds]);
+  // The pairs the Hengst mod exists for; none (or no answer) means the field does not show.
+  const [offer, setOffer] = useState<CompanionOfferDto | null>(null);
+  useEffect(() => {
+    api.companionOffer().then(
+      (o) => mounted.current && setOffer(o),
+      () => {},
+    );
+  }, []);
   const [versionsOpen, setVersionsOpen] = useState(false);
 
   const all = versions.data?.versions ?? [];
@@ -452,9 +540,36 @@ function CreateForm({
     disabled: draft.loader === "none" && p !== "vanilla",
   }));
 
+  // The Hengst mod: on by default where it exists for the version and loader, else off and why.
+  const pairs = offer?.pairs ?? [];
+  const companionFits = pairs.some((p) => p.game === game && p.loader === draft.loader);
+  const companion = companionFits && (draft.companion ?? true);
+  const companionWhy = companionFits
+    ? t("companion.form.help")
+    : draft.loader !== "fabric" && draft.loader !== "legacy-fabric"
+      ? t("companion.form.needsLoader")
+      : t("companion.form.versions", {
+          list: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(
+            pairs.map((p) =>
+              t("companion.form.pair", {
+                game: isolate(p.game),
+                loader: kinds?.find((k) => k.kind === p.loader)?.displayName ?? p.loader,
+              }),
+            ),
+          ),
+        });
+
   const name = draft.nameEdited ? draft.name : game ? suggestName(game, loaderInfo) : "";
   const problem = nameProblem(name);
   const shownProblem = validated ? problem : null;
+  // The name field with its error line, brought into view of the scrolling body when the error
+  // shows while the field has focus or a create was refused (at 1366 × 768 the line lay below it).
+  const nameGroupRef = useRef<HTMLDivElement>(null);
+  const [revealName, setRevealName] = useState(0);
+  useEffect(() => {
+    if (shownProblem && (revealName > 0 || document.activeElement === nameRef.current))
+      nameGroupRef.current?.scrollIntoView({ block: "nearest" });
+  }, [shownProblem, revealName]);
   // The check and the counter count the same string the backend keeps.
   const count = nameLength(name);
 
@@ -470,6 +585,7 @@ function CreateForm({
     if (problem) {
       setValidated(true);
       nameRef.current?.focus();
+      setRevealName((n) => n + 1);
       return;
     }
     running.current = true;
@@ -482,7 +598,7 @@ function CreateForm({
         // Slugs and versions only; the display name stays in the backend.
         loader: draft.loader === "none" ? null : { kind: draft.loader, version: loaderVersion },
       });
-      onCreated(made, profile);
+      onCreated(made, profile, companion);
     } catch (e) {
       setError(errorOf(e));
     } finally {
@@ -718,7 +834,25 @@ function CreateForm({
           </p>
         </div>
 
-        <div className="flex flex-col gap-2">
+        {pairs.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <span className="text-label">{t("companion.form.label")}</span>
+            <label className="flex items-center gap-3 text-body">
+              <Switch
+                aria-describedby={ids.companionHelp}
+                checked={companion}
+                disabled={!companionFits}
+                onCheckedChange={(on) => update({ companion: on })}
+              />
+              {t("companion.form.switch")}
+            </label>
+            <p id={ids.companionHelp} className="text-small text-muted-foreground">
+              {companionWhy}
+            </p>
+          </div>
+        )}
+
+        <div ref={nameGroupRef} className="flex flex-col gap-2">
           <Label htmlFor={ids.name}>{t("instances.form.name")}</Label>
           <Input
             ref={nameRef}

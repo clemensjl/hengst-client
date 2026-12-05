@@ -52,7 +52,13 @@ macro_rules! with_commands {
             packs::pack_discard,
             profiles::profiles_for,
             profiles::profile_plan,
-            profiles::profile_record
+            profiles::profile_record,
+            companion::companion_offer,
+            companion::companion_status,
+            companion::companion_plan,
+            bench::bench_offer,
+            bench::bench_start,
+            bench::bench_cancel
         )
     };
 }

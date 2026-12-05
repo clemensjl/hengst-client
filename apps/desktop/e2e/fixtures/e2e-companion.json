@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "modVersion": "0.1.0",
+  "entries": [
+    {
+      "game": "1.21.11",
+      "loader": "fabric",
+      "file": "hengst-mod-0.1.0+1.21.11.jar",
+      "size": 37,
+      "sha512": "b8fad6352432cb1ca9703d8b2f1cbd3bf594230dddc60ef33fe673129c6cce6c03c1e476e9260308f1585d90516363673e3f65f2754d10f32b4b72841f1ebaab",
+      "url": "https://github.com/clemensjl/hengst-client/releases/download/mod-v0.1.0/hengst-mod-0.1.0+1.21.11.jar",
+      "api": "P7dR8mSH"
+    }
+  ]
+}

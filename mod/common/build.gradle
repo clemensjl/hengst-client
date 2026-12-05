@@ -49,6 +49,13 @@ tasks.register('interpretedTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
 }
 
+// Reproducible archives (same inputs, same bytes): Gradle 9's default, stated because this jar is nested in the
+// released ones.
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 // The GPL-3.0 text travels with the jar, under a name that cannot collide with other mods' license files.
 tasks.named('jar') {
     from("${rootDir}/../../LICENSE") {

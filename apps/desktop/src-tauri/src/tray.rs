@@ -6,12 +6,15 @@
 //! | Running              | shown     | Open, Stop game, separator, Quit     | "Hengst Client: {name} läuft"   |
 //! | Stopping             | shown     | Open, separator, Quit                | "Hengst Client: {name} läuft"   |
 //!
-//! - The game starts (to Running): the icon appears; with `minimize_on_launch` the window hides.
+//! - The game starts (to Running): the icon appears; with `minimize_on_launch` the window hides,
+//!   except for the runs of a measurement (`hides_on_launch`).
 //! - The game ends (Running or Stopping to Idle): the icon goes; a hidden or minimized window is
 //!   shown and restored, never focused (Windows may flash its taskbar button instead).
 //! - Closing the window while a game runs hides it; otherwise the window closes and the app quits
 //!   (a start being prepared is cancelled with the window, `startup::cancel_operations_on`). If the
-//!   icon could not be shown, nothing hides into it: the window closes, the game runs on alone.
+//!   icon could not be shown, nothing hides into it: the window closes, the game runs on alone;
+//!   a measurement is cancelled first and the close waits for it (`close_without_tray`). With the
+//!   icon, a measurement goes on while the window is hidden.
 //! - "Quit" while a game runs (also while it stops) shows and focuses the window and asks the web
 //!   view to confirm (`AppEvent::QuitRequested`); without a game it quits at once.
 //! - A start in its commit window (its process is being created, the state still `Preparing`)
@@ -85,6 +88,12 @@ pub struct Reaction {
     pub window: WindowChange,
 }
 
+/// Whether a starting game hides the window: with `minimize_on_launch`, but never for the runs of
+/// a measurement, whose dialog shows the progress.
+pub fn hides_on_launch(minimize_on_launch: bool, measuring: bool) -> bool {
+    minimize_on_launch && !measuring
+}
+
 /// What the move from `before` to `after` does to the tray and the window.
 pub fn react(before: &GameStateDto, after: &GameStateDto, minimize_on_launch: bool) -> Reaction {
     let window = match (game_runs(before), game_runs(after)) {
@@ -147,6 +156,17 @@ pub fn on_quit(state: &GameStateDto, committing: bool) -> QuitAction {
 pub fn close_with_content(action: CloseAction, content_busy: bool) -> CloseAction {
     match action {
         CloseAction::Close if content_busy => CloseAction::Wait,
+        other => other,
+    }
+}
+
+/// A close that would hide into the tray while no icon is shown is a real close and quits the
+/// app. During a measurement it goes the `Close` way instead: the measurement is cancelled (its
+/// cancel force-stops the run's game) and the close waits for it (`close_with_content`), so its
+/// game never outlives the app with no time limit. A played game runs on alone, as before.
+pub fn close_without_tray(action: CloseAction, tray_shown: bool, measuring: bool) -> CloseAction {
+    match action {
+        CloseAction::HideToTray if !tray_shown && measuring => CloseAction::Close,
         other => other,
     }
 }
@@ -453,8 +473,10 @@ async fn instance_name<R: Runtime>(app: &AppHandle<R>, state: &GameStateDto) -> 
 }
 
 async fn apply<R: Runtime>(app: &AppHandle<R>, before: &GameStateDto, after: &GameStateDto) {
-    let settings = app.state::<AppState>().settings.get();
-    let reaction = react(before, after, settings.minimize_on_launch);
+    let state = app.state::<AppState>();
+    let settings = state.settings.get();
+    let hide = hides_on_launch(settings.minimize_on_launch, state.game.measuring());
+    let reaction = react(before, after, hide);
     let lang = lang_of(settings.language);
     let mut tray_shown = false;
     if reaction.tray {
@@ -701,6 +723,43 @@ mod tests {
         // The committing start first: its game may run afterwards, then the quit asks.
         assert_eq!(exit_step(true, true), ExitStep::WaitForStart);
         assert_eq!(exit_step(true, false), ExitStep::WaitForStart);
+    }
+
+    /// Closing the window during a measuring run hides it into the tray and the measurement goes
+    /// on. Without a tray icon the close is a real exit: it goes the `Close` way (cancel, then wait
+    /// for the measurement, whose cancel force-stops the run's game). A played game without an
+    /// icon is left as before: the window closes and the game runs on alone.
+    #[test]
+    fn a_close_without_tray_icon_ends_a_measurement_before_the_exit() {
+        use CloseAction::*;
+        let decide = |state: &GameStateDto, tray: bool, measuring: bool, busy: bool| {
+            close_with_content(
+                close_without_tray(on_close_requested(state, false), tray, measuring),
+                busy,
+            )
+        };
+        assert_eq!(decide(&running(), true, true, true), HideToTray);
+        assert_eq!(decide(&stopping(), true, true, true), HideToTray);
+        assert_eq!(close_without_tray(HideToTray, false, true), Close);
+        // After the cancel the measurement still runs: the close waits for it.
+        assert_eq!(decide(&running(), false, true, true), Wait);
+        assert_eq!(decide(&stopping(), false, true, true), Wait);
+        // Not measuring: unchanged.
+        assert_eq!(close_without_tray(HideToTray, false, false), HideToTray);
+        for action in [Close, Wait] {
+            for (tray, measuring) in [(true, true), (false, true), (false, false)] {
+                assert_eq!(close_without_tray(action, tray, measuring), action);
+            }
+        }
+    }
+
+    /// A measuring run never hides the window: the measurement's dialog stays where it is.
+    #[test]
+    fn a_measurement_never_hides_the_window() {
+        assert!(hides_on_launch(true, false));
+        assert!(!hides_on_launch(true, true));
+        assert!(!hides_on_launch(false, false));
+        assert!(!hides_on_launch(false, true));
     }
 
     /// The window per state change, with and without "minimize to the notification area".

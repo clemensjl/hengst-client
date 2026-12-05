@@ -26,6 +26,7 @@
 pub mod args;
 mod assets;
 pub mod auth;
+pub mod companion;
 pub mod content;
 pub mod download;
 pub mod error;

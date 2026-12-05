@@ -202,7 +202,7 @@ jobs:
           mod=true
           if [ -n "$base" ] && ! echo "$base" | grep -Eq '^0+$'; then
             if files=$(git diff --name-only "$base" HEAD); then
-              if echo "$files" | grep -Eq '^(mod/|\.github/workflows/ci\.yml$)'; then mod=true; else mod=false; fi
+              if echo "$files" | grep -Eq '^(mod/|\.github/workflows/(ci|mod-release)\.yml$)'; then mod=true; else mod=false; fi
             fi
           fi
           echo "mod=$mod" >> "$GITHUB_OUTPUT"
@@ -227,3 +227,25 @@ jobs:
       - if: steps.changes.outputs.mod == 'true'
         working-directory: mod
         run: ./gradlew buildAll
+      # The release jars must be reproducible: a second build from clean build folders gives the same bytes.
+      # Nothing is published here; mod-release.yml does that, by hand, from main.
+      - if: steps.changes.outputs.mod == 'true'
+        working-directory: mod
+        run: |
+          set -euo pipefail
+          (cd dist && sha512sum hengst-mod-*.jar) > "$RUNNER_TEMP/sums1.txt"
+          rm -rf dist common/build legacy/build modern/build modern/versions/*/build
+          ./gradlew buildAll
+          (cd dist && sha512sum hengst-mod-*.jar) > "$RUNNER_TEMP/sums2.txt"
+          diff "$RUNNER_TEMP/sums1.txt" "$RUNNER_TEMP/sums2.txt"
+      - if: steps.changes.outputs.mod == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.changes.outputs.mod == 'true'
+        uses: Swatinem/rust-cache@v2
+      # The manifest the release workflow publishes, from these jars, checked like the launcher checks it.
+      - if: steps.changes.outputs.mod == 'true'
+        run: |
+          set -euo pipefail
+          cargo build -p hengst-cli
+          version=$(grep -E '^mod_version=' mod/gradle.properties | head -n 1 | cut -d= -f2 | tr -d '\r')
+          target/debug/hengst companion manifest --dist mod/dist --version "$version"

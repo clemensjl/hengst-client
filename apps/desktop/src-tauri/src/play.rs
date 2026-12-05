@@ -9,7 +9,15 @@
 //! Running             --game_stop reached a window-->         Stopping
 //! Running, Stopping   --game_force_stop-->                    Stopping
 //! Running, Stopping   --exit (or the watcher ended)-->        Idle { last_exit: Some(..) }
+//! Idle                --begin_measuring-->                    Measuring (shown as Preparing)
+//! Measuring           --a measuring run started-->            Running (bench)
+//! Running (bench)     --exit-->                               Measuring, or Idle { None }
+//!                                                             once the hold is dropped
+//! Measuring           --MeasureHold dropped-->                Idle { last_exit: None }
 //! ```
+//!
+//! A measurement (`bench.rs`) holds the game for all its runs, so nothing else is played between
+//! them; each run starts through `spawn_game` like a played game (`GameStarter`).
 //!
 //! - `Preparing` is entered under `AppState::instance_lock` (with `active_instance` set), so a
 //!   delete cannot slip in between the check and the start. `last_exit` is dropped there.
@@ -106,6 +114,8 @@ struct Run {
     forcing: u32,
     /// A force stop went through.
     forced: bool,
+    /// A run of a measurement (`bench.rs`): its exit goes back to `Measuring`, not to `Idle`.
+    bench: bool,
 }
 
 impl Run {
@@ -122,14 +132,25 @@ impl Run {
 }
 
 enum Phase {
-    Idle { last_exit: Option<LastExit> },
-    Preparing { op: OperationId, instance: String },
+    Idle {
+        last_exit: Option<LastExit>,
+    },
+    Preparing {
+        op: OperationId,
+        instance: String,
+    },
+    /// A measurement holds the game between its runs (`begin_measuring`); shown as `Preparing`.
+    Measuring {
+        instance: String,
+    },
     Running(Run),
 }
 
 struct Inner {
     phase: Phase,
     last_run: u64,
+    /// A `MeasureHold` exists: the game belongs to a measurement until it is dropped.
+    measuring: bool,
 }
 
 /// The one game of the app and its state.
@@ -151,6 +172,7 @@ impl Game {
             inner: Mutex::new(Inner {
                 phase: Phase::Idle { last_exit: None },
                 last_run: 0,
+                measuring: false,
             }),
             events,
             active,
@@ -183,11 +205,18 @@ impl Game {
     fn set(&self, inner: &mut Inner, phase: Phase) {
         *lock(&self.active) = match &phase {
             Phase::Idle { .. } => None,
-            Phase::Preparing { instance, .. } => Some(instance.clone()),
+            Phase::Preparing { instance, .. } | Phase::Measuring { instance } => {
+                Some(instance.clone())
+            }
             Phase::Running(run) => Some(run.instance.clone()),
         };
         inner.phase = phase;
         self.emit(inner);
+    }
+
+    /// A measurement holds the game (`begin_measuring`).
+    pub fn measuring(&self) -> bool {
+        lock(&self.inner).measuring
     }
 
     fn emit(&self, inner: &Inner) {
@@ -219,12 +248,163 @@ impl Game {
             stop_requested: run.stop_requested(),
         };
         self.log.run_ended(run_id, code, last_exit.stop_requested);
-        self.set(
-            &mut inner,
-            Phase::Idle {
+        // A measuring run hands the game back to its measurement, or, once that has ended, to
+        // `Idle` without an exit to report (the measurement reports its runs itself).
+        let next = match (run.bench, inner.measuring) {
+            (true, true) => Phase::Measuring {
+                instance: run.instance.clone(),
+            },
+            (true, false) => Phase::Idle { last_exit: None },
+            (false, _) => Phase::Idle {
                 last_exit: Some(last_exit),
             },
-        );
+        };
+        self.set(&mut inner, next);
+    }
+}
+
+/// The game belongs to a measurement while this exists (`begin_measuring`). Dropping it frees
+/// the game: `Measuring` goes to `Idle`; a measuring run that still runs ends in `Idle`.
+pub struct MeasureHold {
+    game: Arc<Game>,
+}
+
+impl Drop for MeasureHold {
+    fn drop(&mut self) {
+        let mut inner = lock(&self.game.inner);
+        inner.measuring = false;
+        if matches!(inner.phase, Phase::Measuring { .. }) {
+            self.game.set(&mut inner, Phase::Idle { last_exit: None });
+        }
+    }
+}
+
+/// Gives the game to a measurement (`Measuring`, `instance` active) until the hold is dropped.
+/// `Busy` unless the game is `Idle`. The caller holds `AppState::instance_lock`, like `play`.
+pub fn begin_measuring(game: &Arc<Game>, instance: &str) -> Result<MeasureHold, ErrorDto> {
+    let mut inner = lock(&game.inner);
+    if !matches!(inner.phase, Phase::Idle { .. }) {
+        return Err(busy());
+    }
+    inner.measuring = true;
+    game.set(
+        &mut inner,
+        Phase::Measuring {
+            instance: instance.to_string(),
+        },
+    );
+    Ok(MeasureHold { game: game.clone() })
+}
+
+/// The starter of the app's measuring runs (`perf::bench::Starter`): each run is a game of the
+/// app's one game like a played one (`spawn_game`: run lock, job object, live log, `Running`,
+/// stoppable from the start page and the tray). It ends only its own game: when the time limit
+/// passes or the measurement is cancelled, it force-stops the run it started (the job of that
+/// `GameProcess`). A stop or force stop by the user cancels the measurement.
+///
+/// Right before each spawn it checks, like a played game, that the account the measurement took
+/// is still signed in (`Accounts::still_present`). If not, no game starts: the error is kept in
+/// `refused`, the measurement is cancelled, and it ends with that error (`bench.rs`).
+pub struct GameStarter {
+    pub game: Arc<Game>,
+    /// The accounts and the entry the measurement's token belongs to; `None` for the development
+    /// account (as a played game).
+    pub account: Option<(Arc<Accounts>, hengst_core::auth::store::StoredAccount)>,
+    /// Why a run was not started (a sign-out): the measurement's error.
+    pub refused: Mutex<Option<ErrorDto>>,
+}
+
+impl GameStarter {
+    /// Takes the error a run was refused with, if any.
+    pub fn take_refused(&self) -> Option<ErrorDto> {
+        lock(&self.refused).take()
+    }
+}
+
+/// How long a measuring run waits for its force-stopped game to exit.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Resolves once `cancel` is set (asked every 100 ms).
+async fn cancelled(cancel: &CancelFlag) {
+    while !cancel.is_cancelled() {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+impl hengst_core::perf::bench::Starter for GameStarter {
+    fn run<'a>(
+        &'a self,
+        p: &'a Prepared,
+        limit: std::time::Duration,
+        cancel: &'a CancelFlag,
+        started: &'a (dyn Fn(u32) + Send + Sync),
+    ) -> hengst_core::perf::bench::StartFuture<'a> {
+        Box::pin(async move {
+            let game = &self.game;
+            let measuring =
+                |inner: &Inner| inner.measuring && matches!(inner.phase, Phase::Measuring { .. });
+            if !measuring(&lock(&game.inner)) || cancel.is_cancelled() {
+                return Err(hengst_core::Error::Cancelled);
+            }
+            // Signed out (or flagged) since the measurement took the account: no run starts with
+            // the token in memory, and none after it.
+            if let Some((accounts, chosen)) = &self.account {
+                if let Err(e) = accounts.still_present(chosen) {
+                    *lock(&self.refused) = Some(error_dto(&e));
+                    cancel.cancel();
+                    return Err(hengst_core::Error::Cancelled);
+                }
+            }
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<LogLine>();
+            let sink: LineSink = Arc::new(move |line| {
+                let _ = tx.send(line);
+            });
+            let process = Arc::new(spawn_game(p, sink).await?);
+            started(process.pid());
+            let run_id = {
+                let mut inner = lock(&game.inner);
+                if !measuring(&inner) {
+                    // The measurement ended during the spawn: this game is not left running.
+                    drop(inner);
+                    let _ = process.force_stop();
+                    return Err(hengst_core::Error::Cancelled);
+                }
+                enter_running(game, &mut inner, p.instance(), process.clone(), true)
+            };
+            drain_lines(game, run_id, rx);
+            // This task is the run's only watcher: the run stays `Running` until it calls `ended`
+            // below (or the guard does, should the task end early), so its stop marks can be read.
+            let mut guard = RunGuard {
+                game: game.clone(),
+                run_id,
+                armed: true,
+            };
+            let code = tokio::select! {
+                code = process.wait() => Some(code.unwrap_or(-1)),
+                () = tokio::time::sleep(limit) => None,
+                () = cancelled(cancel) => None,
+            };
+            // Asked to stop from the start page or the tray before anything below: the user ends
+            // the measurement.
+            let by_user = change_run(game, run_id, |run| run.stop_requested()).unwrap_or(false);
+            if by_user {
+                cancel.cancel();
+            }
+            let code = match code {
+                Some(code) => Some(code),
+                None => {
+                    // Only this run's game: the phase names `run_id` until `ended` below.
+                    if let Err(e) = force_stop(game).await {
+                        eprintln!("bench: the run's game could not be stopped: {}", e.detail);
+                    }
+                    let _ = tokio::time::timeout(STOP_WAIT, process.wait()).await;
+                    None
+                }
+            };
+            guard.armed = false;
+            game.ended(run_id, code.unwrap_or(-1));
+            Ok(code)
+        })
     }
 }
 
@@ -233,9 +413,11 @@ fn dto(phase: &Phase) -> GameStateDto {
         Phase::Idle { last_exit } => GameStateDto::Idle {
             last_exit: last_exit.clone(),
         },
-        Phase::Preparing { instance, .. } => GameStateDto::Preparing {
-            instance: instance.clone(),
-        },
+        Phase::Preparing { instance, .. } | Phase::Measuring { instance } => {
+            GameStateDto::Preparing {
+                instance: instance.clone(),
+            }
+        }
         Phase::Running(run) if run.stopping() => GameStateDto::Stopping {
             instance: run.instance.clone(),
             run_id: run.run_id,
@@ -608,55 +790,24 @@ impl PlayTask {
     fn running(
         &self,
         process: Arc<GameProcess>,
-        mut rx: tokio::sync::mpsc::UnboundedReceiver<LogLine>,
+        rx: tokio::sync::mpsc::UnboundedReceiver<LogLine>,
     ) {
         let game = self.req.game.clone();
         let run_id = {
             let mut inner = lock(&game.inner);
             // Committed, so `cancel` cannot have removed it: this always succeeds.
             self.req.ops.finish(self.op);
-            inner.last_run += 1;
-            let run_id = RunId(inner.last_run);
-            let since = unix_millis();
-            // Before `Running` is announced, so an attach that follows the state finds the run.
-            game.log.start_run(
-                run_id,
+            let run_id = enter_running(
+                &game,
+                &mut inner,
                 &self.req.instance.id,
-                since,
-                process.log_path(),
-                process.utc_offset(),
+                process.clone(),
+                false,
             );
-            let run = Run {
-                instance: self.req.instance.id.clone(),
-                run_id,
-                since,
-                process: process.clone(),
-                stops_in_flight: 0,
-                asked: false,
-                forcing: 0,
-                forced: false,
-            };
-            game.set(&mut inner, Phase::Running(run));
             self.out.end(PlayEvent::Started { run_id });
             run_id
         };
-        let drain = game.clone();
-        tokio::spawn(async move {
-            // The channel closes when the game's output ends: the run's log is complete.
-            let _closer = RunCloser {
-                log: drain.log.clone(),
-                run_id,
-            };
-            while let Some(line) = rx.recv().await {
-                if let Some(handler) = lock(&drain.lines).clone() {
-                    let copy = line.clone();
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        handler(run_id, copy)
-                    }));
-                }
-                drain.log.push(run_id, line);
-            }
-        });
+        drain_lines(&game, run_id, rx);
         tokio::spawn(async move {
             let mut guard = RunGuard {
                 game: game.clone(),
@@ -668,6 +819,65 @@ impl PlayTask {
             game.ended(run_id, code);
         });
     }
+}
+
+/// Moves to `Running` with a new run id; the live log knows the run first, so an attach that
+/// follows the state finds it.
+fn enter_running(
+    game: &Game,
+    inner: &mut Inner,
+    instance: &str,
+    process: Arc<GameProcess>,
+    bench: bool,
+) -> RunId {
+    inner.last_run += 1;
+    let run_id = RunId(inner.last_run);
+    let since = unix_millis();
+    game.log.start_run(
+        run_id,
+        instance,
+        since,
+        process.log_path(),
+        process.utc_offset(),
+    );
+    let run = Run {
+        instance: instance.to_string(),
+        run_id,
+        since,
+        process,
+        stops_in_flight: 0,
+        asked: false,
+        forcing: 0,
+        forced: false,
+        bench,
+    };
+    game.set(inner, Phase::Running(run));
+    run_id
+}
+
+/// Drains the run's output channel into the live log (and the test listener).
+fn drain_lines(
+    game: &Arc<Game>,
+    run_id: RunId,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<LogLine>,
+) {
+    let drain = game.clone();
+    tokio::spawn(async move {
+        // The channel closes when the game's output ends: the run's log is complete.
+        let _closer = RunCloser {
+            log: drain.log.clone(),
+            run_id,
+        };
+        while let Some(line) = rx.recv().await {
+            if let Some(handler) = lock(&drain.lines).clone() {
+                let copy = line.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handler(run_id, copy)
+                }));
+            }
+            drain.log.push(run_id, line);
+        }
+    });
 }
 
 /// Held by the task that waits for a run's exit: if it ends without one (a panic, the runtime

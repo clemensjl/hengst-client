@@ -8,6 +8,8 @@ import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { LoaderInfoDto } from "@/ipc/bindings/LoaderInfoDto";
 import type { LoaderVersionsDto } from "@/ipc/bindings/LoaderVersionsDto";
 import type { CreateInstanceRequest } from "@/ipc/bindings/CreateInstanceRequest";
+import type { CompanionOfferDto } from "@/ipc/bindings/CompanionOfferDto";
+import type { CompanionPlanDto } from "@/ipc/bindings/CompanionPlanDto";
 import type { ContentEvent } from "@/ipc/bindings/ContentEvent";
 import type { ProfileIdDto } from "@/ipc/bindings/ProfileIdDto";
 import type { ProfilePlanDto } from "@/ipc/bindings/ProfilePlanDto";
@@ -25,6 +27,36 @@ export const instance = (id: string, extra: Partial<InstanceDto> = {}): Instance
   profile: null,
   ...extra,
 });
+
+/** A Hengst mod plan: the API mod, then the jar, each its own install plan. */
+export const companionPlanFor = (instance: string): CompanionPlanDto => {
+  const file = (provider: "modrinth" | "companion", title: string, fileName: string) => ({
+    planId: `plan-${provider}`,
+    instance,
+    totalBytes: 1024,
+    files: [
+      {
+        provider,
+        projectId: provider === "companion" ? "hengst" : "P7dR8mSH",
+        versionId: provider === "companion" ? "0.1.0" : "V2",
+        title,
+        versionName: provider === "companion" ? "Hengst 0.1.0" : "0.140.0",
+        fileName,
+        size: 1024,
+        explicit: true,
+        requires: [],
+      },
+    ],
+  });
+  return {
+    instance,
+    plans: [
+      file("modrinth", "Fabric API", "fabric-api.jar"),
+      file("companion", "Hengst", "hengst-mod-0.1.0+1.21.11.jar"),
+    ],
+    totalBytes: 2048,
+  };
+};
 
 export const err = (code: string, params: Record<string, string> = {}): ErrorDto =>
   ({ code, params, action: null, detail: "detail" }) as ErrorDto;
@@ -129,6 +161,10 @@ export function instancesBackend(list: InstanceDto[] = []) {
     }),
     /** Held until resolved: `profile_plan` answers only then. */
     planGate: null as Promise<void> | null,
+    /** What `companion_offer` answers: a build without the Hengst mod unless a test sets pairs. */
+    companionOffer: { version: "0.1.0", pairs: [] } as CompanionOfferDto,
+    /** What `companion_plan` answers; a thrown `ErrorDto` is a refusal. */
+    companionPlan: (instance: string): CompanionPlanDto => companionPlanFor(instance),
     recordFails: null as ErrorDto | null,
     /** The channels of `content_install`, in call order. */
     installs: [] as { onmessage?: (e: ContentEvent) => void }[],
@@ -194,6 +230,10 @@ export function instancesBackend(list: InstanceDto[] = []) {
       case "profile_record":
         if (b.recordFails) throw b.recordFails;
         return;
+      case "companion_offer":
+        return b.companionOffer;
+      case "companion_plan":
+        return b.companionPlan(args.instance as string);
       default:
         return;
     }

@@ -3,6 +3,8 @@
 //! `HENGST_MOCK_SCENARIO` (default `ok`; names in `AuthScenario::from_name`).
 //! `HENGST_MOCK_MOJANG_DELAY_MS` (default 0) makes every Mojang and Fabric answer wait that long,
 //! so a game's preparation lasts long enough to watch or cancel.
+//! `HENGST_MOCK_COMPANION=1` adds game version `1.21.11` with Fabric and serves the Hengst mod's
+//! jar and API mod (`companion::mount_companion`).
 
 use hengst_testkit::{AuthScenario, Services};
 use std::io::{Read, Write};
@@ -25,7 +27,8 @@ async fn main() {
             }
         },
     };
-    let services = Services::start_with(scenario, delay).await;
+    let companion = std::env::var("HENGST_MOCK_COMPANION").is_ok_and(|v| v == "1");
+    let services = Services::start_full(scenario, delay, companion).await;
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{}", serde_json::json!({"url": services.uri()}));
     let _ = out.flush();

@@ -31,6 +31,21 @@ function installOne(planId: string, onRunning: (r: Running) => void): Promise<Pr
 }
 
 /**
+ * Installs plans one after the other (the progress of the current one goes to `onRunning`); the
+ * first that fails or is cancelled ends the run. `onRunning` is not reset at the end.
+ */
+export async function runPlans(
+  planIds: string[],
+  onRunning: (r: Running) => void,
+): Promise<ProfileOutcome> {
+  for (const id of planIds) {
+    const outcome = await installOne(id, onRunning);
+    if (outcome.kind !== "done") return outcome;
+  }
+  return { kind: "done" };
+}
+
+/**
  * Applies a resolved profile: installs its plans one after the other (the progress of the current
  * one goes to `onRunning`, `null` at the end), then keeps it as applied. The first plan that fails
  * or is cancelled ends the run; the profile is then not recorded.
@@ -40,10 +55,11 @@ export async function runProfile(
   onRunning: (r: Running | null) => void,
 ): Promise<ProfileOutcome> {
   try {
-    for (const p of plan.plans) {
-      const outcome = await installOne(p.planId, onRunning);
-      if (outcome.kind !== "done") return outcome;
-    }
+    const outcome = await runPlans(
+      plan.plans.map((p) => p.planId),
+      onRunning,
+    );
+    if (outcome.kind !== "done") return outcome;
     try {
       await api.profileRecord(plan.profilePlanId);
     } catch (e) {

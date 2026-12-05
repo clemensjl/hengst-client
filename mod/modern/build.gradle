@@ -147,6 +147,13 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+// Reproducible archives (same inputs, same bytes), remapJar included: Gradle 9's default, stated because the
+// launcher pins the released jar's SHA-512.
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 // The GPL-3.0 text travels with the jar, under a name that cannot collide with other mods' license files.
 tasks.named('jar') {
     from("${rootDir}/../../LICENSE") {
