@@ -707,9 +707,13 @@ mod tests {
                 .unwrap();
             settings_get_impl(&state).unwrap().java_override.unwrap()
         };
+        // A UNC path is judged by its text, never opened: reaching the share of the unreachable
+        // TEST-NET address would take the TCP connect timeout (about 21 s on Windows). The bound
+        // sits well below that and well above a local check under parallel test load (a 1 s
+        // bound failed once that way in Block W).
         let start = std::time::Instant::now();
         let unc = shown(PathBuf::from(r"\\192.0.2.1\share\java.exe"));
-        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
         assert_eq!(unc.problem, Some(JavaProblem::Location));
         assert_eq!(unc.path, r"\\192.0.2.1\share\java.exe");
         assert_eq!(
@@ -720,11 +724,10 @@ mod tests {
             shown(PathBuf::from(r"C:\Windows\notepad.exe")).problem,
             Some(JavaProblem::Name)
         );
-        // A file that would hang if it were run: showing it is instant.
-        let hangs = fake(dir.path(), "jdk", "java.exe", "sleep 60000\n");
-        let start = std::time::Instant::now();
-        assert_eq!(shown(hangs).problem, None);
-        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        // A Java that leaves a mark in its folder when it is run: showing it does not run it.
+        let java = fake(dir.path(), "jdk", "java.exe", "priority ran.txt\n");
+        assert_eq!(shown(java).problem, None);
+        assert!(!dir.path().join("jdk").join("ran.txt").exists());
     }
 
     #[test]
