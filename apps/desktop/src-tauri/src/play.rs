@@ -301,8 +301,24 @@ pub fn begin_measuring(game: &Arc<Game>, instance: &str) -> Result<MeasureHold, 
 /// stoppable from the start page and the tray). It ends only its own game: when the time limit
 /// passes or the measurement is cancelled, it force-stops the run it started (the job of that
 /// `GameProcess`). A stop or force stop by the user cancels the measurement.
+///
+/// Right before each spawn it checks, like a played game, that the account the measurement took
+/// is still signed in (`Accounts::still_present`). If not, no game starts: the error is kept in
+/// `refused`, the measurement is cancelled, and it ends with that error (`bench.rs`).
 pub struct GameStarter {
     pub game: Arc<Game>,
+    /// The accounts and the entry the measurement's token belongs to; `None` for the development
+    /// account (as a played game).
+    pub account: Option<(Arc<Accounts>, hengst_core::auth::store::StoredAccount)>,
+    /// Why a run was not started (a sign-out): the measurement's error.
+    pub refused: Mutex<Option<ErrorDto>>,
+}
+
+impl GameStarter {
+    /// Takes the error a run was refused with, if any.
+    pub fn take_refused(&self) -> Option<ErrorDto> {
+        lock(&self.refused).take()
+    }
 }
 
 /// How long a measuring run waits for its force-stopped game to exit.
@@ -329,6 +345,15 @@ impl hengst_core::perf::bench::Starter for GameStarter {
                 |inner: &Inner| inner.measuring && matches!(inner.phase, Phase::Measuring { .. });
             if !measuring(&lock(&game.inner)) || cancel.is_cancelled() {
                 return Err(hengst_core::Error::Cancelled);
+            }
+            // Signed out (or flagged) since the measurement took the account: no run starts with
+            // the token in memory, and none after it.
+            if let Some((accounts, chosen)) = &self.account {
+                if let Err(e) = accounts.still_present(chosen) {
+                    *lock(&self.refused) = Some(error_dto(&e));
+                    cancel.cancel();
+                    return Err(hengst_core::Error::Cancelled);
+                }
             }
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<LogLine>();
             let sink: LineSink = Arc::new(move |line| {

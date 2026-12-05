@@ -12,7 +12,9 @@
 //!   shown and restored, never focused (Windows may flash its taskbar button instead).
 //! - Closing the window while a game runs hides it; otherwise the window closes and the app quits
 //!   (a start being prepared is cancelled with the window, `startup::cancel_operations_on`). If the
-//!   icon could not be shown, nothing hides into it: the window closes, the game runs on alone.
+//!   icon could not be shown, nothing hides into it: the window closes, the game runs on alone;
+//!   a measurement is cancelled first and the close waits for it (`close_without_tray`). With the
+//!   icon, a measurement goes on while the window is hidden.
 //! - "Quit" while a game runs (also while it stops) shows and focuses the window and asks the web
 //!   view to confirm (`AppEvent::QuitRequested`); without a game it quits at once.
 //! - A start in its commit window (its process is being created, the state still `Preparing`)
@@ -154,6 +156,17 @@ pub fn on_quit(state: &GameStateDto, committing: bool) -> QuitAction {
 pub fn close_with_content(action: CloseAction, content_busy: bool) -> CloseAction {
     match action {
         CloseAction::Close if content_busy => CloseAction::Wait,
+        other => other,
+    }
+}
+
+/// A close that would hide into the tray while no icon is shown is a real close and quits the
+/// app. During a measurement it goes the `Close` way instead: the measurement is cancelled (its
+/// cancel force-stops the run's game) and the close waits for it (`close_with_content`), so its
+/// game never outlives the app with no time limit. A played game runs on alone, as before.
+pub fn close_without_tray(action: CloseAction, tray_shown: bool, measuring: bool) -> CloseAction {
+    match action {
+        CloseAction::HideToTray if !tray_shown && measuring => CloseAction::Close,
         other => other,
     }
 }
@@ -710,6 +723,34 @@ mod tests {
         // The committing start first: its game may run afterwards, then the quit asks.
         assert_eq!(exit_step(true, true), ExitStep::WaitForStart);
         assert_eq!(exit_step(true, false), ExitStep::WaitForStart);
+    }
+
+    /// Closing the window during a measuring run hides it into the tray and the measurement goes
+    /// on. Without a tray icon the close is a real exit: it goes the `Close` way (cancel, then wait
+    /// for the measurement, whose cancel force-stops the run's game). A played game without an
+    /// icon is left as before: the window closes and the game runs on alone.
+    #[test]
+    fn a_close_without_tray_icon_ends_a_measurement_before_the_exit() {
+        use CloseAction::*;
+        let decide = |state: &GameStateDto, tray: bool, measuring: bool, busy: bool| {
+            close_with_content(
+                close_without_tray(on_close_requested(state, false), tray, measuring),
+                busy,
+            )
+        };
+        assert_eq!(decide(&running(), true, true, true), HideToTray);
+        assert_eq!(decide(&stopping(), true, true, true), HideToTray);
+        assert_eq!(close_without_tray(HideToTray, false, true), Close);
+        // After the cancel the measurement still runs: the close waits for it.
+        assert_eq!(decide(&running(), false, true, true), Wait);
+        assert_eq!(decide(&stopping(), false, true, true), Wait);
+        // Not measuring: unchanged.
+        assert_eq!(close_without_tray(HideToTray, false, false), HideToTray);
+        for action in [Close, Wait] {
+            for (tray, measuring) in [(true, true), (false, true), (false, false)] {
+                assert_eq!(close_without_tray(action, tray, measuring), action);
+            }
+        }
     }
 
     /// A measuring run never hides the window: the measurement's dialog stays where it is.

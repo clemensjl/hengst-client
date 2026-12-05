@@ -154,11 +154,27 @@ fn recorded(problems: &[&str], fps: f64) -> String {
     .to_string()
 }
 
+/// Called with the number of the run (from 1).
+type RunHook = Arc<dyn Fn(usize) + Send + Sync>;
+
+/// What a test does around the runs of the app's starter.
+#[derive(Clone, Default)]
+struct Hooks {
+    /// A run's game process was created (before the run is `Running`).
+    spawned: Option<RunHook>,
+    /// A run's game has ended and the starter returned.
+    after: Option<RunHook>,
+    /// Replaces the bench mode's time limit of every run.
+    limit: Option<Duration>,
+}
+
 /// The app's starter, with `recorded.json` made to answer the run's configuration the way the
 /// mod does (`firstRun` as asked) before each run.
 struct Echo {
     inner: Arc<GameStarter>,
     result: String,
+    hooks: Hooks,
+    count: AtomicUsize,
 }
 
 impl bench::Starter for Echo {
@@ -170,12 +186,25 @@ impl bench::Starter for Echo {
         started: &'a (dyn Fn(u32) + Send + Sync),
     ) -> bench::StartFuture<'a> {
         Box::pin(async move {
+            let n = self.count.fetch_add(1, Ordering::SeqCst) + 1;
             let config = std::fs::read(p.game_dir.join("hengst-bench").join("config.json"))?;
             let config: serde_json::Value = serde_json::from_slice(&config)?;
             let mut result: serde_json::Value = serde_json::from_str(&self.result)?;
             result["firstRun"] = config["firstRun"].clone();
             std::fs::write(p.game_dir.join("recorded.json"), result.to_string())?;
-            self.inner.run(p, limit, cancel, started).await
+            let spawned = self.hooks.spawned.clone();
+            let started = move |pid: u32| {
+                started(pid);
+                if let Some(hook) = &spawned {
+                    hook(n);
+                }
+            };
+            let limit = self.hooks.limit.unwrap_or(limit);
+            let out = self.inner.run(p, limit, cancel, &started).await;
+            if let Some(hook) = &self.hooks.after {
+                hook(n);
+            }
+            out
         })
     }
 }
@@ -192,10 +221,15 @@ impl Fx {
     /// Measurements run `script` in each benchmark instance with `fake-java`; `recorded.json`
     /// holds `result`.
     fn runner(&self, script: &'static str, result: String) {
+        self.runner_with(script, result, Hooks::default());
+    }
+
+    /// `runner` with `hooks` around each run.
+    fn runner_with(&self, script: &'static str, result: String, hooks: Hooks) {
         let calls = self.runs.clone();
         self.state.bench.set_runner(Arc::new(move |job: BenchJob| {
             calls.fetch_add(1, Ordering::SeqCst);
-            let result = result.clone();
+            let (result, hooks) = (result.clone(), hooks.clone());
             Box::pin(async move {
                 let mut slots = Vec::new();
                 for &profile in &job.profiles {
@@ -227,6 +261,8 @@ impl Fx {
                 let starter = Echo {
                     inner: job.starter.clone(),
                     result,
+                    hooks,
+                    count: AtomicUsize::new(0),
                 };
                 bench::run_series(
                     &job.paths,
@@ -577,4 +613,329 @@ async fn invalid_runs_come_with_reasons_and_no_numbers() {
     // The figure of a run that did not count appears nowhere.
     let json = serde_json::to_string(&*events.lock().unwrap()).unwrap();
     assert!(!json.contains("999"), "{json}");
+}
+
+/// A hook that counts its calls.
+fn counter() -> (Arc<AtomicUsize>, RunHook) {
+    let n = Arc::new(AtomicUsize::new(0));
+    let seen = n.clone();
+    (
+        n,
+        Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }),
+    )
+}
+
+/// The Vanilla benchmark instance of the measured pair (the one the runs use).
+fn bench_instance(fx: &Fx) -> String {
+    bench::find_or_create(
+        &fx.state.paths,
+        GAME,
+        LoaderKind::Fabric,
+        ProfileId::Vanilla,
+        1,
+    )
+    .unwrap()
+    .id
+}
+
+fn count(events: &Seen<BenchEvent>, what: impl Fn(&BenchEvent) -> bool) -> usize {
+    events.lock().unwrap().iter().filter(|e| what(e)).count()
+}
+
+/// The measurement has let go of everything: the game is idle without an exit to report, no
+/// instance is active, no content operation runs and its benchmark instance can be claimed.
+async fn freed(fx: &Fx, bench_id: &str) {
+    until("Idle", || {
+        matches!(fx.state.game.state(), GameStateDto::Idle { .. })
+    })
+    .await;
+    assert_eq!(
+        fx.state.game.state(),
+        GameStateDto::Idle { last_exit: None }
+    );
+    assert!(!fx.state.game.measuring());
+    assert!(fx.state.active_instance.lock().unwrap().is_none());
+    until("no content operation", || !fx.state.content.is_busy()).await;
+    let held = crate::content::claim(&fx.state, bench_id).await;
+    assert!(held.is_ok());
+}
+
+/// Signed out between two runs: the next run does not start with the old token. The measurement
+/// ends with the error a played game gets in the same case, and lets go of everything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_out_between_runs_ends_the_measurement() {
+    let fx = fixture().await;
+    let (spawned, on_spawn) = counter();
+    let accounts = fx.state.accounts.clone();
+    fx.runner_with(
+        "bench recorded.json\nexit 0\n",
+        recorded(&[], 100.0),
+        Hooks {
+            spawned: Some(on_spawn),
+            after: Some(Arc::new(move |n| {
+                if n == 1 {
+                    accounts.remove(PLAYER_A.uuid).unwrap();
+                }
+            })),
+            ..Hooks::default()
+        },
+    );
+    let (_op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 2)
+        .await
+        .unwrap();
+    let BenchEvent::Failed { error } = ended(&events).await else {
+        panic!("{:?}", events.lock().unwrap());
+    };
+    assert_eq!(error.code, ErrorCode::AccountNotFound, "{error:?}");
+    // Only the first run's game was started.
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        count(&events, |e| matches!(e, BenchEvent::RunEnded { .. })),
+        1
+    );
+    freed(&fx, &bench_instance(&fx)).await;
+}
+
+/// A run that does not end within the time limit is force-stopped (its own game only), counts as
+/// failed, and the series goes on with the next run.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_time_limit_force_stops_the_runs_game() {
+    let fx = fixture().await;
+    let (spawned, on_spawn) = counter();
+    fx.runner_with(
+        "wait never-there\n",
+        recorded(&[], 100.0),
+        Hooks {
+            spawned: Some(on_spawn),
+            limit: Some(Duration::from_secs(1)),
+            ..Hooks::default()
+        },
+    );
+    let (_op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 1)
+        .await
+        .unwrap();
+    let report = match ended(&events).await {
+        BenchEvent::Finished { report } => report,
+        other => panic!("{other:?}"),
+    };
+    // Both runs (the world run and one round) were started and stopped by the limit.
+    assert_eq!(spawned.load(Ordering::SeqCst), 2);
+    let runs: Vec<BenchRunDto> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            BenchEvent::RunEnded { run, .. } => Some(run.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), 2);
+    for run in &runs {
+        let BenchRunDto::Failed { error } = run else {
+            panic!("{runs:?}");
+        };
+        assert!(error.detail.contains("did not end within"), "{error:?}");
+    }
+    assert_eq!((report.rows[0].counted, report.rows[0].avg_fps), (0, None));
+    let bench_id = bench_instance(&fx);
+    assert!(!fx.alive(&bench_id));
+    freed(&fx, &bench_id).await;
+}
+
+/// A cancel that arrives after a run's game has ended and before the next run: no further game
+/// starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_between_two_runs_starts_no_further_run() {
+    let fx = fixture().await;
+    let (spawned, on_spawn) = counter();
+    let op_cell: Arc<std::sync::OnceLock<OperationId>> = Arc::default();
+    let (content, cell) = (fx.state.content.clone(), op_cell.clone());
+    fx.runner_with(
+        "bench recorded.json\nexit 0\n",
+        recorded(&[], 100.0),
+        Hooks {
+            spawned: Some(on_spawn),
+            after: Some(Arc::new(move |n| {
+                if n == 1 {
+                    let start = Instant::now();
+                    while cell.get().is_none() {
+                        assert!(start.elapsed() < WAIT, "the operation id never arrived");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    assert!(content.cancel(*cell.get().unwrap(), ContentOp::Bench));
+                }
+            })),
+            ..Hooks::default()
+        },
+    );
+    let (op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 2)
+        .await
+        .unwrap();
+    op_cell.set(op).unwrap();
+    assert_eq!(ended(&events).await, BenchEvent::Cancelled);
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        count(&events, |e| matches!(e, BenchEvent::RunStarted { .. })),
+        1
+    );
+    freed(&fx, &bench_instance(&fx)).await;
+}
+
+/// A cancel that arrives while a run's game is being created: that game is force-stopped and
+/// nothing is left running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_during_the_spawn_leaves_no_game_running() {
+    let fx = fixture().await;
+    let (spawned, on_spawn) = counter();
+    let op_cell: Arc<std::sync::OnceLock<OperationId>> = Arc::default();
+    let (content, cell) = (fx.state.content.clone(), op_cell.clone());
+    fx.runner_with(
+        "wait never-there\n",
+        recorded(&[], 100.0),
+        Hooks {
+            spawned: Some(Arc::new(move |n| {
+                on_spawn(n);
+                let start = Instant::now();
+                while cell.get().is_none() {
+                    assert!(start.elapsed() < WAIT, "the operation id never arrived");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(content.cancel(*cell.get().unwrap(), ContentOp::Bench));
+            })),
+            ..Hooks::default()
+        },
+    );
+    let (op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 2)
+        .await
+        .unwrap();
+    op_cell.set(op).unwrap();
+    assert_eq!(ended(&events).await, BenchEvent::Cancelled);
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    let bench_id = bench_instance(&fx);
+    until("the bench game to end", || !fx.alive(&bench_id)).await;
+    freed(&fx, &bench_id).await;
+}
+
+/// A measurement that fails for another reason than a cancel ends with its error and lets go of
+/// its instances and the game; a new one can start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_measurement_frees_its_instances_and_the_game() {
+    let fx = fixture().await;
+    let entered = Arc::new(AtomicUsize::new(0));
+    let calls = entered.clone();
+    fx.state.bench.set_runner(Arc::new(move |_job: BenchJob| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Err(Error::Io(std::io::Error::other("the test runner failed")))
+        })
+    }));
+    let (_op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 1)
+        .await
+        .unwrap();
+    // While it runs, the game is held.
+    assert!(fx.state.game.measuring());
+    let BenchEvent::Failed { error } = ended(&events).await else {
+        panic!("{:?}", events.lock().unwrap());
+    };
+    assert_ne!(error.code, ErrorCode::Busy);
+    let bench_id = bench_instance(&fx);
+    freed(&fx, &bench_id).await;
+    // Free for the next one.
+    let (_op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 1)
+        .await
+        .unwrap();
+    assert!(matches!(ended(&events).await, BenchEvent::Failed { .. }));
+    assert_eq!(entered.load(Ordering::SeqCst), 2);
+}
+
+/// `bench_cancel` cancels measurements only: the id of another content operation (or an unknown
+/// one) answers `false` and cancels nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn bench_cancel_ignores_other_operations() {
+    let fx = fixture().await;
+    let (mods, mods_flag, _mods_guard) = fx.state.content.register(ContentOp::Mods).unwrap();
+    assert!(!cancel(&fx.state, mods));
+    assert!(!mods_flag.is_cancelled());
+    assert!(!cancel(&fx.state, OperationId(999)));
+    // With a measurement running, too: it goes on.
+    fx.runner("wait never-there\n", recorded(&[], 100.0));
+    let (op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 1)
+        .await
+        .unwrap();
+    let bench_id = fx.running().await;
+    assert!(!cancel(&fx.state, mods));
+    assert!(!mods_flag.is_cancelled());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(fx.alive(&bench_id));
+    assert_eq!(count(&events, terminal), 0);
+    assert!(cancel(&fx.state, op));
+    assert_eq!(ended(&events).await, BenchEvent::Cancelled);
+    assert!(!mods_flag.is_cancelled());
+}
+
+/// Only the profiles the offer names can be measured.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_the_offer_does_not_name_is_refused() {
+    let fx = fixture().await;
+    fx.runner("exit 0\n", recorded(&[], 100.0));
+    // The mock's versions do not reach the catalog's ranges: Vanilla only.
+    assert_eq!(
+        offer(&fx.state, MEASURABLE.into()).await.unwrap(),
+        BenchOfferDto::Available {
+            profiles: vec![ProfileIdDto::Vanilla]
+        }
+    );
+    for profiles in [
+        vec![ProfileIdDto::Balanced],
+        vec![ProfileIdDto::Vanilla, ProfileIdDto::MaxFps],
+    ] {
+        let e = fx.start(MEASURABLE, &profiles, 1).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput, "{profiles:?}");
+    }
+    assert_eq!(fx.runs.load(Ordering::SeqCst), 0);
+    // Refused before any benchmark instance was made.
+    assert_eq!(instances::list(&fx.state.paths).unwrap().items.len(), 2);
+}
+
+/// Quitting the app (or closing the window without a tray icon) cancels every content operation
+/// and waits for them (`tray::exit_app`, `startup`): a measurement whose run's game is running
+/// force-stops that game before it lets go, so the app never exits with it running unwatched.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_during_a_run_stops_its_game_first() {
+    let fx = fixture().await;
+    fx.runner("wait never-there\n", recorded(&[], 100.0));
+    let (_op, events) = fx
+        .start(MEASURABLE, &[ProfileIdDto::Vanilla], 3)
+        .await
+        .unwrap();
+    let bench_id = fx.running().await;
+    fx.state.content.cancel_all();
+    // The exit waits for the measurement (and only then quits).
+    assert_eq!(
+        crate::tray::exit_step(false, fx.state.content.is_busy()),
+        crate::tray::ExitStep::WaitForContent
+    );
+    assert!(
+        fx.state
+            .content
+            .settled(crate::tray::CONTENT_SHUTDOWN_WAIT)
+            .await
+    );
+    // Once it let go, its game is gone.
+    assert!(!fx.alive(&bench_id));
+    assert_eq!(ended(&events).await, BenchEvent::Cancelled);
+    assert_eq!(
+        count(&events, |e| matches!(e, BenchEvent::RunStarted { .. })),
+        1
+    );
 }

@@ -20,9 +20,15 @@
 //!   app's `Running` game (`play::GameStarter`). The time limit and a cancel end only that run's
 //!   game (`force_stop` of its own job); a stop from the start page or the tray ends the
 //!   measurement.
-//! - Cancelling sets the operation's flag; the task is never aborted. A closed window, a reload
-//!   or a quit cancels it like every content operation (`ContentService::cancel_all`) and the
-//!   close waits for its end.
+//! - Before each run's spawn the account the measurement took must still be signed in, as for a
+//!   played game (`GameStarter`); after a sign-out no further run starts and the measurement
+//!   ends with that error.
+//! - Cancelling sets the operation's flag; the task is never aborted. A reload or a quit cancels
+//!   it like every content operation (`ContentService::cancel_all`) and the quit waits for its
+//!   end. Closing the window while a run's game runs hides the window into the tray and the
+//!   measurement goes on; without a tray icon the close cancels it and waits for its end
+//!   (`tray::close_without_tray`), so the run's game is force-stopped before the app exits.
+//!   Between runs a close cancels it and waits likewise.
 //! - Only numbers of counted runs reach the web view, as medians with their run counts; a run
 //!   that does not count is reported by its reasons, a failed one by its error (`error_dto`).
 
@@ -323,7 +329,7 @@ pub async fn start(
             scope: DataScope::Accounts,
         });
     }
-    let (account, _) = account.map_err(|e| error_dto(&e))?;
+    let (account, chosen) = account.map_err(|e| error_dto(&e))?;
 
     let instances_held = state.instance_lock.lock().await;
     if !matches!(state.game.state(), GameStateDto::Idle { .. }) {
@@ -374,6 +380,11 @@ pub async fn start(
             out.progress(run_event(e));
         })
     };
+    let starter = Arc::new(GameStarter {
+        game: state.game.clone(),
+        account: chosen.map(|c| (state.accounts.clone(), c)),
+        refused: Mutex::default(),
+    });
     let job = BenchJob {
         paths: state.paths.clone(),
         game,
@@ -387,9 +398,7 @@ pub async fn start(
         companion: state.companion.clone(),
         endpoints: state.endpoints.clone(),
         trasher: state.trasher.clone(),
-        starter: Arc::new(GameStarter {
-            game: state.game.clone(),
-        }),
+        starter: starter.clone(),
         on_setup,
         on_run,
         cancel: cancel.clone(),
@@ -398,16 +407,19 @@ pub async fn start(
     tokio::spawn(async move {
         let _held = (claims, op_guard, hold);
         let _guard = EndGuard { out: out.clone() };
-        let event = match runner(job).await {
-            Ok(series) => {
+        let result = runner(job).await;
+        let event = match (result, starter.take_refused()) {
+            // A run was refused (a sign-out): the error a played game gets.
+            (_, Some(error)) => BenchEvent::Failed { error },
+            (Ok(series), None) => {
                 let (cpu, ram) = machine();
                 BenchEvent::Finished {
                     report: BenchReportDto::of(&series, &cpu, ram),
                 }
             }
             // Whatever a cancelled step failed with (a stopped download, a killed game).
-            Err(_) if cancel.is_cancelled() => BenchEvent::Cancelled,
-            Err(e) => BenchEvent::Failed {
+            (Err(_), None) if cancel.is_cancelled() => BenchEvent::Cancelled,
+            (Err(e), None) => BenchEvent::Failed {
                 error: error_dto(&e),
             },
         };

@@ -353,7 +353,12 @@ fn create_window(
                 let ops = app_state.operations.clone();
                 // The commit flag before the state (`tray::snapshot` says why).
                 let (state, committing) = crate::tray::game_snapshot(&app_state);
-                let mut action = crate::tray::on_close_requested(&state, committing);
+                let tray = crate::tray::tray_shown(&handle);
+                let mut action = crate::tray::close_without_tray(
+                    crate::tray::on_close_requested(&state, committing),
+                    tray,
+                    app_state.game.measuring(),
+                );
                 let content = app_state.content.clone();
                 if action == CloseAction::Close {
                     // What is being prepared is cancelled with the window anyway; cancelled now, no
@@ -364,8 +369,14 @@ fn create_window(
                     // holds the close (`close_with_content`).
                     content.cancel_all();
                     let (state, committing) = crate::tray::game_snapshot(&app_state);
+                    // A measurement still runs after its cancel (its run's game is being
+                    // force-stopped): the close waits for it.
                     action = crate::tray::close_with_content(
-                        crate::tray::on_close_requested(&state, committing),
+                        crate::tray::close_without_tray(
+                            crate::tray::on_close_requested(&state, committing),
+                            tray,
+                            app_state.game.measuring(),
+                        ),
                         content.is_busy(),
                     );
                     // A game started meanwhile: the window only hides and the app goes on.
