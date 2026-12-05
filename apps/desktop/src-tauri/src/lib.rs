@@ -44,7 +44,6 @@ pub mod settings;
 pub mod startup;
 pub mod state;
 pub mod tray;
-pub mod webview_memory;
 pub mod window_state;
 
 /// Names of all commands; the capability test and the TypeScript client test compare against it.

@@ -356,8 +356,6 @@ pub fn show_window<R: Runtime>(app: &AppHandle<R>, focus: bool) {
         if focus {
             let _ = window.set_focus();
         }
-        // Shown: the web view is in use again.
-        crate::webview_memory::follow(&window, false, false);
     }
 }
 
@@ -480,8 +478,6 @@ async fn apply<R: Runtime>(app: &AppHandle<R>, before: &GameStateDto, after: &Ga
         WindowChange::ShowRestore => restore_without_focus(&window),
         _ => {}
     }
-    let hidden = !window.is_visible().unwrap_or(true);
-    crate::webview_memory::follow(&window, hidden, game_runs(after));
 }
 
 fn menu<R: Runtime>(
