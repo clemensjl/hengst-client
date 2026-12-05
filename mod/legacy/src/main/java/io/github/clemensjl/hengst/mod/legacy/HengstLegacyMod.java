@@ -41,8 +41,10 @@ public final class HengstLegacyMod implements ClientModInitializer {
     static final int SITE_STOP = 2;
     static final int SITE_FRAME = 3;
     static final int SITE_MOUSE = 4;
+    static final int SITE_TWEAKS = 5;
     static final AdapterGuard GUARD = new AdapterGuard(
-            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button"}, new AdapterGuard.Log() {
+            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button", "vanilla tweaks"},
+            new AdapterGuard.Log() {
                 @Override
                 public void info(String message) {
                     LOGGER.info(message);

@@ -14,6 +14,7 @@ import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.resource.ResourcePackLoader;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.ClientPlayerEntity;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
@@ -234,6 +235,36 @@ public final class LegacyPlatform implements Platform {
             // As vanilla's DebugHud.hasReducedDebugInfo: the server's gamerule (sent to the player) or the option.
             MinecraftClient mc = MinecraftClient.getInstance();
             return mc.player != null && (mc.player.getReducedDebugInfo() || mc.options.reducedDebugInfo);
+        }
+
+        /** {@code HungerManager.getSaturationLevel()} of the local player (a field read); 0 without a player. */
+        @Override
+        public float saturation() {
+            ClientPlayerEntity p = MinecraftClient.getInstance().player;
+            return p == null ? 0f : p.getHungerManager().getSaturationLevel();
+        }
+
+        /**
+         * The hunger row's value, -1 where the game draws none: {@code InGameHud.render} draws the status bars only while
+         * {@code interactionManager.hasStatusBars()} (survival, adventure) for the camera player, and
+         * {@code renderStatusBars} leaves the hunger row out while the player rides anything.
+         */
+        @Override
+        public int foodLevel() {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            ClientPlayerEntity p = mc.player;
+            if (p == null || mc.interactionManager == null || !mc.interactionManager.hasStatusBars()
+                    || mc.getCameraEntity() != p || p.vehicle != null) {
+                return -1;
+            }
+            return p.getHungerManager().getFoodLevel();
+        }
+
+        /** {@code renderStatusBars} draws a ridden living entity's health in place of the hunger row. */
+        @Override
+        public boolean vehicleHealthShown() {
+            ClientPlayerEntity p = MinecraftClient.getInstance().player;
+            return p != null && p.vehicle instanceof LivingEntity;
         }
     }
 

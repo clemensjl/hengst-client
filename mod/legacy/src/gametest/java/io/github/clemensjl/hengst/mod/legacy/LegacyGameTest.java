@@ -68,6 +68,7 @@ import net.minecraft.client.gui.screen.options.ControlsListWidget;
 import net.minecraft.client.gui.screen.options.ControlsOptionsScreen;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.entity.boss.BossBar;
 import net.minecraft.client.resource.ResourcePackLoader;
 import net.minecraft.client.resource.language.I18n;
 import net.minecraft.client.resource.language.LanguageDefinition;
@@ -502,6 +503,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         keyRegistration(core);
         infoModules(core);
         itemModules(core);
+        vanillaTweaks(core);
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
@@ -2060,6 +2062,293 @@ public final class LegacyGameTest implements ClientModInitializer {
         }
         selectTestPack(on);
         settle();
+    }
+
+    /**
+     * M2-4 on 1.8.9: the five vanilla tweaks of this version (17 scoreboard, 18 boss bar, 19 tab ping, 20 saturation,
+     * 26 crosshair) and 38 without the shield. Every baseline is a screenshot of the same view before the game element
+     * was added, so the mod's HUD modules are in both. Each tweak is switched off again at the end of its step.
+     */
+    private static void vanillaTweaks(final HengstCore core) throws Exception {
+        int[] gui = onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            int scale = LegacyInput.guiScale(mc.width, mc.height, mc.options.guiScale, mc.forcesUnicodeFont());
+            return new int[] {LegacyInput.guiSize(mc.width, scale), LegacyInput.guiSize(mc.height, scale)};
+        });
+        guiWidth = gui[0];
+        final int w = gui[0];
+        final int h = gui[1];
+        final int mode = onClient(() -> MinecraftClient.getInstance().interactionManager.getCurrentGameMode().getId());
+        command("/time set 6000");
+        command("/weather clear");
+        face(0f);
+        settle();
+
+        // 17 scoreboard: the sidebar's box against a baseline without it, smaller at scale 0.5, lower with offset_y.
+        int[] right = {w * 2 / 3, 0, w, h};
+        BufferedImage noSidebar = shot("hengst-m2-scoreboard-none");
+        command("/scoreboard objectives add t dummy");
+        command("/scoreboard objectives setdisplay sidebar t");
+        command("/scoreboard players set a t 42");
+        settle();
+        BufferedImage sidebar = shot("hengst-m2-scoreboard-vanilla");
+        int[] vanillaBox = diffBox(sidebar, noSidebar, right, "vanilla sidebar");
+        int[] numbers = {vanillaBox[2] - (vanillaBox[2] - vanillaBox[0]) / 4, vanillaBox[1], vanillaBox[2], vanillaBox[3]};
+        check(redPixelsPx(sidebar, numbers) > 0, "vanilla: red score digits in the number column");
+        setEnabled(core, "scoreboard", true);
+        settle();
+        int[] same = diffBox(shot("hengst-m2-scoreboard-default"), noSidebar, right, "sidebar, tweak defaults");
+        check(Math.abs(same[1] - vanillaBox[1]) <= 2 && Math.abs(same[3] - vanillaBox[3]) <= 2,
+                "default options keep the sidebar in place: " + Arrays.toString(vanillaBox) + " vs " + Arrays.toString(same));
+        setOption(core, "scoreboard", "scale", 0.5);
+        settle();
+        int[] half = diffBox(shot("hengst-m2-scoreboard-half"), noSidebar, right, "sidebar at scale 0.5");
+        check(half[3] - half[1] < (vanillaBox[3] - vanillaBox[1]) * 0.75, "scale 0.5: lower box, "
+                + Arrays.toString(half) + " vs " + Arrays.toString(vanillaBox));
+        setOption(core, "scoreboard", "scale", 1.0);
+        setOption(core, "scoreboard", "offset_y", 40);
+        settle();
+        int[] lower = diffBox(shot("hengst-m2-scoreboard-lower"), noSidebar, right, "sidebar with offset_y 40");
+        check(lower[1] > vanillaBox[1] + 20, "offset_y 40: box lower, " + Arrays.toString(lower) + " vs "
+                + Arrays.toString(vanillaBox));
+        setOption(core, "scoreboard", "offset_y", 0);
+        setOption(core, "scoreboard", "hide_numbers", true);
+        settle();
+        int red = redPixelsPx(shot("hengst-m2-scoreboard-numbers"), numbers);
+        check(red == 0, "hide_numbers: no red score pixels in the number column, got " + red);
+        setOption(core, "scoreboard", "hide_numbers", false);
+        setEnabled(core, "scoreboard", false);
+        settle();
+        int[] back = diffBox(shot("hengst-m2-scoreboard-off"), noSidebar, right, "sidebar, tweak off");
+        check(Arrays.equals(back, vanillaBox), "off: the vanilla sidebar exactly, " + Arrays.toString(back) + " vs "
+                + Arrays.toString(vanillaBox));
+        command("/scoreboard objectives remove t");
+        pass("scoreboard: in place by default, smaller at 0.5, lower with offset_y 40, no score digits with"
+                + " hide_numbers, vanilla again when off");
+
+        // 18 boss bar: a wither without AI in front of the player (the client shows its bar while rendering it).
+        int[] top = {w / 2 - 92, 0, w / 2 + 92, 22};
+        command("/difficulty 1");
+        settle();
+        BufferedImage noBar = shot("hengst-m2-bossbar-none");
+        command("/summon WitherBoss ~ ~ ~8 {NoAI:1,Invulnerable:1}");
+        waitTicks(5);
+        settle();
+        checkDiffers(shot("hengst-m2-bossbar-vanilla"), noBar, top, "vanilla boss bar drawn");
+        setEnabled(core, "boss_bar", true);
+        setOption(core, "boss_bar", "hidden", true);
+        settle();
+        checkSame(shot("hengst-m2-bossbar-hidden"), noBar, top, "hidden boss bar");
+        setOption(core, "boss_bar", "hidden", false);
+        setEnabled(core, "boss_bar", false);
+        settle();
+        checkDiffers(shot("hengst-m2-bossbar-off"), noBar, top, "boss bar back when the tweak is off");
+        command("/kill @e[type=WitherBoss]");
+        waitUntil(() -> BossBar.framesToLive <= 0, 10_000, "boss bar expired after the wither is gone");
+        pass("boss bar: hidden as without one, back when off");
+
+        // 19 tab ping: single player shows no player list; holding Tab must draw and throw nothing.
+        setEnabled(core, "tab_ping", true);
+        final int tab = onClient(() -> MinecraftClient.getInstance().options.playerListKey.getCode());
+        onClient(() -> {
+            KeyBinding.setKeyPressed(tab, true);
+            return null;
+        });
+        settle();
+        onClient(() -> {
+            KeyBinding.setKeyPressed(tab, false);
+            return null;
+        });
+        check(onClient(() -> LegacyTweaks.pingColumn(core, 13)) >= 13, "ping column not narrower");
+        setEnabled(core, "tab_ping", false);
+        pass("tab ping: Tab held in single player without error (the number itself needs a server: not checked here)");
+
+        // 20 saturation: "5.4" in gold right of the hunger bar in survival; not in a boat or on a horse (1.8.9 leaves
+        // the hunger row out while riding anything), not in creative.
+        command("/gamemode 0");
+        onClient(() -> {
+            MinecraftClient.getInstance().player.getHungerManager().setSaturationLevelClient(5.4f);
+            return null;
+        });
+        waitTicks(3);
+        int[] satRect = {w / 2 + 92, h - 39, w / 2 + 92 + 22, h - 29};
+        BufferedImage noSat = shot("hengst-m2-saturation-none");
+        setEnabled(core, "saturation", true);
+        settle();
+        int gold = goldPixels(shot("hengst-m2-saturation"), satRect);
+        check(gold >= MIN_TEXT_PIXELS, "gold saturation text right of the hunger bar, pixels " + gold);
+        check(goldPixels(noSat, satRect) == 0, "no gold there before");
+        command("/summon Boat ~ ~ ~2");
+        mountNearest("Boat");
+        check(onClient(() -> core.context().platform().game().foodLevel()) == -1, "boat: no hunger row");
+        check(goldPixels(shot("hengst-m2-saturation-boat"), satRect) == 0, "boat: no saturation");
+        dismount();
+        command("/kill @e[type=Boat]");
+        command("/summon EntityHorse ~ ~ ~2 {NoAI:1,Tame:1}");
+        mountNearest("EntityHorse");
+        check(onClient(() -> core.context().platform().game().vehicleHealthShown()), "horse health shown");
+        check(goldPixels(shot("hengst-m2-saturation-horse"), satRect) == 0, "horse: no saturation");
+        dismount();
+        command("/kill @e[type=EntityHorse]");
+        command("/gamemode 1");
+        settle();
+        check(onClient(() -> core.context().platform().game().foodLevel()) == -1, "creative: no hunger bar");
+        check(goldPixels(shot("hengst-m2-saturation-creative"), satRect) == 0, "creative: no saturation");
+        setEnabled(core, "saturation", false);
+        pass("saturation: 5.4 in gold next to the hunger bar, not while riding or in creative");
+
+        // 26 crosshair: red cross_dot in the middle; 1.8.9 shows the crosshair in third person too, as vanilla.
+        int[] middle = {w / 2 - 8, h / 2 - 8, w / 2 + 8, h / 2 + 8};
+        setEnabled(core, "crosshair", true);
+        setOption(core, "crosshair", "shape", "cross_dot");
+        setOption(core, "crosshair", "colour", "red");
+        settle();
+        int redMiddle = redPixels(shot("hengst-m2-crosshair"), middle);
+        check(redMiddle >= 6, "red crosshair pixels in the middle: " + redMiddle);
+        setOption(core, "crosshair", "shape", "cross");
+        setOption(core, "crosshair", "colour", "white");
+        setEnabled(core, "crosshair", false);
+        settle();
+        check(redPixels(shot("hengst-m2-crosshair-off"), middle) == 0, "off: vanilla crosshair, no red");
+        pass("crosshair: red cross_dot (" + redMiddle + " px), vanilla when off");
+
+        // 38 overlays: fire with fire resistance (effect 12), pumpkin.
+        int[] lowerHalf = {0, h / 2, w, h - 40};
+        command("/effect @p 12 1000000 0");
+        settle();
+        BufferedImage noFire = shot("hengst-m2-fire-none");
+        setEnabled(core, "overlays", true);
+        setOption(core, "overlays", "fire_offset", 0.0);
+        command("/setblock ~ ~ ~ fire");
+        waitUntil(() -> MinecraftClient.getInstance().player.isOnFire(), 3_000, "player burning");
+        settle();
+        int fireTop = diffBox(shot("hengst-m2-fire"), noFire, lowerHalf, "fire overlay")[1];
+        setOption(core, "overlays", "fire_offset", 0.5);
+        settle();
+        int fireTopLow = diffBox(shot("hengst-m2-fire-low"), noFire, lowerHalf, "lowered fire overlay")[1];
+        check(fireTopLow > fireTop, "fire_offset 0.5 lowers the fire: top " + fireTopLow + " vs " + fireTop);
+        setOption(core, "overlays", "fire_hidden", true);
+        settle();
+        check(onClient(() -> MinecraftClient.getInstance().player.isOnFire()), "still burning for the hidden check");
+        checkSame(shot("hengst-m2-fire-hidden"), noFire, lowerHalf, "fire hidden with fire resistance");
+        setOption(core, "overlays", "fire_hidden", false);
+        setOption(core, "overlays", "fire_offset", 0.3);
+        command("/setblock ~ ~ ~ air");
+        command("/effect @p clear");
+        waitUntil(() -> !MinecraftClient.getInstance().player.isOnFire(), 10_000, "fire out");
+
+        int[] edge = {0, h / 4, w / 10, h * 3 / 4};
+        settle();
+        BufferedImage noPumpkin = shot("hengst-m2-pumpkin-none");
+        command("/replaceitem entity @p slot.armor.head minecraft:pumpkin");
+        settle();
+        checkSame(shot("hengst-m2-pumpkin-hidden"), noPumpkin, edge, "pumpkin_hidden (default): no blur");
+        setOption(core, "overlays", "pumpkin_hidden", false);
+        settle();
+        checkDiffers(shot("hengst-m2-pumpkin"), noPumpkin, edge, "pumpkin blur with pumpkin_hidden off");
+        setOption(core, "overlays", "pumpkin_hidden", true);
+        command("/replaceitem entity @p slot.armor.head minecraft:air");
+        setEnabled(core, "overlays", false);
+        command("/gamemode " + mode);
+        settle();
+        pass("overlays: fire lower with fire_offset and gone with fire_hidden, pumpkin blur only with pumpkin_hidden"
+                + " off (no shield on 1.8.9)");
+    }
+
+    /** Puts the server's player on the nearest entity of the type (1.8.9 has no /ride), waits until the client rides. */
+    private static void mountNearest(final String type) throws Exception {
+        onClient(() -> {
+            final net.minecraft.server.integrated.IntegratedServer server = MinecraftClient.getInstance().getServer();
+            server.submit(() -> {
+                net.minecraft.entity.player.ServerPlayerEntity p = server.getPlayerManager().getPlayers().get(0);
+                net.minecraft.entity.Entity nearest = null;
+                double best = Double.MAX_VALUE;
+                for (Object o : p.world.loadedEntities) {
+                    net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) o;
+                    double d = e.squaredDistanceTo(p);
+                    if (type.equals(net.minecraft.entity.EntityType.getEntityName(e)) && d < best) {
+                        best = d;
+                        nearest = e;
+                    }
+                }
+                check(nearest != null, type + " summoned");
+                p.startRiding(nearest);
+            });
+            return null;
+        });
+        waitUntil(() -> MinecraftClient.getInstance().player.vehicle != null, 3_000, "riding the " + type);
+        settle();
+    }
+
+    private static void dismount() throws Exception {
+        onClient(() -> {
+            final net.minecraft.server.integrated.IntegratedServer server = MinecraftClient.getInstance().getServer();
+            server.submit(() -> server.getPlayerManager().getPlayers().get(0).startRiding(null));
+            return null;
+        });
+        waitUntil(() -> MinecraftClient.getInstance().player.vehicle == null, 3_000, "dismounted");
+    }
+
+    /**
+     * Image-pixel box {x1, y1, x2, y2} of the pixels inside the GUI rectangle that differ from the baseline; at least
+     * 20 such pixels, else the check fails.
+     */
+    private static int[] diffBox(BufferedImage img, BufferedImage base, int[] r, String what) {
+        int[] p = pixels(img, r);
+        int[] box = {Integer.MAX_VALUE, Integer.MAX_VALUE, -1, -1};
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                    box[0] = Math.min(box[0], x);
+                    box[1] = Math.min(box[1], y);
+                    box[2] = Math.max(box[2], x + 1);
+                    box[3] = Math.max(box[3], y + 1);
+                }
+            }
+        }
+        check(n >= 20, what + ": differs from the baseline, pixels " + n);
+        return box;
+    }
+
+    /** Red pixels (the score colour, 0xFF5555, and the crosshair's red) inside a GUI rectangle. */
+    private static int redPixels(BufferedImage img, int[] r) {
+        return redPixelsPx(img, pixels(img, r));
+    }
+
+    /** Like {@link #redPixels} for an image-pixel box. */
+    private static int redPixelsPx(BufferedImage img, int[] p) {
+        int n = 0;
+        for (int y = Math.max(0, p[1]); y < Math.min(img.getHeight(), p[3]); y++) {
+            for (int x = Math.max(0, p[0]); x < Math.min(img.getWidth(), p[2]); x++) {
+                int c = img.getRGB(x, y);
+                if (((c >> 16) & 255) >= 200 && ((c >> 8) & 255) < 110 && (c & 255) < 110) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** The game's gold (0xFFAA00): high red, middle green, little blue. */
+    private static int goldPixels(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int green = (c >> 8) & 255;
+                if (((c >> 16) & 255) >= 200 && green >= 130 && green <= 200 && (c & 255) < 70) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** A command as the player types it in the chat (singleplayer with cheats). */

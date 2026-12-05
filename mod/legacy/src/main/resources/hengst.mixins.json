@@ -4,11 +4,18 @@
   "package": "io.github.clemensjl.hengst.mod.legacy.mixin",
   "compatibilityLevel": "JAVA_8",
   "client": [
+    "BossBarMixin",
+    "CrosshairMixin",
+    "FireOverlayMixin",
     "InGameHudMixin",
     "KeyBindingMixin",
     "MinecraftClientMixin",
+    "PlayerListHudMixin",
+    "PumpkinMixin",
     "ResourceReloadMixin",
-    "ScreenMixin"
+    "ScoreboardMixin",
+    "ScreenMixin",
+    "StatusBarsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

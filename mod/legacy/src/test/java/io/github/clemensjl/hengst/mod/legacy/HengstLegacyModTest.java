@@ -14,6 +14,7 @@ import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureGroup;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
@@ -352,6 +353,106 @@ class HengstLegacyModTest {
         }
         long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
         assertTrue(allocated < 2048, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
+    }
+
+    @Test
+    void mixins_declare_require_one() throws Exception {
+        assertEquals(Arrays.asList("BossBarMixin", "CrosshairMixin", "FireOverlayMixin", "InGameHudMixin",
+                "KeyBindingMixin", "MinecraftClientMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin",
+                "ScoreboardMixin", "ScreenMixin", "StatusBarsMixin"), MixinConfig.clientMixins());
+        MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.legacy.mixin");
+    }
+
+    @Test
+    void shield_option_absent_on_legacy(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        assertFalse(core.overlaysTweak().options(GameVersion.V1_8_9).contains(OverlaysTweak.SHIELD_OFFSET));
+        assertTrue(core.overlaysTweak().options(GameVersion.V1_8_9).contains(OverlaysTweak.FIRE_OFFSET));
+    }
+
+    @Test
+    void tweak_hooks_answer_with_the_game_when_off(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        String score = "§c42";
+        for (boolean enabled : new boolean[] {true, false}) {
+            HengstLegacyMod.ENABLED = enabled;
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                assertEquals(1342177280, LegacyTweaks.scoreboardBackground(c, 1342177280));
+                assertSame(score, LegacyTweaks.scoreText(c, score));
+                assertFalse(LegacyTweaks.bossBarHidden(c));
+                assertTrue(LegacyTweaks.drawPumpkin(c));
+                assertTrue(LegacyTweaks.drawFire(c));
+                assertEquals(-0.3f, LegacyTweaks.fireTranslateY(c, -0.3f));
+                assertEquals(13, LegacyTweaks.pingColumn(c, 13));
+            }
+        }
+    }
+
+    @Test
+    void active_tweaks_answer_from_their_options(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        core.activeProfile().module("scoreboard").setEnabled(true);
+        core.activeProfile().module("scoreboard").setOption("background", 60);
+        core.activeProfile().module("scoreboard").setOption("hide_numbers", true);
+        core.activeProfile().module("boss_bar").setEnabled(true);
+        core.activeProfile().module("boss_bar").setOption("hidden", true);
+        core.activeProfile().module("overlays").setEnabled(true);
+        core.activeProfile().module("overlays").setOption("fire_offset", 0.2);
+        core.applyConfigForTest();
+        try {
+            assertEquals(0xA0000000, LegacyTweaks.scoreboardBackground(core, 1342177280), "alpha 0x50 doubled");
+            assertEquals("", LegacyTweaks.scoreText(core, "§c42"));
+            assertTrue(LegacyTweaks.bossBarHidden(core));
+            assertFalse(LegacyTweaks.drawPumpkin(core), "pumpkin_hidden default on");
+            assertEquals(-0.5f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f);
+        } finally {
+            for (String id : new String[] {"scoreboard", "boss_bar", "overlays"}) {
+                core.activeProfile().module(id).setEnabled(false);
+            }
+            core.applyConfigForTest();
+        }
+    }
+
+    @Test
+    void tweak_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            for (int round = 0; round < 2; round++) {                // off, then on
+                for (int i = 0; i < 2000; i++) {
+                    tweakQueries(core);                                // warm up
+                }
+                com.sun.management.ThreadMXBean mx =
+                        (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+                long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
+                for (int i = 0; i < 2000; i++) {
+                    tweakQueries(core);
+                }
+                long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+                // JIT noise as in the tests above; one allocation per call would be over 30 KB.
+                assertTrue(allocated < 2048, "round " + round + ": allocated " + allocated + " bytes");
+                for (String id : new String[] {"scoreboard", "boss_bar", "overlays"}) {
+                    core.activeProfile().module(id).setEnabled(true);
+                }
+                core.applyConfigForTest();
+            }
+        } finally {
+            for (String id : new String[] {"scoreboard", "boss_bar", "overlays"}) {
+                core.activeProfile().module(id).setEnabled(false);
+            }
+            core.applyConfigForTest();
+        }
+    }
+
+    private static int sink;
+
+    private static void tweakQueries(HengstCore core) {
+        sink += LegacyTweaks.scoreboardBackground(core, 1342177280);
+        sink += LegacyTweaks.scoreText(core, "x").length();
+        sink += LegacyTweaks.bossBarHidden(core) ? 1 : 0;
+        sink += LegacyTweaks.drawPumpkin(core) ? 1 : 0;
+        sink += (int) LegacyTweaks.fireTranslateY(core, -0.3f);
     }
 
     /**
