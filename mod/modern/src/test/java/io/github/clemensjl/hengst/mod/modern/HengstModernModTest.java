@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.minecraft.client.KeyMapping;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -397,6 +398,141 @@ class HengstModernModTest {
             core.activeProfile().module("potion_effects").setEnabled(false);
             core.applyConfigForTest();
         }
+    }
+
+    @Test
+    void replaced_elements_delegate_to_vanilla_when_off(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        int[] calls = new int[1];
+        HudElement vanilla = (graphics, delta) -> calls[0]++;
+        HengstModernMod.ENABLED = true;
+        // Off: the game's element runs as it is (no graphics needed, nothing is transformed).
+        ModernTweaks.drawScoreboard(core, vanilla, null, null);
+        ModernTweaks.drawBossBar(core, vanilla, null, null);
+        assertEquals(2, calls[0], "both tweaks off");
+        ModernTweaks.drawScoreboard(null, vanilla, null, null);
+        ModernTweaks.drawBossBar(null, vanilla, null, null);
+        assertEquals(4, calls[0], "no core");
+        try {
+            enable(core, "scoreboard");
+            enable(core, "boss_bar");
+            HengstModernMod.ENABLED = false;
+            ModernTweaks.drawScoreboard(core, vanilla, null, null);
+            ModernTweaks.drawBossBar(core, vanilla, null, null);
+            assertEquals(6, calls[0], "mod inactive");
+            HengstModernMod.ENABLED = true;
+            core.activeProfile().module("boss_bar").setOption("hidden", true);
+            core.applyConfigForTest();
+            ModernTweaks.drawBossBar(core, vanilla, null, null);
+            assertEquals(6, calls[0], "hidden boss bar: the game's element is skipped");
+        } finally {
+            disable(core, "scoreboard");
+            disable(core, "boss_bar");
+        }
+        ModernTweaks.drawBossBar(core, vanilla, null, null);
+        assertEquals(7, calls[0], "switched off again");
+    }
+
+    @Test
+    void tweak_hooks_answer_with_the_game_when_off(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        for (boolean enabled : new boolean[] {true, false}) {
+            HengstModernMod.ENABLED = enabled;
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                assertEquals(0x4C000000, ModernTweaks.scoreboardBackground(c, 0x4C000000));
+                assertTrue(ModernTweaks.drawScoreText(c));
+                assertTrue(ModernTweaks.drawCameraOverlay(c, ModernTweaks.PUMPKIN_OVERLAY));
+                assertTrue(ModernTweaks.drawFire(c));
+                assertEquals(0f, ModernTweaks.fireOffset(c));
+                assertEquals(0f, ModernTweaks.shieldOffset(c, null));
+                assertEquals(13, ModernTweaks.pingColumn(c, 13));
+                assertFalse(ModernTweaks.drawPingNumber(c, null, 80, 0, 0, 42), "ping icon drawn");
+                assertTrue(ModernTweaks.drawVanillaCrosshair(c, null, ModernTweaks.CROSSHAIR_SPRITE));
+                assertDoesNotThrow(() -> ModernTweaks.saturation(c, null));
+            }
+        }
+    }
+
+    @Test
+    void active_tweaks_answer_from_their_options(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        try {
+            enable(core, "scoreboard");
+            core.activeProfile().module("scoreboard").setOption("background", 60);
+            core.activeProfile().module("scoreboard").setOption("hide_numbers", true);
+            enable(core, "overlays");
+            core.applyConfigForTest();
+            assertEquals(0x98000000, ModernTweaks.scoreboardBackground(core, 0x4C000000), "alpha doubled");
+            assertFalse(ModernTweaks.drawScoreText(core));
+            assertFalse(ModernTweaks.drawCameraOverlay(core, ModernTweaks.PUMPKIN_OVERLAY), "pumpkin_hidden default on");
+            assertTrue(ModernTweaks.drawCameraOverlay(core,
+                    net.minecraft.resources.Identifier.withDefaultNamespace("textures/misc/powder_snow_outline.png")));
+            assertEquals(0.3f, ModernTweaks.fireOffset(core), 1e-6f);
+            assertTrue(ModernTweaks.drawVanillaCrosshair(core, null,
+                    net.minecraft.resources.Identifier.withDefaultNamespace("hud/crosshair_attack_indicator_full")),
+                    "only the crosshair sprite is the tweak's");
+        } finally {
+            disable(core, "scoreboard");
+            disable(core, "overlays");
+        }
+    }
+
+    @Test
+    void tweak_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        try {
+            for (int round = 0; round < 2; round++) {                // off, then on
+                for (int i = 0; i < 2000; i++) {
+                    tweakQueries(core);                                // warm up
+                }
+                com.sun.management.ThreadMXBean mx =
+                        (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+                long before = mx.getCurrentThreadAllocatedBytes();
+                for (int i = 0; i < 2000; i++) {
+                    tweakQueries(core);
+                }
+                long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+                // JIT noise as in the tests above; one allocation per call would be over 30 KB.
+                assertTrue(allocated < 2048, "round " + round + ": allocated " + allocated + " bytes");
+                enable(core, "scoreboard");
+                enable(core, "overlays");
+            }
+        } finally {
+            disable(core, "scoreboard");
+            disable(core, "overlays");
+        }
+    }
+
+    private static int sink;
+
+    private static void tweakQueries(HengstCore core) {
+        sink += ModernTweaks.scoreboardBackground(core, 0x4C000000);
+        sink += ModernTweaks.drawScoreText(core) ? 1 : 0;
+        sink += ModernTweaks.drawCameraOverlay(core, ModernTweaks.PUMPKIN_OVERLAY) ? 1 : 0;
+        sink += (int) ModernTweaks.fireOffset(core);
+    }
+
+    @Test
+    void mixins_declare_require_one() throws Exception {
+        assertEquals(Arrays.asList("GameRendererMixin", "GuiTweaksMixin", "ItemInHandRendererMixin",
+                "MouseHandlerMixin", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin"), MixinConfig.clientMixins());
+        MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.modern.mixin");
+    }
+
+    private static void enable(HengstCore core, String id) {
+        core.activeProfile().module(id).setEnabled(true);
+        core.applyConfigForTest();
+    }
+
+    private static void disable(HengstCore core, String id) {
+        core.activeProfile().module(id).setEnabled(false);
+        core.applyConfigForTest();
     }
 
     /**

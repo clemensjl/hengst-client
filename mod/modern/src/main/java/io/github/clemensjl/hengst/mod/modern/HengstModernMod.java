@@ -53,8 +53,10 @@ public final class HengstModernMod implements ClientModInitializer {
     static final int SITE_FRAME = 3;
     static final int SITE_MOUSE = 4;
     static final int SITE_EFFECTS = 5;
+    static final int SITE_TWEAKS = 6;
     static final AdapterGuard GUARD = new AdapterGuard(
-            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button", "vanilla effects"},
+            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button", "vanilla effects",
+                "vanilla tweaks"},
             new AdapterGuard.Log() {
                 @Override
                 public void info(String message) {
@@ -102,6 +104,8 @@ public final class HengstModernMod implements ClientModInitializer {
                 }
             });
             *///?}
+            // M2: scoreboard and boss bar wrapped in a transform, the saturation after the food bar (ModernTweaks).
+            ModernTweaks.register();
             ClientTickEvents.END_CLIENT_TICK.register(HengstModernMod::onEndTick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });

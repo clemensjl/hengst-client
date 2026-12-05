@@ -4,7 +4,11 @@
   "compatibilityLevel": "JAVA_${java_release}",
   "client": [
     "GameRendererMixin",
-    "MouseHandlerMixin"
+    "GuiTweaksMixin",
+    "ItemInHandRendererMixin",
+    "MouseHandlerMixin",
+    "PlayerTabOverlayMixin",
+    "ScreenEffectRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

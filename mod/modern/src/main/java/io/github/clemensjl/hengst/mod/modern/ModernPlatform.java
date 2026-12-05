@@ -23,6 +23,8 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.language.LanguageManager;
 import net.minecraft.server.packs.repository.Pack;
 import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -278,6 +280,42 @@ public final class ModernPlatform implements Platform {
             // The same query vanilla's debug screen uses: the server's gamerule (sent to the player) or the option.
             Minecraft mc = Minecraft.getInstance();
             return mc.player != null && mc.showOnlyReducedInfo();
+        }
+
+        /** {@code FoodData.getSaturationLevel()} of the local player (a field read); 0 without a player. */
+        @Override
+        public float saturation() {
+            LocalPlayer p = Minecraft.getInstance().player;
+            return p == null ? 0f : p.getFoodData().getSaturationLevel();
+        }
+
+        /**
+         * The hunger bar's value, -1 where the game draws no hunger bar: its HUD draws the player's health and food only
+         * while {@code gameMode.canHurtPlayer()} (survival and adventure) and the camera is the player itself.
+         */
+        @Override
+        public int foodLevel() {
+            Minecraft mc = Minecraft.getInstance();
+            LocalPlayer p = mc.player;
+            if (p == null || mc.gameMode == null || !mc.gameMode.canHurtPlayer() || mc.getCameraEntity() != p) {
+                return -1;
+            }
+            return p.getFoodData().getFoodLevel();
+        }
+
+        /**
+         * As the HUD decides (1.21.11 {@code Gui.renderPlayerHealth}, 26.3 {@code Hud.extractPlayerHealth}): the food row
+         * is left out when the ridden entity is a living one that shows its health and has at least one heart
+         * ({@code (int) (maxHealth + 0.5) / 2 > 0}). Boats and minecarts do not replace it.
+         */
+        @Override
+        public boolean vehicleHealthShown() {
+            LocalPlayer p = Minecraft.getInstance().player;
+            Entity vehicle = p == null ? null : p.getVehicle();
+            if (!(vehicle instanceof LivingEntity) || !vehicle.showVehicleHealth()) {
+                return false;
+            }
+            return (int) (((LivingEntity) vehicle).getMaxHealth() + 0.5f) / 2 > 0;
         }
     }
 

@@ -66,6 +66,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.KeyMapping;
@@ -346,6 +347,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         keyRegistration(ctx, core);
         infoModules(ctx, core);
         itemModules(ctx, world, core);
+        vanillaTweaks(ctx, world, core);
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
@@ -1958,6 +1960,261 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         }
         selectTestPack(ctx, on);
         ctx.runOnClient(HengstClientGameTest::clearChat);
+    }
+
+    /**
+     * M2-4: the six vanilla tweaks (17 scoreboard, 18 boss bar, 19 tab ping, 20 saturation, 26 crosshair, 38 overlays).
+     * Every baseline is a screenshot of the same view before the game element was added, so the mod's HUD modules
+     * are in both. Each tweak is switched off again at the end of its step.
+     */
+    private static void vanillaTweaks(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        int[] gui = ctx.computeOnClient(mc -> new int[] {mc.getWindow().getGuiScaledWidth(),
+            mc.getWindow().getGuiScaledHeight()});
+        guiWidth = gui[0];
+        int w = gui[0];
+        int h = gui[1];
+        String mode = ctx.computeOnClient(mc -> mc.gameMode.getPlayerMode().getName());
+        command(world, "time set noon");
+        command(world, "weather clear");
+        face(ctx, 0f);
+
+        // 17 scoreboard: the sidebar's box against a baseline without it, smaller at scale 0.5, lower with offset_y.
+        int[] right = {w * 2 / 3, 0, w, h};
+        BufferedImage noSidebar = shot(ctx, "hengst-m2-scoreboard-none");
+        command(world, "scoreboard objectives add t dummy");
+        command(world, "scoreboard objectives setdisplay sidebar t");
+        command(world, "scoreboard players set a t 42");
+        ctx.waitTicks(2);
+        BufferedImage sidebar = shot(ctx, "hengst-m2-scoreboard-vanilla");
+        int[] vanillaBox = diffBox(sidebar, noSidebar, right, "vanilla sidebar");
+        int[] numbers = {vanillaBox[2] - (vanillaBox[2] - vanillaBox[0]) / 4, vanillaBox[1], vanillaBox[2], vanillaBox[3]};
+        check(redPixelsPx(sidebar, numbers) > 0, "vanilla: red score digits in the number column");
+        setEnabled(ctx, core, "scoreboard", true);
+        ctx.waitTick();
+        int[] same = diffBox(shot(ctx, "hengst-m2-scoreboard-default"), noSidebar, right, "sidebar, tweak defaults");
+        check(Math.abs(same[1] - vanillaBox[1]) <= 2 && Math.abs(same[3] - vanillaBox[3]) <= 2,
+                "default options keep the sidebar in place: " + Arrays.toString(vanillaBox) + " vs " + Arrays.toString(same));
+        setOption(ctx, core, "scoreboard", "scale", 0.5);
+        ctx.waitTick();
+        int[] half = diffBox(shot(ctx, "hengst-m2-scoreboard-half"), noSidebar, right, "sidebar at scale 0.5");
+        check(half[3] - half[1] < (vanillaBox[3] - vanillaBox[1]) * 0.75, "scale 0.5: lower box, "
+                + Arrays.toString(half) + " vs " + Arrays.toString(vanillaBox));
+        setOption(ctx, core, "scoreboard", "scale", 1.0);
+        setOption(ctx, core, "scoreboard", "offset_y", 40);
+        ctx.waitTick();
+        int[] lower = diffBox(shot(ctx, "hengst-m2-scoreboard-lower"), noSidebar, right, "sidebar with offset_y 40");
+        check(lower[1] > vanillaBox[1] + 20, "offset_y 40: box lower, " + Arrays.toString(lower) + " vs "
+                + Arrays.toString(vanillaBox));
+        setOption(ctx, core, "scoreboard", "offset_y", 0);
+        setOption(ctx, core, "scoreboard", "hide_numbers", true);
+        ctx.waitTick();
+        int red =redPixelsPx(shot(ctx, "hengst-m2-scoreboard-numbers"), numbers);
+        check(red == 0, "hide_numbers: no red score pixels in the number column, got " + red);
+        setOption(ctx, core, "scoreboard", "hide_numbers", false);
+        setEnabled(ctx, core, "scoreboard", false);
+        ctx.waitTick();
+        int[] back = diffBox(shot(ctx, "hengst-m2-scoreboard-off"), noSidebar, right, "sidebar, tweak off");
+        check(Arrays.equals(back, vanillaBox), "off: the vanilla sidebar exactly, " + Arrays.toString(back) + " vs "
+                + Arrays.toString(vanillaBox));
+        command(world, "scoreboard objectives remove t");
+        pass("scoreboard: in place by default, smaller at 0.5, lower with offset_y 40, no score digits with"
+                + " hide_numbers, vanilla again when off");
+
+        // 18 boss bar: hidden leaves the bar's region as without a boss bar.
+        int[] top = {w / 2 - 92, 0, w / 2 + 92, 22};
+        BufferedImage noBar = shot(ctx, "hengst-m2-bossbar-none");
+        command(world, "bossbar add hengst:t \"T\"");
+        command(world, "bossbar set hengst:t players @a");
+        ctx.waitTicks(2);
+        checkDiffers(shot(ctx, "hengst-m2-bossbar-vanilla"), noBar, top, "vanilla boss bar drawn");
+        setEnabled(ctx, core, "boss_bar", true);
+        setOption(ctx, core, "boss_bar", "hidden", true);
+        ctx.waitTick();
+        checkSame(shot(ctx, "hengst-m2-bossbar-hidden"), noBar, top, "hidden boss bar");
+        setOption(ctx, core, "boss_bar", "hidden", false);
+        setEnabled(ctx, core, "boss_bar", false);
+        ctx.waitTick();
+        checkDiffers(shot(ctx, "hengst-m2-bossbar-off"), noBar, top, "boss bar back when the tweak is off");
+        command(world, "bossbar remove hengst:t");
+        pass("boss bar: hidden as without one, back when off");
+
+        // 19 tab ping: single player shows no player list; holding Tab must draw and throw nothing.
+        setEnabled(ctx, core, "tab_ping", true);
+        ctx.getInput().holdKeyFor(o -> o.keyPlayerList, 5);
+        ctx.waitTick();
+        check(ctx.computeOnClient(mc -> ModernTweaks.pingColumn(core, 13)) >= 13, "ping column not narrower");
+        setEnabled(ctx, core, "tab_ping", false);
+        pass("tab ping: Tab held in single player without error (the number itself needs a server: not checked here)");
+
+        // 20 saturation: "5.4" in gold right of the hunger bar in survival; in a boat too, on a horse not.
+        command(world, "gamemode survival @p");
+        world.getServer().runOnServer(s -> s.getPlayerList().getPlayers().get(0).getFoodData().setSaturation(5.4f));
+        ctx.waitTicks(3);
+        int[] satRect = {w / 2 + 92, h - 39, w / 2 + 92 + 22, h - 29};
+        BufferedImage noSat = shot(ctx, "hengst-m2-saturation-none");
+        setEnabled(ctx, core, "saturation", true);
+        ctx.waitTicks(2);
+        BufferedImage sat = shot(ctx, "hengst-m2-saturation");
+        int gold = goldPixels(sat, satRect);
+        check(gold >= MIN_TEXT_PIXELS, "gold saturation text right of the hunger bar, pixels " + gold);
+        check(goldPixels(noSat, satRect) == 0, "no gold there before");
+        command(world, "execute at @p run summon minecraft:oak_boat ~ ~ ~");
+        command(world, "ride @p mount @e[type=minecraft:oak_boat,limit=1,sort=nearest]");
+        ctx.waitTicks(3);
+        check(goldPixels(shot(ctx, "hengst-m2-saturation-boat"), satRect) >= MIN_TEXT_PIXELS,
+                "boat: hunger bar and saturation still shown");
+        command(world, "ride @p dismount");
+        command(world, "kill @e[type=minecraft:oak_boat]");
+        command(world, "execute at @p run summon minecraft:horse ~ ~ ~ {NoAI:1b,Tame:1b}");
+        command(world, "ride @p mount @e[type=minecraft:horse,limit=1,sort=nearest]");
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> core.context().platform().game().vehicleHealthShown()), "horse health shown");
+        check(goldPixels(shot(ctx, "hengst-m2-saturation-horse"), satRect) == 0, "horse: no saturation");
+        command(world, "ride @p dismount");
+        command(world, "kill @e[type=minecraft:horse]");
+        command(world, "gamemode creative @p");
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> core.context().platform().game().foodLevel()) == -1, "creative: no hunger bar");
+        check(goldPixels(shot(ctx, "hengst-m2-saturation-creative"), satRect) == 0, "creative: no saturation");
+        setEnabled(ctx, core, "saturation", false);
+        pass("saturation: 5.4 in gold next to the hunger bar, also in a boat, not on a horse or in creative");
+
+        // 26 crosshair: red cross_dot in the middle, nothing in third person.
+        int[] middle = {w / 2 - 8, h / 2 - 8, w / 2 + 8, h / 2 + 8};
+        setEnabled(ctx, core, "crosshair", true);
+        setOption(ctx, core, "crosshair", "shape", "cross_dot");
+        setOption(ctx, core, "crosshair", "colour", "red");
+        ctx.waitTick();
+        BufferedImage cross = shot(ctx, "hengst-m2-crosshair");
+        int redMiddle = redPixels(cross, middle);
+        check(redMiddle >= 6, "red crosshair pixels in the middle: " + redMiddle);
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_BACK));
+        ctx.waitTicks(2);
+        int redF5 = redPixels(shot(ctx, "hengst-m2-crosshair-f5"), middle);
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+        check(redF5 == 0, "third person: no crosshair, red pixels " + redF5);
+        setOption(ctx, core, "crosshair", "shape", "cross");
+        setOption(ctx, core, "crosshair", "colour", "white");
+        setEnabled(ctx, core, "crosshair", false);
+        ctx.waitTick();
+        check(redPixels(shot(ctx, "hengst-m2-crosshair-off"), middle) == 0, "off: vanilla crosshair, no red");
+        pass("crosshair: red cross_dot (" + redMiddle + " px), none in third person, vanilla when off");
+
+        // 38 overlays: fire with fire resistance, pumpkin, shield.
+        int[] lowerHalf = {0, h / 2, w, h - 40};
+        command(world, "effect give @p minecraft:fire_resistance infinite");
+        ctx.waitTicks(2);
+        BufferedImage noFire = shot(ctx, "hengst-m2-fire-none");
+        setEnabled(ctx, core, "overlays", true);
+        setOption(ctx, core, "overlays", "fire_offset", 0.0);
+        command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
+        waitUntil(ctx, mc -> mc.player.isOnFire(), 3_000, "player burning");
+        int fireTop = diffBox(shot(ctx, "hengst-m2-fire"), noFire, lowerHalf, "fire overlay")[1];
+        setOption(ctx, core, "overlays", "fire_offset", 0.5);
+        ctx.waitTick();
+        int fireTopLow = diffBox(shot(ctx, "hengst-m2-fire-low"), noFire, lowerHalf, "lowered fire overlay")[1];
+        check(fireTopLow > fireTop, "fire_offset 0.5 lowers the fire: top " + fireTopLow + " vs " + fireTop);
+        setOption(ctx, core, "overlays", "fire_hidden", true);
+        ctx.waitTick();
+        check(ctx.computeOnClient(mc -> mc.player.isOnFire()), "still burning for the hidden check");
+        checkSame(shot(ctx, "hengst-m2-fire-hidden"), noFire, lowerHalf, "fire hidden with fire resistance");
+        setOption(ctx, core, "overlays", "fire_hidden", false);
+        setOption(ctx, core, "overlays", "fire_offset", 0.3);
+        command(world, "execute at @p run setblock ~ ~ ~ minecraft:air");
+        command(world, "effect clear @p");
+        waitUntil(ctx, mc -> !mc.player.isOnFire(), 10_000, "fire out");
+
+        int[] edge = {0, h / 4, w / 10, h * 3 / 4};
+        BufferedImage noPumpkin = shot(ctx, "hengst-m2-pumpkin-none");
+        command(world, "item replace entity @p armor.head with minecraft:carved_pumpkin");
+        ctx.waitTicks(2);
+        checkSame(shot(ctx, "hengst-m2-pumpkin-hidden"), noPumpkin, edge, "pumpkin_hidden (default): no blur");
+        setOption(ctx, core, "overlays", "pumpkin_hidden", false);
+        ctx.waitTick();
+        checkDiffers(shot(ctx, "hengst-m2-pumpkin"), noPumpkin, edge, "pumpkin blur with pumpkin_hidden off");
+        setOption(ctx, core, "overlays", "pumpkin_hidden", true);
+        command(world, "item replace entity @p armor.head with minecraft:air");
+
+        int[] leftLow = {0, h / 3, w / 2, h - 24};
+        BufferedImage noShield = shot(ctx, "hengst-m2-shield-none");
+        setOption(ctx, core, "overlays", "shield_offset", 0.0);
+        command(world, "item replace entity @p weapon.offhand with minecraft:shield");
+        ctx.waitTicks(2);
+        int[] shield = diffBox(shot(ctx, "hengst-m2-shield"), noShield, leftLow, "shield");
+        setOption(ctx, core, "overlays", "shield_offset", 0.3);
+        ctx.waitTick();
+        int[] shieldLow = diffBox(shot(ctx, "hengst-m2-shield-low"), noShield, leftLow, "lowered shield");
+        check(shieldLow[1] > shield[1], "shield_offset 0.3 lowers the shield: " + Arrays.toString(shieldLow) + " vs "
+                + Arrays.toString(shield));
+        setOption(ctx, core, "overlays", "shield_offset", 0.1);
+        command(world, "item replace entity @p weapon.offhand with minecraft:air");
+        setEnabled(ctx, core, "overlays", false);
+        command(world, "gamemode " + mode + " @p");
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+        pass("overlays: fire lower with fire_offset and gone with fire_hidden, pumpkin blur only with pumpkin_hidden"
+                + " off, shield lower with shield_offset");
+    }
+
+    /**
+     * Image-pixel box {x1, y1, x2, y2} of the pixels inside the GUI rectangle that differ from the baseline; at least
+     * 20 such pixels, else the check fails.
+     */
+    private static int[] diffBox(BufferedImage img, BufferedImage base, int[] r, String what) {
+        int[] p = pixels(img, r);
+        int[] box = {Integer.MAX_VALUE, Integer.MAX_VALUE, -1, -1};
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                    box[0] = Math.min(box[0], x);
+                    box[1] = Math.min(box[1], y);
+                    box[2] = Math.max(box[2], x + 1);
+                    box[3] = Math.max(box[3], y + 1);
+                }
+            }
+        }
+        check(n >= 20, what + ": differs from the baseline, pixels " + n);
+        return box;
+    }
+
+    /** Red pixels (the score colour, 0xFF5555, and the crosshair's red) inside a GUI rectangle. */
+    private static int redPixels(BufferedImage img, int[] r) {
+        return redPixelsPx(img, pixels(img, r));
+    }
+
+    /** Like {@link #redPixels} for an image-pixel box. */
+    private static int redPixelsPx(BufferedImage img, int[] p) {
+        int n = 0;
+        for (int y = Math.max(0, p[1]); y < Math.min(img.getHeight(), p[3]); y++) {
+            for (int x = Math.max(0, p[0]); x < Math.min(img.getWidth(), p[2]); x++) {
+                int c = img.getRGB(x, y);
+                if (((c >> 16) & 255) >= 200 && ((c >> 8) & 255) < 110 && (c & 255) < 110) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** The game's gold (0xFFAA00): high red, middle green, little blue. */
+    private static int goldPixels(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int green = (c >> 8) & 255;
+                if (((c >> 16) & 255) >= 200 && green >= 130 && green <= 200 && (c & 255) < 70) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     private static void setBackground(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
