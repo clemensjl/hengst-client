@@ -1,8 +1,8 @@
 {
  "format": 1,
  "inputs": {
-  "cargoLock": "8ed6267045163df608fade54b5be4043ff845d19201e28fd3952481043c8e922",
-  "pnpmLock": "1fb525d7fcda8e4998881bd1bf545f3c9bef6c964fdf140b411161064632684a",
+  "cargoLock": "ca98695dccc7d291451e9f83cd110d4e07dcb0181f8cdf55e3e3f1f4d0f574a9",
+  "pnpmLock": "528d40c7971b34b7980f7f05674fa32ebc907e97d718543f690f4b72a0869b15",
   "aboutToml": "5c804541bd7b591500b8f651103af99041bd1865064785c9f099be60b66b9573",
   "generator": "10285b6244a6b1c6dab893adfb142551a461f74ee3fb8379e8362cc628f7428f"
  },
@@ -202,7 +202,7 @@
   },
   {
    "name": "cookie",
-   "version": "0.18.2",
+   "version": "0.18.3",
    "license": "MIT OR Apache-2.0",
    "texts": [
     13
