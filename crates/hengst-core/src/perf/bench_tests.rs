@@ -799,6 +799,71 @@ async fn bench_with_mod_jar_switches_the_shipped_jar_off() {
 }
 
 #[tokio::test]
+async fn a_jar_bench_did_not_place_is_never_removed_or_overwritten() {
+    let (dir, paths) = data();
+    let server = MockServer::start().await;
+    let m = release(&server).await;
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    shipped(&paths, &b.id, &m, &server).await.unwrap();
+    let mods = b.dir.join("mods");
+    let off = mods.join(format!("{SHIPPED_JAR}.disabled"));
+    // A local build under the shipped jar's name: the shipped one is switched off, the copy takes
+    // the name, and a run without --mod-jar takes the copy out and switches the shipped one on.
+    let local = jar(dir.path(), SHIPPED_JAR);
+    copy_mod_jar(&paths, &b.id, &local).unwrap();
+    assert_eq!(
+        std::fs::read(mods.join(SHIPPED_JAR)).unwrap(),
+        b"PK companion"
+    );
+    assert_eq!(std::fs::read(&off).unwrap(), b"PK hengst 0.9.0");
+    shipped(&paths, &b.id, &m, &server).await.unwrap();
+    assert_eq!(
+        std::fs::read(mods.join(SHIPPED_JAR)).unwrap(),
+        b"PK hengst 0.9.0"
+    );
+    assert!(!off.exists());
+
+    // The copy is replaced by someone else's file: it is no longer the one bench put there.
+    copy_mod_jar(&paths, &b.id, &local).unwrap();
+    std::fs::write(mods.join(SHIPPED_JAR), b"PK the user's own").unwrap();
+    // Neither deleted nor overwritten: switching the shipped jar on fails loudly.
+    let r = shipped(&paths, &b.id, &m, &server).await;
+    assert!(
+        matches!(&r, Err(Error::ContentFileExists { file }) if file == SHIPPED_JAR),
+        "{r:?}"
+    );
+    assert_eq!(
+        std::fs::read(mods.join(SHIPPED_JAR)).unwrap(),
+        b"PK the user's own"
+    );
+    assert_eq!(std::fs::read(&off).unwrap(), b"PK hengst 0.9.0");
+    // A --mod-jar run does not overwrite it either.
+    assert!(copy_mod_jar(&paths, &b.id, &local).is_err());
+    assert_eq!(
+        std::fs::read(mods.join(SHIPPED_JAR)).unwrap(),
+        b"PK the user's own"
+    );
+    assert_eq!(jar_requests(&server).await, 1);
+}
+
+#[test]
+fn a_changed_earlier_local_jar_blocks_the_next_one() {
+    let (dir, paths) = data();
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    let mods = b.dir.join("mods");
+    copy_mod_jar(&paths, &b.id, &jar(dir.path(), "hengst-0.3.0+1.21.11.jar")).unwrap();
+    std::fs::write(mods.join("hengst-0.3.0+1.21.11.jar"), b"PK the user's own").unwrap();
+    // The earlier jar is not bench's any more: it stays, and the new one is not written.
+    let r = copy_mod_jar(&paths, &b.id, &jar(dir.path(), "hengst-0.4.0+1.21.11.jar"));
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(
+        std::fs::read(mods.join("hengst-0.3.0+1.21.11.jar")).unwrap(),
+        b"PK the user's own"
+    );
+    assert!(!mods.join("hengst-0.4.0+1.21.11.jar").exists());
+}
+
+#[tokio::test]
 async fn bench_without_manifest_entry_asks_for_mod_jar() {
     let (_dir, paths) = data();
     let server = MockServer::start().await;

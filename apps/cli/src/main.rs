@@ -635,7 +635,10 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
         Cmd::Companion {
             action: CompanionCmd::Remove { instance },
         } => {
-            hengst_core::companion::remove(&paths, &instance, &delete_companion_jar)?;
+            let known = shipped_jar_hashes(&paths, &instance)?;
+            hengst_core::companion::remove(&paths, &instance, &|p| {
+                delete_companion_jar(p, &known)
+            })?;
             println!(
                 "{}",
                 printable(&format!("Removed the Hengst mod from {instance}"))
@@ -734,13 +737,43 @@ fn companion_status_line(status: &hengst_core::companion::Status) -> String {
     }
 }
 
+/// The SHA-512 of every Hengst mod jar the launcher may have put into instance `id`: the hashes of
+/// this build's manifest and those the instance's book records for the companion entry. Read
+/// before an install or removal changes the book.
+fn shipped_jar_hashes(paths: &Paths, id: &str) -> hengst_core::Result<Vec<String>> {
+    use hengst_core::companion::{Manifest, PROJECT_ID};
+    use hengst_core::content::Provider;
+    let mut known: Vec<String> = Manifest::shipped()?
+        .entries()
+        .iter()
+        .map(|e| e.sha512.clone())
+        .collect();
+    for item in hengst_core::content::book::list(paths, id)? {
+        if let Some(e) = item
+            .entry
+            .filter(|e| e.provider == Provider::Companion && e.project_id == PROJECT_ID)
+        {
+            known.extend(e.sha512);
+        }
+    }
+    Ok(known)
+}
+
 /// The command line has no Recycle Bin: an older Hengst mod jar that is replaced or removed is
-/// deleted (it can be installed again from the manifest at any time). Any other file is refused.
-fn delete_companion_jar(path: &std::path::Path) -> hengst_core::Result<()> {
+/// deleted (it can be installed again from the manifest at any time). Only a jar the launcher
+/// shipped (its SHA-512 is in `known`, from `shipped_jar_hashes`); any other file is refused.
+fn delete_companion_jar(path: &std::path::Path, known: &[String]) -> hengst_core::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     if !name.to_ascii_lowercase().starts_with("hengst-mod-") {
         return Err(hengst_core::Error::Io(std::io::Error::other(format!(
             "{name} would be replaced; the command line only replaces the Hengst mod"
+        ))));
+    }
+    let sha = hengst_core::download::sha512_hex(&std::fs::read(path)?);
+    if !known.contains(&sha) {
+        return Err(hengst_core::Error::Io(std::io::Error::other(format!(
+            "{name} is not a Hengst mod jar this launcher installed (its SHA-512 matches no record), \
+             so it was not deleted; delete it by hand if it should go"
         ))));
     }
     std::fs::remove_file(path)?;
@@ -797,11 +830,12 @@ async fn companion_add(paths: &Paths, id: &str, yes: bool) -> anyhow::Result<()>
             eprintln!("{}", printable(&line));
         }
     });
+    let known = shipped_jar_hashes(paths, id)?;
     companion::install(
         paths,
         &plan,
         &http_client(),
-        &delete_companion_jar,
+        &|p| delete_companion_jar(p, &known),
         sink,
         &CancelFlag::new(),
         unix_now(),
@@ -936,12 +970,13 @@ async fn bench_cmd(
         let sha = match jar {
             Some(jar) => bench::copy_mod_jar(paths, &inst.id, jar)?,
             None => {
+                let known = shipped_jar_hashes(paths, &inst.id)?;
                 bench::install_shipped_jar(
                     paths,
                     &inst.id,
                     &modrinth,
                     &http_client(),
-                    &delete_companion_jar,
+                    &|p| delete_companion_jar(p, &known),
                     sink.clone(),
                     &cancel,
                     unix_now(),
@@ -1539,15 +1574,91 @@ mod tests {
     fn the_command_line_deletes_only_companion_jars() {
         let dir = std::env::temp_dir().join(format!("hengst-cli-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let known = vec![hengst_core::download::sha512_hex(b"PK")];
         let other = dir.join("sodium.jar");
         std::fs::write(&other, b"PK").unwrap();
-        assert!(delete_companion_jar(&other).is_err());
+        assert!(delete_companion_jar(&other, &known).is_err());
         assert!(other.exists());
+        // A Hengst mod jar whose hash is no shipped one stays.
+        let own = dir.join("hengst-mod-0.0.7+1.21.11.jar");
+        std::fs::write(&own, b"PK my own build").unwrap();
+        let err = delete_companion_jar(&own, &known).unwrap_err().to_string();
+        assert!(err.contains("delete it by hand"), "{err}");
+        assert!(own.exists());
         let ours = dir.join("hengst-mod-0.8.0+1.21.11.jar");
         std::fs::write(&ours, b"PK").unwrap();
-        delete_companion_jar(&ours).unwrap();
+        delete_companion_jar(&ours, &known).unwrap();
         assert!(!ours.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An instance with a forged companion book entry for the user's own `hengst-mod-*` jar.
+    fn instance_with_forged_entry(name: &str, recorded_sha512: &str) -> (PathBuf, Paths, String) {
+        use hengst_core::content::book::{BookEntry, BOOK_FILE};
+        use hengst_core::content::Provider;
+        use hengst_core::instances::{create, InstanceLoader, NewInstance};
+        let root = std::env::temp_dir().join(format!("hengst-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::new(root.join("root"));
+        std::fs::create_dir_all(paths.root()).unwrap();
+        let new = NewInstance {
+            name: "Forged".into(),
+            game: "1.21.11".into(),
+            loader: Some(InstanceLoader {
+                kind: LoaderKind::Fabric,
+                version: None,
+            }),
+        };
+        let id = create(&paths, &new, 0).unwrap().id;
+        let dir = paths.instance(&id);
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let file = "hengst-mod-0.0.7+1.21.11.jar";
+        std::fs::write(dir.join("mods").join(file), b"PK my own build").unwrap();
+        let entry = BookEntry {
+            provider: Provider::Companion,
+            project_id: hengst_core::companion::PROJECT_ID.into(),
+            version_id: "0.0.7".into(),
+            title: "Hengst".into(),
+            file_name: file.into(),
+            sha1: None,
+            sha512: Some(recorded_sha512.into()),
+            enabled: true,
+            explicit: true,
+            installed_at: 1,
+            requires: vec![],
+            published: None,
+        };
+        let book = serde_json::json!({ "format": 1, "entries": [entry] });
+        std::fs::write(dir.join(BOOK_FILE), book.to_string()).unwrap();
+        (root, paths, id)
+    }
+
+    #[test]
+    fn companion_remove_keeps_a_jar_the_launcher_did_not_ship() {
+        let (root, paths, id) = instance_with_forged_entry("forged", &"a".repeat(128));
+        let own = paths
+            .instance(&id)
+            .join("mods")
+            .join("hengst-mod-0.0.7+1.21.11.jar");
+        let known = shipped_jar_hashes(&paths, &id).unwrap();
+        let err = hengst_core::companion::remove(&paths, &id, &|p| delete_companion_jar(p, &known))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("delete it by hand"), "{err}");
+        assert_eq!(std::fs::read(&own).unwrap(), b"PK my own build");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        // The file the book recorded (same SHA-512) is the launcher's: it goes.
+        let recorded = hengst_core::download::sha512_hex(b"PK my own build");
+        let (root, paths, id) = instance_with_forged_entry("recorded", &recorded);
+        let known = shipped_jar_hashes(&paths, &id).unwrap();
+        hengst_core::companion::remove(&paths, &id, &|p| delete_companion_jar(p, &known)).unwrap();
+        assert!(!paths
+            .instance(&id)
+            .join("mods")
+            .join("hengst-mod-0.0.7+1.21.11.jar")
+            .exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A temp folder with a small stand-in jar per supported game, named for `version`.

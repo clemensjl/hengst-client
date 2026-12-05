@@ -12,8 +12,8 @@
 //!   shipped one is switched off (`set_enabled`), never deleted.
 //! - The companion jar is a plain local file whose name ends in `+<game>.jar`; it is copied into
 //!   `mods/` (`write_atomic_sync`: a unique temp file created new, then a rename), never linked. A file of that name is replaced only
-//!   when this module put it there (`modJar` in the marker); a different jar it put there before is
-//!   removed, nothing else.
+//!   when this module put it there (`modJar` and `modJarSha512` in the marker, the file unchanged);
+//!   a different jar it put there before is removed under the same condition, nothing else.
 //! - The system property names only a path inside the instance folder (`bench_property`).
 //! - The result file is untrusted input: read with a size limit, parsed strictly (no unknown
 //!   fields, known problem codes, finite numbers in range), else `BenchInvalid`.
@@ -556,13 +556,18 @@ pub(crate) async fn install_shipped_jar_from(
         .map(|l| l.kind)
         .ok_or_else(|| bad(format!("{id} has no loader")))?;
     let sha = shipped_jar_entry(manifest, &game, loader)?.sha512.clone();
-    // The local build of an earlier `--mod-jar` run: two companion mods must never load.
+    // The local build of an earlier `--mod-jar` run: two companion mods must never load. Only the
+    // file this module placed goes; a changed one stays and the run fails (`ContentFileExists`).
     if let Some(old) = inst.config.extra[MARKER]["modJar"].as_str() {
         if jar_name(Path::new(old), &game).is_ok() {
             if let Some(mods) = mods_dir(&inst.dir)? {
                 let file = mods.join(old);
-                if plain_file(&file) {
+                if placed_by_bench(&inst, &file) {
                     std::fs::remove_file(file)?;
+                } else if std::fs::symlink_metadata(&file).is_ok() {
+                    return Err(Error::ContentFileExists {
+                        file: old.to_string(),
+                    });
                 }
             }
         }
@@ -593,6 +598,16 @@ pub(crate) async fn install_shipped_jar_from(
     }
 }
 
+/// Whether `file` is the jar `copy_mod_jar` put into this benchmark instance: a plain file whose
+/// SHA-512 is the one the marker recorded (`modJarSha512`). Without a record, never.
+fn placed_by_bench(inst: &Instance, file: &Path) -> bool {
+    let Some(recorded) = inst.config.extra[MARKER]["modJarSha512"].as_str() else {
+        return false;
+    };
+    plain_file(file)
+        && std::fs::read(file).is_ok_and(|b| crate::download::sha512_hex(&b) == recorded)
+}
+
 /// Copies the companion jar into the benchmark instance's `mods/`. A shipped companion jar there
 /// is switched off first (`set_enabled`, undone by `install_shipped_jar`), never deleted. Returns
 /// the copied jar's SHA-512 (hex).
@@ -607,6 +622,22 @@ pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
             "the companion jar must be a plain file on a local drive",
         ));
     }
+    let ours = inst.config.extra[MARKER]["modJar"]
+        .as_str()
+        .map(str::to_string);
+    // The jar this module put there before, under another name, goes below (two companion mods
+    // would clash), but only if it is still the file it placed.
+    let old = ours
+        .clone()
+        .filter(|o| *o != name && jar_name(Path::new(o), &inst.config.game).is_ok());
+    if let (Some(old), Some(mods)) = (&old, mods_dir(&inst.dir)?) {
+        let file = mods.join(old);
+        if std::fs::symlink_metadata(&file).is_ok() && !placed_by_bench(&inst, &file) {
+            return Err(bad(format!(
+                "mods/{old} changed after hengst bench put it there; remove it by hand"
+            )));
+        }
+    }
     if let Some((file, true, _)) = shipped_jar_item(paths, id)? {
         crate::content::install::set_enabled(paths, id, &file, false)?;
     }
@@ -618,36 +649,37 @@ pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
             inst.dir.join("mods")
         }
     };
-    let ours = inst.config.extra[MARKER]["modJar"]
-        .as_str()
-        .map(str::to_string);
     let target = mods.join(&name);
-    if std::fs::symlink_metadata(&target).is_ok() && ours.as_deref() != Some(name.as_str()) {
+    if std::fs::symlink_metadata(&target).is_ok()
+        && !(ours.as_deref() == Some(name.as_str()) && placed_by_bench(&inst, &target))
+    {
         return Err(bad(format!(
             "mods/{name} exists and was not put there by hengst bench"
         )));
     }
+    let sha: String = Sha512::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     // A unique temp name created new (never through something placed there), then a rename.
     write_atomic_sync(&target, &bytes, Replace::Always)?;
     instances::update(paths, id, |c| {
         c.extra.insert(
             MARKER.into(),
-            serde_json::json!({ "profile": c.extra[MARKER]["profile"].clone(), "modJar": name }),
+            serde_json::json!({
+                "profile": c.extra[MARKER]["profile"].clone(),
+                "modJar": name,
+                "modJarSha512": sha,
+            }),
         );
     })?;
-    // The jar this module put there before, under another name: two companion mods would clash.
-    if let Some(old) =
-        ours.filter(|o| *o != name && jar_name(Path::new(o), &inst.config.game).is_ok())
-    {
+    if let Some(old) = old {
         let old = mods.join(old);
-        if plain_file(&old) {
+        if placed_by_bench(&inst, &old) {
             std::fs::remove_file(old)?;
         }
     }
-    Ok(Sha512::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(sha)
 }
 
 /// The options a comparable measurement needs. Keys as 1.21.11 and 26.3 write them into
