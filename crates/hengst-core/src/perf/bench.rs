@@ -7,6 +7,9 @@
 //! - Files are written only into benchmark instances: instances with the marker `bench` in
 //!   `instance.json` (`is_bench`), made by `find_or_create`. Every writing function loads the
 //!   instance and refuses one without the marker, whatever its id or name.
+//! - Without a local jar, the shipped companion jar comes only through `companion::plan` and
+//!   `companion::install` (the address and hash of the built-in manifest); with a local jar, a
+//!   shipped one is switched off (`set_enabled`), never deleted.
 //! - The companion jar is a plain local file whose name ends in `+<game>.jar`; it is copied into
 //!   `mods/` (`write_atomic_sync`: a unique temp file created new, then a rename), never linked. A file of that name is replaced only
 //!   when this module put it there (`modJar` in the marker); a different jar it put there before is
@@ -19,7 +22,9 @@
 //! - During a run the launcher only reads which process owns the foreground window
 //!   (`perf::foreground`); it never moves a window.
 
+use crate::companion::{self, Manifest};
 use crate::content::book::{mods_dir, plain_file};
+use crate::content::modrinth::Modrinth;
 use crate::error::{Error, Result};
 use crate::instances::{self, Instance, InstanceLoader, Listed, NewInstance};
 use crate::launch::Prepared;
@@ -27,6 +32,8 @@ use crate::loaders::LoaderKind;
 use crate::paths::{join_relative, write_atomic_sync, Paths, Replace};
 use crate::perf::foreground::{self, ForegroundProbe};
 use crate::perf::profiles::ProfileId;
+use crate::process::CancelFlag;
+use crate::progress::ProgressSink;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
@@ -466,7 +473,128 @@ fn jar_name(jar: &Path, game: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
-/// Copies the companion jar into the benchmark instance's `mods/`. Returns its SHA-512 (hex).
+/// The shipped companion jar's book entry in instance `id`: its (enabled) file name, whether it is
+/// switched on, and its SHA-512 if the book has one.
+fn shipped_jar_item(paths: &Paths, id: &str) -> Result<Option<(String, bool, Option<String>)>> {
+    Ok(crate::content::book::list(paths, id)?
+        .into_iter()
+        .find(|i| {
+            !i.missing
+                && i.entry.as_ref().is_some_and(|e| {
+                    e.same_project(crate::content::Provider::Companion, companion::PROJECT_ID)
+                })
+        })
+        .map(|i| {
+            let sha = i.entry.and_then(|e| e.sha512);
+            (i.file_name, i.enabled, sha)
+        }))
+}
+
+/// The manifest's jar for `game` and `loader`; without one the error asks for `--mod-jar`.
+pub fn shipped_jar_entry<'m>(
+    manifest: &'m Manifest,
+    game: &str,
+    loader: LoaderKind,
+) -> Result<&'m companion::Entry> {
+    manifest.entry(game, loader).ok_or_else(|| {
+        bad(format!(
+            "this build ships no companion jar for {loader} on {game}; pass --mod-jar with a locally built one"
+        ))
+    })
+}
+
+/// Puts the shipped companion jar into benchmark instance `id` (never another instance): drops
+/// the local build an earlier `--mod-jar` run copied there, then installs the jar of `manifest`
+/// through `companion::plan` and `companion::install` (staging, hash check, run lock), or switches
+/// an installed one on again. An older companion jar goes to `trash`. Returns the jar's SHA-512.
+#[allow(clippy::too_many_arguments)]
+pub async fn install_shipped_jar(
+    paths: &Paths,
+    id: &str,
+    manifest: &Manifest,
+    modrinth: &Modrinth,
+    client: &reqwest::Client,
+    trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+    progress: ProgressSink,
+    cancel: &CancelFlag,
+    now: u64,
+) -> Result<String> {
+    install_shipped_jar_from(
+        paths,
+        id,
+        manifest,
+        modrinth,
+        client,
+        trash,
+        progress,
+        cancel,
+        now,
+        companion::URL_PREFIX,
+    )
+    .await
+}
+
+/// `install_shipped_jar` downloading from `prefix` (tests: their mock).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn install_shipped_jar_from(
+    paths: &Paths,
+    id: &str,
+    manifest: &Manifest,
+    modrinth: &Modrinth,
+    client: &reqwest::Client,
+    trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+    progress: ProgressSink,
+    cancel: &CancelFlag,
+    now: u64,
+    prefix: &str,
+) -> Result<String> {
+    let inst = bench_instance(paths, id)?;
+    let game = inst.config.game.clone();
+    let loader = inst
+        .config
+        .loader
+        .as_ref()
+        .map(|l| l.kind)
+        .ok_or_else(|| bad(format!("{id} has no loader")))?;
+    let sha = shipped_jar_entry(manifest, &game, loader)?.sha512.clone();
+    // The local build of an earlier `--mod-jar` run: two companion mods must never load.
+    if let Some(old) = inst.config.extra[MARKER]["modJar"].as_str() {
+        if jar_name(Path::new(old), &game).is_ok() {
+            if let Some(mods) = mods_dir(&inst.dir)? {
+                let file = mods.join(old);
+                if plain_file(&file) {
+                    std::fs::remove_file(file)?;
+                }
+            }
+        }
+        instances::update(paths, id, |c| {
+            c.extra.insert(
+                MARKER.into(),
+                serde_json::json!({ "profile": c.extra[MARKER]["profile"].clone(), "modJar": null }),
+            );
+        })?;
+    }
+    match companion::status(paths, id, manifest)? {
+        companion::Status::Installed { .. } => {
+            let (file, enabled, installed_sha) =
+                shipped_jar_item(paths, id)?.expect("status found the book entry");
+            if !enabled {
+                crate::content::install::set_enabled(paths, id, &file, true)?;
+            }
+            Ok(installed_sha.unwrap_or(sha))
+        }
+        _ => {
+            let plan = companion::plan_from(paths, id, manifest, modrinth, prefix).await?;
+            companion::install_from(paths, &plan, client, trash, progress, cancel, now, prefix)
+                .await?;
+            Ok(sha)
+        }
+    }
+}
+
+/// Copies the companion jar into the benchmark instance's `mods/`. A shipped companion jar there
+/// is switched off first (`set_enabled`, undone by `install_shipped_jar`), never deleted. Returns
+/// the copied jar's SHA-512 (hex).
 pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
     use sha2::{Digest, Sha512};
     let inst = bench_instance(paths, id)?;
@@ -477,6 +605,9 @@ pub fn copy_mod_jar(paths: &Paths, id: &str, jar: &Path) -> Result<String> {
         return Err(bad(
             "the companion jar must be a plain file on a local drive",
         ));
+    }
+    if let Some((file, true, _)) = shipped_jar_item(paths, id)? {
+        crate::content::install::set_enabled(paths, id, &file, false)?;
     }
     let bytes = std::fs::read(jar)?;
     let mods = match mods_dir(&inst.dir)? {

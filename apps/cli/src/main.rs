@@ -148,15 +148,43 @@ enum Cmd {
         /// Comma-separated HUD cases the mod draws while measuring: off, default, all
         #[arg(long, value_delimiter = ',', default_value = "off", value_parser = Hud::from_str)]
         hud: Vec<Hud>,
-        /// The locally built companion mod jar (`hengst-<version>+<game>.jar`)
+        /// A locally built companion mod jar (`hengst-mod-<version>+<game>.jar`). Without it the
+        /// run installs the jar this build ships (and prints its SHA-512)
         #[arg(long)]
-        mod_jar: PathBuf,
+        mod_jar: Option<PathBuf>,
         /// Garbage collector flags: auto, g1, zgc or none
         #[arg(long, default_value = "auto", value_parser = GcMode::from_str)]
         gc: GcMode,
         /// Offline development account with this name (needs a dev-offline build)
         #[arg(long, value_name = "NAME")]
         offline: Option<String>,
+    },
+    /// The Hengst mod (HUD and in-game features) as this build ships it
+    Companion {
+        #[command(subcommand)]
+        action: CompanionCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CompanionCmd {
+    /// Show whether the Hengst mod is available, installed or has an update
+    Status {
+        /// Instance id (its folder name)
+        instance: String,
+    },
+    /// Install the Hengst mod (and the API mod it needs) or update it
+    Add {
+        /// Instance id (its folder name)
+        instance: String,
+        /// Install without asking
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Remove the Hengst mod (the file is deleted; the API mod stays)
+    Remove {
+        /// Instance id (its folder name)
+        instance: String,
     },
 }
 
@@ -532,6 +560,13 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
         } => {
             // Before any account or network work.
             hengst_core::perf::bench::check_supported(&game, loader)?;
+            if mod_jar.is_none() {
+                hengst_core::perf::bench::shipped_jar_entry(
+                    hengst_core::companion::Manifest::shipped()?,
+                    &game,
+                    loader,
+                )?;
+            }
             let account = match offline {
                 Some(name) => Account::offline(&name),
                 None => {
@@ -562,13 +597,144 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 &profiles_seen,
                 &huds,
                 runs,
-                &mod_jar,
+                mod_jar.as_deref(),
                 gc,
                 account,
             )
             .await?
         }
+        Cmd::Companion {
+            action: CompanionCmd::Status { instance },
+        } => {
+            let status = hengst_core::companion::status(
+                &paths,
+                &instance,
+                hengst_core::companion::Manifest::shipped()?,
+            )?;
+            println!(
+                "{}",
+                printable(&format!(
+                    "Hengst mod in {instance}: {}",
+                    companion_status_line(&status)
+                ))
+            );
+        }
+        Cmd::Companion {
+            action: CompanionCmd::Add { instance, yes },
+        } => companion_add(&paths, &instance, yes).await?,
+        Cmd::Companion {
+            action: CompanionCmd::Remove { instance },
+        } => {
+            hengst_core::companion::remove(&paths, &instance, &delete_companion_jar)?;
+            println!(
+                "{}",
+                printable(&format!("Removed the Hengst mod from {instance}"))
+            );
+        }
     }
+    Ok(())
+}
+
+/// What `hengst companion status` says about a status.
+fn companion_status_line(status: &hengst_core::companion::Status) -> String {
+    use hengst_core::companion::Status;
+    match status {
+        Status::Unsupported => {
+            "not available for this instance's game version and loader in this build".to_string()
+        }
+        Status::Available => {
+            "not installed; add it with \"hengst companion add <instance>\"".to_string()
+        }
+        Status::Installed { version, enabled } => format!(
+            "installed: {version} ({})",
+            if *enabled { "on" } else { "switched off" }
+        ),
+        Status::UpdateAvailable { from, to } => {
+            format!("installed: {from}, update to {to} with \"hengst companion add <instance>\"")
+        }
+    }
+}
+
+/// The command line has no Recycle Bin: an older Hengst mod jar that is replaced or removed is
+/// deleted (it can be installed again from the manifest at any time). Any other file is refused.
+fn delete_companion_jar(path: &std::path::Path) -> hengst_core::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !name.to_ascii_lowercase().starts_with("hengst-mod-") {
+        return Err(hengst_core::Error::Io(std::io::Error::other(format!(
+            "{name} would be replaced; the command line only replaces the Hengst mod"
+        ))));
+    }
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+/// `hengst companion add`: plans the Hengst mod (and the API mod), shows the plan, asks (unless
+/// `yes`) and installs through the normal content install.
+async fn companion_add(paths: &Paths, id: &str, yes: bool) -> anyhow::Result<()> {
+    use hengst_core::companion::{self, Manifest, Status};
+    let manifest = Manifest::shipped()?;
+    match companion::status(paths, id, manifest)? {
+        Status::Installed { version, .. } => {
+            println!(
+                "{}",
+                printable(&format!("The Hengst mod {version} is already installed"))
+            );
+            return Ok(());
+        }
+        Status::Unsupported | Status::Available | Status::UpdateAvailable { .. } => {}
+    }
+    let modrinth = Modrinth::new(http_client(), ContentEndpoints::default().modrinth);
+    // Refuses an unsupported instance and a Hengst mod added by hand.
+    let plan = companion::plan(paths, id, manifest, &modrinth).await?;
+    let files: Vec<_> = plan
+        .api
+        .iter()
+        .chain([&plan.jar])
+        .flat_map(|p| &p.files)
+        .collect();
+    for f in &files {
+        println!(
+            "{}",
+            printable(&format!(
+                "  install {} {}, {}",
+                f.title,
+                f.version.file.file_name,
+                megabytes(f.version.file.size)
+            ))
+        );
+    }
+    let total: u64 = plan
+        .api
+        .iter()
+        .chain([&plan.jar])
+        .map(|p| p.total_bytes())
+        .sum();
+    if !go_ahead(files.len(), total, yes, &mut std::io::stdin().lock()) {
+        println!("Nothing installed.");
+        return Ok(());
+    }
+    let sink: hengst_core::progress::ProgressSink = Arc::new(|event: Progress| {
+        if let Some(line) = progress_line(&event) {
+            eprintln!("{}", printable(&line));
+        }
+    });
+    companion::install(
+        paths,
+        &plan,
+        &http_client(),
+        &delete_companion_jar,
+        sink,
+        &CancelFlag::new(),
+        unix_now(),
+    )
+    .await?;
+    println!(
+        "{}",
+        printable(&format!(
+            "Installed the Hengst mod {} in {id}",
+            manifest.mod_version()
+        ))
+    );
     Ok(())
 }
 
@@ -583,7 +749,7 @@ async fn bench_cmd(
     profiles: &[ProfileId],
     huds: &[Hud],
     runs: u32,
-    jar: &std::path::Path,
+    jar: Option<&std::path::Path>,
     gc: GcMode,
     account: Account,
 ) -> anyhow::Result<()> {
@@ -688,8 +854,25 @@ async fn bench_cmd(
             r.skipped,
             unix_now(),
         )?;
-        let sha = bench::copy_mod_jar(paths, &inst.id, jar)?;
-        println!("  companion jar SHA-512 {sha}");
+        let sha = match jar {
+            Some(jar) => bench::copy_mod_jar(paths, &inst.id, jar)?,
+            None => {
+                bench::install_shipped_jar(
+                    paths,
+                    &inst.id,
+                    hengst_core::companion::Manifest::shipped()?,
+                    &modrinth,
+                    &http_client(),
+                    &delete_companion_jar,
+                    sink.clone(),
+                    &cancel,
+                    unix_now(),
+                )
+                .await?
+            }
+        };
+        let source = if jar.is_some() { "local" } else { "shipped" };
+        println!("  companion jar ({source}) SHA-512 {sha}");
         bench::write_options(paths, &inst.id)?;
         let opts = LaunchOptions {
             version: game.to_string(),
@@ -1216,6 +1399,80 @@ mod tests {
     }
 
     #[test]
+    fn companion_add_without_yes_installs_nothing() {
+        let cli = Cli::try_parse_from(["hengst", "companion", "add", "1.21.11-fabric"]).unwrap();
+        let Cmd::Companion {
+            action: CompanionCmd::Add { instance, yes },
+        } = cli.cmd
+        else {
+            panic!("not companion add");
+        };
+        assert_eq!(instance, "1.21.11-fabric");
+        assert!(!yes, "asks by default");
+        // The plan always holds the jar: without a yes typed in, nothing is installed.
+        for answer in ["", "\n", "n\n", "nein\n"] {
+            assert!(
+                !go_ahead(2, 1024, yes, &mut answer.as_bytes()),
+                "{answer:?}"
+            );
+        }
+        assert!(go_ahead(2, 1024, yes, &mut "y\n".as_bytes()));
+        let cli = Cli::try_parse_from(["hengst", "companion", "add", "x", "--yes"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Companion {
+                action: CompanionCmd::Add { yes: true, .. }
+            }
+        ));
+        assert!(Cli::try_parse_from(["hengst", "companion", "status", "x"]).is_ok());
+        assert!(Cli::try_parse_from(["hengst", "companion", "remove", "x"]).is_ok());
+        assert!(Cli::try_parse_from(["hengst", "companion", "remove"]).is_err());
+        assert!(Cli::try_parse_from(["hengst", "companion", "install", "x"]).is_err());
+    }
+
+    #[test]
+    fn companion_status_lines_say_what_to_do() {
+        use hengst_core::companion::Status;
+        assert_eq!(
+            companion_status_line(&Status::Unsupported),
+            "not available for this instance's game version and loader in this build"
+        );
+        assert_eq!(
+            companion_status_line(&Status::Available),
+            "not installed; add it with \"hengst companion add <instance>\""
+        );
+        assert_eq!(
+            companion_status_line(&Status::Installed {
+                version: "0.9.0".into(),
+                enabled: false
+            }),
+            "installed: 0.9.0 (switched off)"
+        );
+        assert_eq!(
+            companion_status_line(&Status::UpdateAvailable {
+                from: "0.8.0".into(),
+                to: "0.9.0".into()
+            }),
+            "installed: 0.8.0, update to 0.9.0 with \"hengst companion add <instance>\""
+        );
+    }
+
+    #[test]
+    fn the_command_line_deletes_only_companion_jars() {
+        let dir = std::env::temp_dir().join(format!("hengst-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("sodium.jar");
+        std::fs::write(&other, b"PK").unwrap();
+        assert!(delete_companion_jar(&other).is_err());
+        assert!(other.exists());
+        let ours = dir.join("hengst-mod-0.8.0+1.21.11.jar");
+        std::fs::write(&ours, b"PK").unwrap();
+        delete_companion_jar(&ours).unwrap();
+        assert!(!ours.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn profile_lines_are_plain_text() {
         let s = |reason| Skipped {
             slot: "sodium".into(),
@@ -1370,6 +1627,11 @@ mod tests {
             assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
         }
         assert!(Cli::try_parse_from(["hengst", "bench", "--game", "26.3"]).is_err());
+        // Without --mod-jar the run takes the shipped jar.
+        let shipped =
+            Cli::try_parse_from(["hengst", "bench", "--game", "26.3", "--loader", "fabric"])
+                .unwrap();
+        assert!(matches!(shipped.cmd, Cmd::Bench { mod_jar: None, .. }));
     }
 
     #[test]

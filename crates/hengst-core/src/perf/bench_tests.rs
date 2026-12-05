@@ -643,3 +643,171 @@ fn property_path_stays_inside_the_game_dir() {
         assert_eq!(p.args.len(), 2);
     }
 }
+
+// L3: the shipped companion jar in benchmark instances. wiremock serves the API mod and the jar
+// under the release path (reached through the crate-internal `install_shipped_jar_from`).
+
+use crate::companion::{self, Manifest};
+use crate::content::modrinth::Modrinth;
+use crate::download::{http_client, sha1_hex, sha512_hex};
+use crate::process::CancelFlag;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const RELEASE_PATH: &str = "/clemensjl/hengst-client/releases/download/mod-v";
+const SHIPPED_JAR: &str = "hengst-mod-0.9.0+1.21.11.jar";
+
+/// Serves Fabric API and the 0.9.0 jar for 1.21.11; returns the manifest naming the jar.
+async fn release(server: &MockServer) -> Manifest {
+    let api = b"PK api".to_vec();
+    Mock::given(method("GET"))
+        .and(path("/v2/project/P7dR8mSH/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": "APIV0001", "project_id": "P7dR8mSH", "name": "Fabric API 0.1",
+            "version_type": "release",
+            "game_versions": ["1.21.11"], "loaders": ["fabric"],
+            "date_published": "2099-01-01T00:00:00Z", "dependencies": [],
+            "files": [{"hashes": {"sha1": sha1_hex(&api), "sha512": sha512_hex(&api)},
+                "url": format!("{}/files/fabric-api.jar", server.uri()),
+                "filename": "fabric-api.jar", "primary": true, "size": api.len()}]
+        }])))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/fabric-api.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(api))
+        .mount(server)
+        .await;
+    let jar = b"PK hengst 0.9.0".to_vec();
+    Mock::given(method("GET"))
+        .and(path(format!("{RELEASE_PATH}0.9.0/{SHIPPED_JAR}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jar.clone()))
+        .mount(server)
+        .await;
+    Manifest::from_json(
+        &json!({"schema": 1, "modVersion": "0.9.0", "entries": [{
+            "game": "1.21.11", "loader": "fabric", "file": SHIPPED_JAR, "size": jar.len(),
+            "sha512": sha512_hex(&jar),
+            "url": format!("{}0.9.0/{SHIPPED_JAR}", companion::URL_PREFIX), "api": "P7dR8mSH"}]})
+        .to_string(),
+    )
+    .unwrap()
+}
+
+/// Only companion jars may be replaced in a benchmark instance: they are deleted.
+fn delete_companion(p: &Path) -> Result<()> {
+    assert!(p
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("hengst-mod-"));
+    std::fs::remove_file(p)?;
+    Ok(())
+}
+
+async fn shipped(paths: &Paths, id: &str, m: &Manifest, server: &MockServer) -> Result<String> {
+    install_shipped_jar_from(
+        paths,
+        id,
+        m,
+        &Modrinth::new(http_client(), server.uri()),
+        &http_client(),
+        &delete_companion,
+        std::sync::Arc::new(|_| {}),
+        &CancelFlag::new(),
+        5,
+        &format!("{}{RELEASE_PATH}", server.uri()),
+    )
+    .await
+}
+
+async fn jar_requests(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with(SHIPPED_JAR))
+        .count()
+}
+
+#[tokio::test]
+async fn bench_without_mod_jar_uses_the_manifest() {
+    let (dir, paths) = data();
+    let server = MockServer::start().await;
+    let m = release(&server).await;
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    // An earlier run with --mod-jar left a local build: it goes, or two companion mods would load.
+    let local = jar(dir.path(), "hengst-mod-0.0.1+1.21.11.jar");
+    copy_mod_jar(&paths, &b.id, &local).unwrap();
+    let mods = b.dir.join("mods");
+    let sha = shipped(&paths, &b.id, &m, &server).await.unwrap();
+    assert_eq!(sha, m.entry("1.21.11", LoaderKind::Fabric).unwrap().sha512);
+    assert_eq!(
+        std::fs::read(mods.join(SHIPPED_JAR)).unwrap(),
+        b"PK hengst 0.9.0"
+    );
+    assert!(mods.join("fabric-api.jar").is_file());
+    assert!(!mods.join("hengst-mod-0.0.1+1.21.11.jar").exists());
+    let marker = &instances::load(&paths, &b.id).unwrap().config.extra[MARKER];
+    assert!(marker["modJar"].is_null(), "{marker}");
+    assert_eq!(
+        companion::status(&paths, &b.id, &m).unwrap(),
+        companion::Status::Installed {
+            version: "0.9.0".into(),
+            enabled: true
+        }
+    );
+    // Installed already: nothing is downloaded again.
+    assert_eq!(jar_requests(&server).await, 1);
+    shipped(&paths, &b.id, &m, &server).await.unwrap();
+    assert_eq!(jar_requests(&server).await, 1);
+    // Never a normal instance.
+    let plain = normal(&paths);
+    let r = shipped(&paths, &plain.id, &m, &server).await;
+    assert!(matches!(r, Err(Error::BenchInvalid(_))), "{r:?}");
+    assert!(!plain.dir.join("mods").exists());
+    assert_eq!(jar_requests(&server).await, 1);
+}
+
+#[tokio::test]
+async fn bench_with_mod_jar_switches_the_shipped_jar_off() {
+    let (dir, paths) = data();
+    let server = MockServer::start().await;
+    let m = release(&server).await;
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    shipped(&paths, &b.id, &m, &server).await.unwrap();
+    let mods = b.dir.join("mods");
+    let local = jar(dir.path(), "hengst-0.3.0+1.21.11.jar");
+    copy_mod_jar(&paths, &b.id, &local).unwrap();
+    // Switched off, not deleted: the file and the book entry stay.
+    assert!(!mods.join(SHIPPED_JAR).exists());
+    assert!(mods.join(format!("{SHIPPED_JAR}.disabled")).is_file());
+    assert!(mods.join("hengst-0.3.0+1.21.11.jar").is_file());
+    assert_eq!(
+        companion::status(&paths, &b.id, &m).unwrap(),
+        companion::Status::Installed {
+            version: "0.9.0".into(),
+            enabled: false
+        }
+    );
+    // Reversible: a run without --mod-jar switches it on again and drops the local build.
+    shipped(&paths, &b.id, &m, &server).await.unwrap();
+    assert!(mods.join(SHIPPED_JAR).is_file());
+    assert!(!mods.join("hengst-0.3.0+1.21.11.jar").exists());
+    assert_eq!(jar_requests(&server).await, 1);
+}
+
+#[tokio::test]
+async fn bench_without_manifest_entry_asks_for_mod_jar() {
+    let (_dir, paths) = data();
+    let server = MockServer::start().await;
+    let empty = Manifest::from_json(r#"{"schema":1,"modVersion":"0.1.0","entries":[]}"#).unwrap();
+    let err = shipped_jar_entry(&empty, "1.21.11", LoaderKind::Fabric).unwrap_err();
+    assert!(err.to_string().contains("--mod-jar"), "{err}");
+    let b = find_or_create(&paths, "1.21.11", LoaderKind::Fabric, ProfileId::Vanilla, 1).unwrap();
+    let err = shipped(&paths, &b.id, &empty, &server).await.unwrap_err();
+    assert!(err.to_string().contains("--mod-jar"), "{err}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert!(!b.dir.join("mods").exists());
+}
