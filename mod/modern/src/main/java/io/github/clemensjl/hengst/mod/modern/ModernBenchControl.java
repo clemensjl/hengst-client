@@ -19,6 +19,9 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import com.mojang.blaze3d.systems.RenderSystem;
+//? if >=26.1 {
+import org.lwjgl.sdl.SDLVideo;
+//?}
 
 /**
  * The measuring mode on 1.21.11 and 26.3. Created only with {@code -Dhengst.bench}. Opening a new world goes through
@@ -96,9 +99,24 @@ final class ModernBenchControl implements BenchControl {
         }
     }
 
+    /**
+     * On 26.3 the game's own focus flag starts as true and changes only on focus events, so a window that never got
+     * the input focus (another window in front) counts as focused there; the window flags of SDL say what the system
+     * says. Mods that limit the frame rate of a window in the back (Dynamic FPS: 60 while the pointer is over it)
+     * act on the latter, so a run counts only with the real input focus.
+     */
     @Override
     public boolean windowFocused() {
-        return Minecraft.getInstance().isWindowActive();
+        //? if >=26.1 {
+        return hasInputFocus(SDLVideo.SDL_GetWindowFlags(Minecraft.getInstance().getWindow().handle()));
+        //?} else {
+        /*return Minecraft.getInstance().isWindowActive();
+        *///?}
+    }
+
+    /** {@code SDL_WINDOW_INPUT_FOCUS} (0x200) in SDL3 window flags; the mouse focus (0x400) is not focus. */
+    static boolean hasInputFocus(long sdlWindowFlags) {
+        return (sdlWindowFlags & 0x200L) != 0;
     }
 
     @Override

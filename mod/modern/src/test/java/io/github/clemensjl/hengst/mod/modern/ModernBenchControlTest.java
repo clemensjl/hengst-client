@@ -2,6 +2,7 @@ package io.github.clemensjl.hengst.mod.modern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.clemensjl.hengst.mod.common.bench.BenchRun;
 import java.lang.reflect.Proxy;
@@ -22,6 +23,15 @@ class ModernBenchControlTest {
     @Test
     void theMeasuringModeIsOffWithoutTheProperty() {
         assertFalse(BenchRun.ACTIVE, "the tests run without -Dhengst.bench");
+    }
+
+    @Test
+    void focusIsTheWindowsInputFocusNotTheMouseOver() {
+        // SDL3 window flags: 0x200 input focus, 0x400 mouse focus (the pointer is over the window).
+        assertTrue(ModernBenchControl.hasInputFocus(0x200L));
+        assertTrue(ModernBenchControl.hasInputFocus(0x200L | 0x400L));
+        assertFalse(ModernBenchControl.hasInputFocus(0x400L), "the pointer over a window in the back");
+        assertFalse(ModernBenchControl.hasInputFocus(0L));
     }
 
     @Test
