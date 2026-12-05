@@ -32,6 +32,12 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public long memoryUsed;
     public long memoryMax;
     public String languageCode = "en_us";
+    public float saturation;
+    /** -1: the game draws no hunger bar (the GameView default). */
+    public int foodLevel = -1;
+    public boolean vehicleHealthShown;
+    /** If set, {@link #foodLevel()} throws it. */
+    public RuntimeException foodLevelFailure;
     public Set<GameKey> down = EnumSet.noneOf(GameKey.class);
     public Map<GameKey, String> labels = new EnumMap<GameKey, String>(GameKey.class);
     public List<String> warnings = new ArrayList<String>();
@@ -207,6 +213,24 @@ public final class FakePlatform implements Platform, GameView, InputView {
     @Override
     public long memoryMaxBytes() {
         return memoryMax;
+    }
+
+    @Override
+    public float saturation() {
+        return saturation;
+    }
+
+    @Override
+    public int foodLevel() {
+        if (foodLevelFailure != null) {
+            throw foodLevelFailure;
+        }
+        return foodLevel;
+    }
+
+    @Override
+    public boolean vehicleHealthShown() {
+        return vehicleHealthShown;
     }
 
     @Override

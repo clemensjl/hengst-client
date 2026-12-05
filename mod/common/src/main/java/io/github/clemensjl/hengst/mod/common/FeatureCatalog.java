@@ -4,7 +4,9 @@ import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ArmorModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ClockModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.CoordinatesModule;
@@ -46,6 +48,8 @@ public final class FeatureCatalog {
         all.add(new ResourcePackModule());
         all.add(new ScoreboardTweak());
         all.add(new BossBarTweak());
+        all.add(new TabPingTweak());
+        all.add(new SaturationTweak());
         all.add(new StopwatchModule());
         return all;
     }

@@ -16,8 +16,11 @@ import io.github.clemensjl.hengst.mod.common.feature.FeatureRegistry;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
+import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
 import io.github.clemensjl.hengst.mod.common.hud.CpsCounter;
 import io.github.clemensjl.hengst.mod.common.hud.FrameCounter;
 import io.github.clemensjl.hengst.mod.common.hud.HudContext;
@@ -94,7 +97,9 @@ public final class HengstCore {
     private static final int SITE_HUD_TICK = 10;
     private static final int SITE_KEY = 11;
     private static final int SITE_BENCH = 12;
-    private static final int SITES = 13;
+    private static final int SITE_TWEAK_TICK = 13;
+    private static final int SITE_TWEAK_RENDER = 14;
+    private static final int SITES = 15;
     private static final int MAX_CONFIG_KINDS = 32;
     private static final int MAX_KINDS = 4;
     // Key handler failures remembered at once (feature and exception class); further ones stay silent until a success.
@@ -156,6 +161,10 @@ public final class HengstCore {
     // The tweaks of game elements (M2), from the registry; the adapters' hooks ask them.
     private final ScoreboardTweak scoreboard;
     private final BossBarTweak bossBar;
+    private final TabPingTweak tabPing;
+    private final SaturationTweak saturation;
+    // The tweaks that run now, rebuilt with every configuration pass; ticked by onClientTick.
+    private VanillaTweak[] activeTweaks = new VanillaTweak[0];
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -167,6 +176,8 @@ public final class HengstCore {
         }
         scoreboard = (ScoreboardTweak) registry.byId("scoreboard");
         bossBar = (BossBarTweak) registry.byId("boss_bar");
+        tabPing = (TabPingTweak) registry.byId("tab_ping");
+        saturation = (SaturationTweak) registry.byId("saturation");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -351,6 +362,14 @@ public final class HengstCore {
                 FeatureState.withdraw(broken);
             }
         }
+        // After the state: a tweak ticks exactly while FeatureState says it runs (a lock included).
+        List<VanillaTweak> on = new ArrayList<VanillaTweak>();
+        for (Feature f : all) {
+            if (f instanceof VanillaTweak && FeatureState.on(f.number())) {
+                on.add((VanillaTweak) f);
+            }
+        }
+        activeTweaks = on.toArray(new VanillaTweak[0]);
         if (!failed) {
             configLogged.clear();
         }
@@ -451,6 +470,15 @@ public final class HengstCore {
                 ok(SITE_HUD_TICK);
             } catch (RuntimeException e) {
                 failure(SITE_HUD_TICK, "the HUD tick", e);
+            }
+            try {
+                VanillaTweak[] tweaks = activeTweaks;
+                for (int i = 0; i < tweaks.length; i++) {
+                    tweaks[i].tick(game);
+                }
+                ok(SITE_TWEAK_TICK);
+            } catch (RuntimeException e) {
+                failure(SITE_TWEAK_TICK, "the tick of a game element tweak", e);
             }
             if (s != null && s.editorModel != null && s.editorModel.dirty()) {
                 dirty = true;
@@ -778,6 +806,28 @@ public final class HengstCore {
     /** 18 for the adapters' boss bar hook. */
     public BossBarTweak bossBarTweak() {
         return bossBar;
+    }
+
+    /** 19 for the adapters' player list hook. */
+    public TabPingTweak tabPingTweak() {
+        return tabPing;
+    }
+
+    /**
+     * 20: from the version's hook right after the game drew its hunger bar (modern: an element attached after the food
+     * bar; 1.8.9: after the status bars), with a canvas of the current GUI scale. Draws the saturation next to the bar
+     * while the feature is active, nothing otherwise (one volatile read). Allocation free; nothing leaves the hook.
+     */
+    public void onSaturationRender(Canvas canvas) {
+        if (!FeatureState.on(SaturationTweak.NUMBER)) {
+            return;
+        }
+        try {
+            saturation.render(canvas, platform.game());
+            ok(SITE_TWEAK_RENDER);
+        } catch (RuntimeException e) {
+            failure(SITE_TWEAK_RENDER, "the saturation display", e);
+        }
     }
 
     /**

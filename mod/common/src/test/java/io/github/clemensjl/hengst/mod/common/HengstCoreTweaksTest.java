@@ -10,7 +10,9 @@ import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
 import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
 import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
+import io.github.clemensjl.hengst.mod.common.testutil.FakeCanvas;
 import io.github.clemensjl.hengst.mod.common.testutil.FakePlatform;
+import java.util.Arrays;
 import io.github.clemensjl.hengst.mod.common.testutil.FakeTime;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -98,5 +100,54 @@ class HengstCoreTweaksTest {
         core.onClientTick();
         assertEquals(0.5f, core.scoreboardTweak().scale());
         assertTrue(core.bossBarTweak().hidden());
+    }
+
+    @Test void saturation_is_ticked_and_drawn_by_the_core_only_while_on_and_not_locked() {
+        RestrictionPolicy lockOnServer = new RestrictionPolicy() {
+            @Override public boolean restricted(Feature feature, String server) {
+                return "mc.example.net".equals(server);
+            }
+        };
+        HengstCore core = HengstCore.start(platform, time, clock, lockOnServer);
+        platform.inWorld = true;
+        platform.foodLevel = 20;
+        platform.saturation = 3.2f;
+        FakeCanvas canvas = new FakeCanvas();
+        core.onClientTick();
+        core.onSaturationRender(canvas);
+        assertTrue(canvas.calls.isEmpty(), "off by default");
+
+        core.activeProfile().module("saturation").setEnabled(true);
+        core.applyConfigForTest();
+        core.onClientTick();
+        core.onSaturationRender(canvas);
+        assertEquals(Arrays.asList("text 3.2 253 202 ffffaa00 true"), canvas.calls);
+
+        platform.serverAddress = "mc.example.net";
+        core.onClientTick();
+        canvas.calls.clear();
+        core.onSaturationRender(canvas);
+        assertTrue(canvas.calls.isEmpty(), "locked");
+    }
+
+    @Test void a_throwing_game_view_in_the_saturation_render_is_logged_once_and_never_leaves_the_hook() {
+        HengstCore core = HengstCore.start(platform, time, clock);
+        core.activeProfile().module("saturation").setEnabled(true);
+        core.applyConfigForTest();
+        platform.inWorld = true;
+        platform.foodLevel = 20;
+        platform.foodLevelFailure = new IllegalStateException("boom");
+        FakeCanvas canvas = new FakeCanvas();
+        core.onSaturationRender(canvas);
+        core.onSaturationRender(canvas);
+        core.onClientTick();
+        long logged = platform.warnings.stream().filter(w -> w.contains("IllegalStateException")).count();
+        assertTrue(logged >= 1 && logged <= 2, platform.warnings.toString());   // render and tick are separate sites
+    }
+
+    @Test void the_tab_ping_tweak_is_the_registered_one() {
+        HengstCore core = HengstCore.start(platform, time, clock);
+        assertTrue(core.tabPingTweak() == core.registry().byId("tab_ping"));
+        assertFalse(core.tabPingTweak().active());
     }
 }

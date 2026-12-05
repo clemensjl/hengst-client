@@ -76,4 +76,27 @@ public interface GameView {
     default List<String> resourcePackNames() {
         return Collections.emptyList();
     }
+
+    /**
+     * The player's food saturation as the server sent it (0 to 20). Read per tick; must not allocate. The default is 0.
+     */
+    default float saturation() {
+        return 0f;
+    }
+
+    /**
+     * The player's food level (0 to 20), or -1 where the game draws no hunger bar: no player, creative, spectator.
+     * Read per tick and per frame; must not allocate. The default is -1.
+     */
+    default int foodLevel() {
+        return -1;
+    }
+
+    /**
+     * The health of a ridden animal replaces the hunger bar this frame (the game then draws no hunger bar). Read per
+     * frame; must not allocate. The default is false.
+     */
+    default boolean vehicleHealthShown() {
+        return false;
+    }
 }
