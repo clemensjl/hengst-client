@@ -145,6 +145,47 @@ class HengstCoreTweaksTest {
         assertTrue(logged >= 1 && logged <= 2, platform.warnings.toString());   // render and tick are separate sites
     }
 
+    @Test void the_crosshair_hook_tells_the_adapter_whether_the_game_draws_its_own() {
+        RestrictionPolicy lockOnServer = new RestrictionPolicy() {
+            @Override public boolean restricted(Feature feature, String server) {
+                return "mc.example.net".equals(server);
+            }
+        };
+        HengstCore core = HengstCore.start(platform, time, clock, lockOnServer);
+        platform.inWorld = true;
+        FakeCanvas canvas = new FakeCanvas();
+        assertFalse(core.onCrosshairRender(canvas), "off: the game draws its crosshair");
+        assertTrue(canvas.calls.isEmpty());
+
+        core.activeProfile().module("crosshair").setEnabled(true);
+        core.applyConfigForTest();
+        assertTrue(core.onCrosshairRender(canvas));
+        assertEquals(8, canvas.calls.size());                        // the default cross with its outline
+
+        canvas.calls.clear();
+        platform.screenOpen = true;
+        assertTrue(core.onCrosshairRender(canvas), "on: the game's crosshair stays hidden even when ours is");
+        assertTrue(canvas.calls.isEmpty());
+        platform.screenOpen = false;
+
+        platform.serverAddress = "mc.example.net";
+        core.onClientTick();
+        assertFalse(core.onCrosshairRender(canvas), "locked: back to the game's crosshair");
+        assertTrue(canvas.calls.isEmpty());
+    }
+
+    @Test void a_failing_crosshair_falls_back_to_the_game_and_is_logged_once() {
+        HengstCore core = HengstCore.start(platform, time, clock);
+        core.activeProfile().module("crosshair").setEnabled(true);
+        core.applyConfigForTest();
+        platform.inWorld = true;
+        platform.screenOpenFailure = new IllegalStateException("boom");
+        FakeCanvas canvas = new FakeCanvas();
+        assertFalse(core.onCrosshairRender(canvas));
+        assertFalse(core.onCrosshairRender(canvas));
+        assertEquals(1, platform.warnings.stream().filter(w -> w.contains("crosshair")).count(), platform.warnings.toString());
+    }
+
     @Test void the_tab_ping_tweak_is_the_registered_one() {
         HengstCore core = HengstCore.start(platform, time, clock);
         assertTrue(core.tabPingTweak() == core.registry().byId("tab_ping"));

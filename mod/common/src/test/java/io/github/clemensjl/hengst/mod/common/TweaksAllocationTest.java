@@ -76,6 +76,22 @@ class TweaksAllocationTest {
         assertTrue(bytes > 0 && bytes <= 160, "one change allocated " + bytes + " bytes");
     }
 
+    @Test void the_crosshair_hook_allocates_nothing_for_every_shape_with_outline() {
+        for (String shape : new String[] {"cross", "dot", "cross_dot", "circle"}) {
+            enable("crosshair", "shape", shape);
+            core.activeProfile().module("crosshair").setOption("length", 10);
+            core.activeProfile().module("crosshair").setOption("gap", 8);
+            core.applyConfigForTest();
+            for (int i = 0; i < 3000; i++) { core.onClientTick(); core.onCrosshairRender(canvas); }
+            int fills = canvas.fills;
+            long before = allocated();
+            for (int i = 0; i < N; i++) core.onCrosshairRender(canvas);
+            long bytes = allocated() - before;
+            assertEquals(0, bytes, shape + ": crosshair allocated " + bytes + " bytes in " + N + " frames");
+            assertTrue(canvas.fills > fills);
+        }
+    }
+
     @Test void tab_ping_text_and_colour_allocate_nothing_once_the_values_were_seen() {
         enable("tab_ping", null, null);
         TabPingTweak tab = core.tabPingTweak();

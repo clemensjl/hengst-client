@@ -18,6 +18,7 @@ import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
 import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
@@ -163,6 +164,7 @@ public final class HengstCore {
     private final BossBarTweak bossBar;
     private final TabPingTweak tabPing;
     private final SaturationTweak saturation;
+    private final CrosshairTweak crosshair;
     // The tweaks that run now, rebuilt with every configuration pass; ticked by onClientTick.
     private VanillaTweak[] activeTweaks = new VanillaTweak[0];
 
@@ -178,6 +180,7 @@ public final class HengstCore {
         bossBar = (BossBarTweak) registry.byId("boss_bar");
         tabPing = (TabPingTweak) registry.byId("tab_ping");
         saturation = (SaturationTweak) registry.byId("saturation");
+        crosshair = (CrosshairTweak) registry.byId("crosshair");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -806,6 +809,27 @@ public final class HengstCore {
     /** 18 for the adapters' boss bar hook. */
     public BossBarTweak bossBarTweak() {
         return bossBar;
+    }
+
+    /**
+     * 26: from the version's crosshair hook, exactly where the game would draw its normal crosshair (first person, not
+     * the F3 debug axes, not as a spectator without a target), with a canvas of the current GUI scale. Returns true if
+     * the adapter must not draw the game's crosshair: the feature is active (then the core drew its own, or nothing
+     * under F1, with a screen open or outside a world). False while the feature is off, unsupported or locked, and
+     * after a failure (logged once): the game's crosshair then appears as usual. Allocation free.
+     */
+    public boolean onCrosshairRender(Canvas canvas) {
+        if (!FeatureState.on(CrosshairTweak.NUMBER)) {
+            return false;
+        }
+        try {
+            crosshair.render(canvas, platform.game());
+            ok(SITE_TWEAK_RENDER);
+            return true;
+        } catch (RuntimeException e) {
+            failure(SITE_TWEAK_RENDER, "the crosshair", e);
+            return false;
+        }
     }
 
     /** 19 for the adapters' player list hook. */

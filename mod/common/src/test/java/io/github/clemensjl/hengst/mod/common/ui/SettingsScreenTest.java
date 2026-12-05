@@ -674,6 +674,39 @@ class SettingsScreenTest {
         assertEquals(4, screen.optionList().widgets().size());       // scale, offset, numbers, background
     }
 
+    /** The crosshair (26) shows a preview above its options that follows every option change. */
+    @Test void the_crosshair_preview_sits_above_the_options_and_follows_them() {
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(new io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak());
+        open(r, "en_us");
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("crosshair", model.selected().id());
+        canvas.calls.clear(); screen.render(canvas, 0, 0, 0f);
+        assertEquals(6, screen.optionList().widgets().size());       // shape, length, thickness, gap, colour, outline
+        assertEquals(36 + 44 + 4, screen.optionList().widgets().get(0).y);
+        // the preview box spans the option panel (x 144, 168 wide), the crosshair sits in its centre (228, 58)
+        assertTrue(canvas.calls.contains("fill 144 36 312 80 ff5b7fa6"), canvas.calls.toString());
+        assertTrue(canvas.calls.contains("fill 230 58 234 59 ffffffff"), "default right arm");
+        model.config("crosshair").setOption("shape", "dot");
+        canvas.calls.clear(); screen.render(canvas, 0, 0, 0f);
+        assertTrue(canvas.calls.contains("fill 228 58 229 59 ffffffff"), "the dot");
+        assertFalse(canvas.calls.contains("fill 230 58 234 59 ffffffff"), "no arm any more");
+        // a click on the first option row below the preview reaches the option
+        assertTrue(screen.mouseClicked(200, 36 + 48 + 5, 0));
+    }
+
+    @Test void the_preview_is_only_shown_for_the_crosshair() {
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(new FpsModule());
+        r.register(new io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak());
+        open(r, "en_us");
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("fps", model.selected().id());
+        canvas.calls.clear(); screen.render(canvas, 0, 0, 0f);
+        assertEquals(36, screen.optionList().widgets().get(0).y);
+        assertFalse(canvas.calls.stream().anyMatch(c -> c.endsWith("ff5b7fa6")));
+    }
+
     /** An option the running version does not have (for example "hide vanilla effects" on 1.8.9) gets no row. */
     @Test void settings_show_only_options_of_the_running_version() {
         final OptionSpec common = OptionSpec.toggle("common", true);

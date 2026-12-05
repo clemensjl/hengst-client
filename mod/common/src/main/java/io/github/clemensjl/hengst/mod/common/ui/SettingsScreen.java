@@ -7,6 +7,8 @@ import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureGroup;
 import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
 import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.hud.CrosshairModel;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.UiKey;
@@ -42,6 +44,9 @@ public final class SettingsScreen implements UiScreen {
     private static final int NOTICE = 0xFFAAAAAA;
     private static final int GROUP_TEXT = 0xFFAAAAAA;
     private static final String[] NO_LINES = new String[0];
+    // Crosshair preview box: tall enough for the largest crosshair (21 px each way from the centre) on a sky-like blue.
+    private static final int PREVIEW_H = 44;
+    private static final int PREVIEW_BG = 0xFF5B7FA6;
 
     private static final String[] COLOR_KEYS = {"white", "yellow", "lime", "aqua", "red", "orange", "gray", "black"};
     private static final int[] COLORS = {
@@ -76,6 +81,9 @@ public final class SettingsScreen implements UiScreen {
     // The selected feature's hint above its options: wrapped to the option panel, rebuilt on selection and layout.
     private String[] hintLines = NO_LINES;
     private boolean hintDirty = true;
+    // The crosshair preview: top of its box, -1 while the selected feature is not the crosshair.
+    private final CrosshairModel preview = new CrosshairModel();
+    private int previewY = -1;
     private int optX;
     private int optW;
     private int listH;
@@ -370,8 +378,12 @@ public final class SettingsScreen implements UiScreen {
         String key = f == null ? null : f.hintKey();
         hintLines = key == null ? NO_LINES : TextFit.wrap(c, i18n.get(key), optW);
         int hintH = hintLines.length == 0 ? 0 : hintLines.length * lineHeight + GAP;
-        int h = Math.max(ROW, listH - hintH);
-        optionList.setBounds(optX, LIST_Y + hintH, optW, h);
+        // The crosshair shows a preview of its options between the hint and the option rows.
+        boolean preview = f instanceof CrosshairTweak;
+        previewY = preview ? LIST_Y + hintH : -1;
+        int previewH = preview ? PREVIEW_H + GAP : 0;
+        int h = Math.max(ROW, listH - hintH - previewH);
+        optionList.setBounds(optX, LIST_Y + hintH + previewH, optW, h);
     }
 
     private void positionHeader() {
@@ -408,6 +420,13 @@ public final class SettingsScreen implements UiScreen {
         optionList.render(c, mx, my);
         for (int k = 0; k < hintLines.length; k++) {
             c.text(hintLines[k], optX, LIST_Y + k * lineHeight, NOTICE, true);
+        }
+        Feature selected = model.selected();
+        if (previewY >= 0 && selected != null) {
+            c.fill(optX, previewY, optX + optW, previewY + PREVIEW_H, PREVIEW_BG);
+            // rebuilds only when an option changed since the last frame
+            CrosshairTweak.configure(preview, model.config(selected.id()));
+            preview.draw(c, optX + optW / 2, previewY + PREVIEW_H / 2);
         }
         for (int k = 0; k < noticeLines.length; k++) {
             c.text(noticeLines[k], MARGIN, noticeY + k * lineHeight, NOTICE, true);
