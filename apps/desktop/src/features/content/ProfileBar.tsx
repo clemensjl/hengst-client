@@ -6,6 +6,7 @@ import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
 import type { ProfilesDto } from "@/ipc/bindings/ProfilesDto";
 import { api } from "@/ipc/client";
 import { ApplyProfileDialog } from "./ApplyProfileDialog";
+import { BenchButton } from "./BenchButton";
 import { LOCK_REASON_ID, type Lock } from "./format";
 import { ProfileNotes } from "./ProfilePlanView";
 
@@ -58,7 +59,13 @@ export function ProfileBar({ instance, lock }: { instance: InstanceDto; lock: Lo
       </div>
     );
   const { data } = load;
-  if (data.available.length < 2) return null;
+  // Without a profile range only "Measure…" can stand here (11.18), and only where it applies.
+  if (data.available.length < 2)
+    return (
+      <div className="flex flex-wrap items-center gap-4 empty:hidden">
+        <BenchButton instance={instance} lock={lock} />
+      </div>
+    );
   const current = data.current;
 
   return (
@@ -77,6 +84,7 @@ export function ProfileBar({ instance, lock }: { instance: InstanceDto; lock: Lo
         >
           {t("profile.apply")}
         </Button>
+        <BenchButton instance={instance} lock={lock} />
       </div>
       {current && <ProfileNotes skipped={current.skipped} prereleases={[]} game={instance.game} />}
       {open && button.current && (

@@ -55,7 +55,10 @@ macro_rules! with_commands {
             profiles::profile_record,
             companion::companion_offer,
             companion::companion_status,
-            companion::companion_plan
+            companion::companion_plan,
+            bench::bench_offer,
+            bench::bench_start,
+            bench::bench_cancel
         )
     };
 }

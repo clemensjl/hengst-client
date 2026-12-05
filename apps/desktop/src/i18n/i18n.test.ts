@@ -14,6 +14,7 @@ const PREFIXES = [
   "packs.",
   "profile.",
   "companion.",
+  "bench.",
 ];
 const both = [...flat(de), ...flat(en)];
 

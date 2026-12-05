@@ -80,6 +80,11 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    /// The id of the instance this start was prepared for.
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
     /// Arguments safe to print: the secrets `Redactor` knows (a Microsoft access token, also
     /// URL- or JSON-encoded) are replaced everywhere.
     pub fn redacted_args(&self) -> Vec<String> {

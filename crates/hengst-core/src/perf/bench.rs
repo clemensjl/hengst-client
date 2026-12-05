@@ -22,20 +22,30 @@
 //! - During a run the launcher only reads which process owns the foreground window
 //!   (`perf::foreground`); it never moves a window.
 
+use crate::args::Account;
+use crate::auth::unix_now;
 use crate::companion::{self, Manifest};
 use crate::content::book::{mods_dir, plain_file};
+use crate::content::curseforge::CurseForge;
+use crate::content::install::InstallPlan;
 use crate::content::modrinth::Modrinth;
 use crate::error::{Error, Result};
 use crate::instances::{self, Instance, InstanceLoader, Listed, NewInstance};
-use crate::launch::Prepared;
-use crate::loaders::LoaderKind;
+use crate::launch::{Endpoints, LaunchOptions, Prepared};
+use crate::loaders::forge::processors::ProcessRunner;
+use crate::loaders::{LoaderKind, LoaderRequest};
+use crate::manifest::VersionManifest;
 use crate::paths::{join_relative, write_atomic_sync, Paths, Replace};
+use crate::perf::apply::{Prerelease, Skipped};
 use crate::perf::foreground::{self, ForegroundProbe};
-use crate::perf::profiles::ProfileId;
+use crate::perf::jvm::{GcMode, Priority};
+use crate::perf::memory::Memory;
+use crate::perf::profiles::{Catalog, ProfileId};
 use crate::process::CancelFlag;
 use crate::progress::ProgressSink;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The game versions and loaders the companion mod has a bench mode for.
@@ -774,12 +784,68 @@ pub async fn run_once(
     hud: Hud,
     probe: &dyn ForegroundProbe,
 ) -> Result<BenchResult> {
+    run_once_with(
+        p,
+        result,
+        limit,
+        hud,
+        probe,
+        &DirectStarter,
+        &CancelFlag::new(),
+    )
+    .await
+}
+
+/// What a game start of a measuring run returns: the exit code, or `None` when the time limit
+/// ended the game.
+pub type StartFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<i32>>> + Send + 'a>>;
+
+/// Starts the prepared game of one measuring run and waits for it: tells `started` the id of the
+/// process it started, kills that game (and no other) after `limit` and then answers `None`.
+/// A starter that sees `cancel` set may end its game early.
+pub trait Starter: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        p: &'a Prepared,
+        limit: Duration,
+        cancel: &'a CancelFlag,
+        started: &'a (dyn Fn(u32) + Send + Sync),
+    ) -> StartFuture<'a>;
+}
+
+/// The command line's starter: `launch::run_until_with`, the console's own child process. It does
+/// not look at the cancel flag (the command line is ended with Ctrl+C).
+pub struct DirectStarter;
+
+impl Starter for DirectStarter {
+    fn run<'a>(
+        &'a self,
+        p: &'a Prepared,
+        limit: Duration,
+        _cancel: &'a CancelFlag,
+        started: &'a (dyn Fn(u32) + Send + Sync),
+    ) -> StartFuture<'a> {
+        Box::pin(crate::launch::run_until_with(p, Some(limit), started))
+    }
+}
+
+/// `run_once` through `starter`. A run whose `cancel` is set when its game has ended reports
+/// nothing (`Cancelled`): its result file is not read.
+pub async fn run_once_with(
+    p: &Prepared,
+    result: &str,
+    limit: Duration,
+    hud: Hud,
+    probe: &dyn ForegroundProbe,
+    starter: &dyn Starter,
+    cancel: &CancelFlag,
+) -> Result<BenchResult> {
     let file = join_relative(&p.game_dir, result)?;
     let pid = std::sync::atomic::AtomicU32::new(0);
     let mut gaps = Vec::new();
-    let run = crate::launch::run_until_with(p, Some(limit), |id| {
-        pid.store(id, std::sync::atomic::Ordering::Relaxed)
-    });
+    let started = |id| pid.store(id, std::sync::atomic::Ordering::Relaxed);
+    let run = starter.run(p, limit, cancel, &started);
     let watch = async {
         let mut tick = tokio::time::interval(foreground::INTERVAL);
         loop {
@@ -791,10 +857,13 @@ pub async fn run_once(
         }
     };
     let ended = tokio::select! {
-        ended = run => ended?,
+        ended = run => ended,
         never = watch => never,
     };
-    let mut r = match ended {
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let mut r = match ended? {
         None => {
             return Err(bad(format!(
                 "the game did not end within {} s and was stopped",
@@ -957,6 +1026,449 @@ pub fn added_line(a: &Added) -> String {
         "{head}: {:+.1} us added frame time ({} runs, {} off runs)",
         a.micros, a.counted, a.counted_off
     )
+}
+
+/// Removes an older companion jar while the shipped one is installed (see `ShippedJar`).
+pub type Trash = Box<dyn Fn(&Path) -> Result<()> + Send + Sync>;
+/// Makes the `Trash` for one benchmark instance, before anything in it changes.
+pub type TrashFor<'a> = dyn Fn(&str) -> Result<Trash> + Sync + 'a;
+
+/// The shipped companion jar: the entry of `manifest`, downloaded from its release address.
+pub struct ShippedJar<'a> {
+    manifest: &'a Manifest,
+    prefix: &'a str,
+    trash_for: &'a TrashFor<'a>,
+}
+
+impl<'a> ShippedJar<'a> {
+    pub fn new(manifest: &'a Manifest, trash_for: &'a TrashFor<'a>) -> ShippedJar<'a> {
+        ShippedJar {
+            manifest,
+            prefix: companion::URL_PREFIX,
+            trash_for,
+        }
+    }
+
+    /// Downloading from `prefix` (the desktop app's tests and `e2e` build: their mock). No
+    /// shipped binary turns the feature on.
+    #[cfg(any(test, feature = "e2e"))]
+    pub fn from_prefix(
+        manifest: &'a Manifest,
+        trash_for: &'a TrashFor<'a>,
+        prefix: &'a str,
+    ) -> ShippedJar<'a> {
+        ShippedJar {
+            manifest,
+            prefix,
+            trash_for,
+        }
+    }
+}
+
+/// Where a benchmark instance's companion jar comes from.
+pub enum JarSource<'a> {
+    /// A local build (`--mod-jar`, command line only): `copy_mod_jar`.
+    Local(&'a Path),
+    /// The jar this build ships: `install_shipped_jar`.
+    Shipped(ShippedJar<'a>),
+}
+
+/// What every benchmark instance of a series is prepared with.
+pub struct Setup<'a> {
+    pub game: &'a str,
+    pub loader: LoaderKind,
+    pub catalog: &'a Catalog,
+    pub versions: &'a VersionManifest,
+    pub modrinth: &'a Modrinth,
+    /// Only with a key (`CurseForge::is_available`).
+    pub curseforge: Option<&'a CurseForge>,
+    pub client: &'a reqwest::Client,
+    pub jar: JarSource<'a>,
+    pub account: Account,
+    pub gc: GcMode,
+    pub endpoints: &'a Endpoints,
+    pub runner: Arc<dyn ProcessRunner>,
+    pub progress: ProgressSink,
+}
+
+/// What `prepare_slot` reports while it prepares.
+#[derive(Debug)]
+pub enum SetupEvent {
+    Instance {
+        profile: ProfileId,
+        id: String,
+    },
+    Installing {
+        title: String,
+        file: String,
+    },
+    Prerelease(Prerelease),
+    Skipped(Skipped),
+    /// The companion jar is in place: a local build or the shipped one, and its SHA-512.
+    Jar {
+        local: bool,
+        sha512: String,
+    },
+}
+
+/// Installs `plan`, reporting each file first. Nothing is replaced: a file of the same name that
+/// is not the planned one fails the install.
+async fn install_reporting(
+    paths: &Paths,
+    plan: &InstallPlan,
+    s: &Setup<'_>,
+    events: &(dyn Fn(SetupEvent) + Sync),
+    cancel: &CancelFlag,
+) -> Result<()> {
+    for f in &plan.files {
+        events(SetupEvent::Installing {
+            title: f.title.clone(),
+            file: f.version.file.file_name.clone(),
+        });
+    }
+    let no_trash = |path: &Path| -> Result<()> {
+        Err(Error::Io(std::io::Error::other(format!(
+            "{} would be replaced; a measurement never replaces mods",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ))))
+    };
+    crate::content::install::install(
+        paths,
+        plan,
+        s.client,
+        &no_trash,
+        s.progress.clone(),
+        cancel,
+        unix_now(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Prepares the benchmark instance of `profile` (`find_or_create`, never another instance): the
+/// API mod the companion mod needs, the profile's mods (`perf::apply`), the companion jar
+/// (`jar`), the options (`write_options`) and the game start with the bench property.
+pub async fn prepare_slot(
+    paths: &Paths,
+    s: &Setup<'_>,
+    profile: ProfileId,
+    events: &(dyn Fn(SetupEvent) + Sync),
+    cancel: &CancelFlag,
+) -> Result<Slot> {
+    use crate::content::{ContentProvider, VersionType};
+    check_supported(s.game, s.loader)?;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let inst = find_or_create(paths, s.game, s.loader, profile, unix_now())?;
+    events(SetupEvent::Instance {
+        profile,
+        id: inst.id.clone(),
+    });
+    // The companion mod needs the API mod, also in Vanilla.
+    let api = s
+        .modrinth
+        .versions(api_project(s.loader), s.game, s.loader)
+        .await?;
+    let api = api
+        .iter()
+        .find(|v| v.version_type == VersionType::Release)
+        .or(api.first())
+        .cloned()
+        .ok_or_else(|| bad(format!("no {} for {}", api_project(s.loader), s.game)))?;
+    let has_api = crate::content::book::list(paths, &inst.id)?
+        .iter()
+        .any(|i| {
+            i.entry
+                .as_ref()
+                .is_some_and(|e| e.project_id == api.project_id)
+        });
+    // The API mod first: the profile is resolved afterwards, so its mods' dependency on the API
+    // mod finds it in the book instead of planning the same file a second time.
+    if !has_api {
+        let plan = crate::content::install::plan_install(
+            paths,
+            &inst.id,
+            s.modrinth,
+            api.clone(),
+            &api.name,
+        )
+        .await?;
+        install_reporting(paths, &plan, s, events, cancel).await?;
+    }
+    let r = crate::perf::apply::resolve(
+        paths,
+        &inst.id,
+        s.catalog,
+        s.versions,
+        profile,
+        s.modrinth,
+        s.curseforge,
+    )
+    .await?;
+    for p in r.prereleases {
+        events(SetupEvent::Prerelease(p));
+    }
+    for skipped in &r.skipped {
+        events(SetupEvent::Skipped(skipped.clone()));
+    }
+    for plan in &r.plans {
+        install_reporting(paths, plan, s, events, cancel).await?;
+    }
+    crate::perf::apply::record(
+        paths,
+        &inst.id,
+        profile,
+        s.catalog.revision(),
+        r.skipped,
+        unix_now(),
+    )?;
+    let (local, sha512) = match &s.jar {
+        JarSource::Local(jar) => (true, copy_mod_jar(paths, &inst.id, jar)?),
+        JarSource::Shipped(shipped) => {
+            let trash = (shipped.trash_for)(&inst.id)?;
+            let sha = install_shipped_jar_from(
+                paths,
+                &inst.id,
+                shipped.manifest,
+                s.modrinth,
+                s.client,
+                &*trash,
+                s.progress.clone(),
+                cancel,
+                unix_now(),
+                shipped.prefix,
+            )
+            .await?;
+            (false, sha)
+        }
+    };
+    events(SetupEvent::Jar { local, sha512 });
+    write_options(paths, &inst.id)?;
+    let opts = LaunchOptions {
+        version: s.game.to_string(),
+        instance: Some(inst.id.clone()),
+        account: s.account.clone(),
+        java: None,
+        memory: Memory::Auto,
+        loader: Some(LoaderRequest {
+            kind: s.loader,
+            version: None,
+        }),
+        gc: s.gc,
+        priority: Priority::Normal,
+    };
+    let mut prepared = crate::launch::prepare_with_progress(
+        paths,
+        &opts,
+        s.endpoints,
+        s.runner.clone(),
+        s.progress.clone(),
+    )
+    .await?;
+    bench_property(&mut prepared, &format!("{BENCH_DIR}/{CONFIG_FILE}"))?;
+    Ok(Slot {
+        profile,
+        instance: inst.id,
+        prepared,
+    })
+}
+
+/// A profile's benchmark instance with its start prepared (`prepare_slot`).
+pub struct Slot {
+    pub profile: ProfileId,
+    pub instance: String,
+    pub prepared: Prepared,
+}
+
+/// What `run_series` reports while it runs. `index` counts from 1 up to `total`.
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // two events per run, minutes apart
+pub enum SeriesEvent {
+    /// A run starts: the game window has to come to the front and stay there.
+    RunStarted {
+        index: usize,
+        total: usize,
+        profile: ProfileId,
+        hud: Hud,
+        first: bool,
+    },
+    /// A run ended: its result (counted or not, see `BenchResult::counted`) or why it failed.
+    RunEnded {
+        index: usize,
+        total: usize,
+        profile: ProfileId,
+        hud: Hud,
+        first: bool,
+        outcome: Result<BenchResult>,
+    },
+}
+
+/// The results of a series: each run that brought a result, with its case.
+#[derive(Clone, Debug)]
+pub struct Series {
+    /// Every profile with every HUD case, in the order of the summary.
+    pub cases: Vec<Case>,
+    pub results: Vec<(Case, BenchResult)>,
+}
+
+/// The conditions of a series: the machine and the game of its last accepted run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Environment {
+    pub cpu: String,
+    pub ram_mb: Option<u64>,
+    pub renderer: String,
+    pub java: String,
+    pub gc: Vec<String>,
+    pub max_memory_mb: u64,
+}
+
+impl Environment {
+    /// "CPU: ..., RAM: ... MB, renderer: ..., Java ..., GC: ..., max memory ... MB".
+    pub fn line(&self) -> String {
+        format!(
+            "CPU: {}, RAM: {} MB, renderer: {}, Java {}, GC: {}, max memory {} MB",
+            self.cpu,
+            self.ram_mb.map_or("unknown".to_string(), |m| m.to_string()),
+            self.renderer,
+            self.java,
+            self.gc.join(", "),
+            self.max_memory_mb
+        )
+    }
+}
+
+impl Series {
+    pub fn summaries(&self) -> Vec<Summary> {
+        summarize(&self.cases, &self.results)
+    }
+
+    pub fn added(&self) -> Vec<Added> {
+        added_frame_times(&self.cases, &self.results)
+    }
+
+    /// The conditions of the last accepted run; `None` without one.
+    pub fn environment(&self, cpu: &str, ram_mb: Option<u64>) -> Option<Environment> {
+        self.results
+            .iter()
+            .rev()
+            .find(|(_, r)| r.accepted())
+            .map(|(_, r)| Environment {
+                cpu: cpu.to_string(),
+                ram_mb,
+                renderer: r.renderer.clone(),
+                java: r.java_version.clone(),
+                gc: r.gc.clone(),
+                max_memory_mb: r.max_memory_mb,
+            })
+    }
+
+    /// The summary the command line prints and the app copies: the table, one line per added
+    /// frame time, then the conditions after an empty line.
+    pub fn summary_text(&self, cpu: &str, ram_mb: Option<u64>) -> String {
+        let mut text = table(&self.summaries());
+        for a in self.added() {
+            text.push_str(&added_line(&a));
+            text.push('\n');
+        }
+        if let Some(env) = self.environment(cpu, ram_mb) {
+            text.push('\n');
+            text.push_str(&env.line());
+            text.push('\n');
+        }
+        text
+    }
+}
+
+/// This machine's processor name (`cpu_name`).
+#[cfg(not(test))]
+pub fn system_cpu() -> String {
+    cpu_name(
+        processor_name_string(),
+        std::env::var("PROCESSOR_IDENTIFIER").ok(),
+    )
+}
+
+/// The runs of a series over prepared `slots`: first one run per profile that creates the world
+/// (without HUD, not counted), then `runs` rounds of every profile with every HUD case
+/// (`run_order`). Each run gets its configuration (`write_config`, benchmark instances only) and
+/// goes through `run_once_with`. A failed run is reported and the series goes on; `cancel` ends it
+/// before the next run and, through the starter, during one, with `Cancelled` (the cancelled run
+/// reports nothing).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_series(
+    paths: &Paths,
+    slots: &[Slot],
+    huds: &[Hud],
+    runs: u32,
+    probe: &dyn ForegroundProbe,
+    starter: &dyn Starter,
+    events: &(dyn Fn(SeriesEvent) + Sync),
+    cancel: &CancelFlag,
+) -> Result<Series> {
+    let profiles: Vec<ProfileId> = slots.iter().map(|s| s.profile).collect();
+    let order: Vec<(Case, bool)> = profiles
+        .iter()
+        .map(|&p| ((p, Hud::Off), true))
+        .chain(
+            run_order(&profiles, huds, runs)
+                .into_iter()
+                .map(|c| (c, false)),
+        )
+        .collect();
+    let result = format!("{BENCH_DIR}/{RESULT_FILE}");
+    let total = order.len();
+    let mut results = Vec::new();
+    for (n, ((profile, hud), first)) in order.into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let slot = slots
+            .iter()
+            .find(|s| s.profile == profile)
+            .expect("the order names only the slots' profiles");
+        let config = BenchConfig::new(first, hud);
+        write_config(paths, &slot.instance, &config)?;
+        let index = n + 1;
+        events(SeriesEvent::RunStarted {
+            index,
+            total,
+            profile,
+            hud,
+            first,
+        });
+        let outcome = run_once_with(
+            &slot.prepared,
+            &result,
+            config.time_limit(),
+            hud,
+            probe,
+            starter,
+            cancel,
+        )
+        .await;
+        if matches!(outcome, Err(Error::Cancelled)) {
+            return Err(Error::Cancelled);
+        }
+        if let Ok(r) = &outcome {
+            results.push(((profile, hud), r.clone()));
+        }
+        events(SeriesEvent::RunEnded {
+            index,
+            total,
+            profile,
+            hud,
+            first,
+            outcome,
+        });
+    }
+    Ok(Series {
+        cases: profiles
+            .iter()
+            .flat_map(|&p| huds.iter().map(move |&h| (p, h)))
+            .collect(),
+        results,
+    })
 }
 
 #[cfg(test)]

@@ -82,6 +82,8 @@ pub enum ContentOp {
     Mods,
     /// A `.mrpack` import into a new instance.
     Pack,
+    /// A measurement (`bench.rs`) in its benchmark instances.
+    Bench,
 }
 
 /// A `.mrpack` the user picked in the dialog, kept for `pack_install`. The path never leaves

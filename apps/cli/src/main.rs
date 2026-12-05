@@ -866,223 +866,115 @@ async fn bench_cmd(
     gc: GcMode,
     account: Account,
 ) -> anyhow::Result<()> {
-    use hengst_core::content::book::list as installed;
-    use hengst_core::content::install::plan_install;
-    use hengst_core::content::{ContentProvider, VersionType};
-    use hengst_core::perf::bench;
+    use hengst_core::perf::bench::{self, JarSource, SeriesEvent, SetupEvent, ShippedJar};
     bench::check_supported(game, loader)?;
     let catalog = Catalog::shipped()?;
-    let manifest = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
-    let endpoints = ContentEndpoints::default();
-    let modrinth = Modrinth::new(http_client(), endpoints.modrinth);
-    let curseforge = CurseForge::new(endpoints.curseforge, curseforge_key());
+    let versions = fetch_manifest(&http_client(), paths, MANIFEST_URL).await?;
+    let content = ContentEndpoints::default();
+    let modrinth = Modrinth::new(http_client(), content.modrinth);
+    let curseforge = CurseForge::new(content.curseforge, curseforge_key());
     let sink: hengst_core::progress::ProgressSink = Arc::new(|event: Progress| {
         if let Some(line) = progress_line(&event) {
             eprintln!("{}", printable(&line));
         }
     });
-    let no_trash = |path: &std::path::Path| -> hengst_core::Result<()> {
-        Err(hengst_core::Error::Io(std::io::Error::other(format!(
-            "{} would be replaced; hengst bench never replaces mods",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        ))))
+    // The hashes are read before the install changes the book (`shipped_jar_hashes`).
+    let trash_for = |id: &str| -> hengst_core::Result<bench::Trash> {
+        let known = shipped_jar_hashes(paths, id)?;
+        Ok(Box::new(move |p: &std::path::Path| {
+            delete_companion_jar(p, &known)
+        }))
+    };
+    let jar = match jar {
+        Some(jar) => JarSource::Local(jar),
+        None => JarSource::Shipped(ShippedJar::new(
+            hengst_core::companion::Manifest::shipped()?,
+            &trash_for,
+        )),
+    };
+    let endpoints = Endpoints::default();
+    let client = http_client();
+    let setup = bench::Setup {
+        game,
+        loader,
+        catalog,
+        versions: &versions,
+        modrinth: &modrinth,
+        curseforge: curseforge.is_available().then_some(&curseforge),
+        client: &client,
+        jar,
+        account,
+        gc,
+        endpoints: &endpoints,
+        runner: Arc::new(SystemRunner),
+        progress: sink,
     };
     let cancel = CancelFlag::new();
-    let mut prepared = Vec::new();
-    for &profile in profiles {
-        let inst = bench::find_or_create(paths, game, loader, profile, unix_now())?;
-        println!(
-            "{}",
-            printable(&format!("{}: instance {}", profile.slug(), inst.id))
-        );
-        // The companion mod needs the API mod, also in Vanilla.
-        let api = modrinth
-            .versions(bench::api_project(loader), game, loader)
-            .await?;
-        let api = api
-            .iter()
-            .find(|v| v.version_type == VersionType::Release)
-            .or(api.first())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("no {} for {game}", bench::api_project(loader)))?;
-        let has_api = installed(paths, &inst.id)?.iter().any(|i| {
-            i.entry
-                .as_ref()
-                .is_some_and(|e| e.project_id == api.project_id)
-        });
-        let print_and_install = |plan: hengst_core::content::install::InstallPlan| {
-            for f in &plan.files {
-                println!(
-                    "{}",
-                    printable(&format!(
-                        "  install {} {}",
-                        f.title, f.version.file.file_name
-                    ))
-                );
-            }
-            let (sink, cancel, no_trash) = (sink.clone(), &cancel, &no_trash);
-            async move {
-                install(
-                    paths,
-                    &plan,
-                    &http_client(),
-                    no_trash,
-                    sink,
-                    cancel,
-                    unix_now(),
-                )
-                .await
-            }
-        };
-        // The API mod first: the profile is resolved afterwards, so its mods' dependency on the
-        // API mod finds it in the book instead of planning the same file a second time.
-        if !has_api {
-            let plan = plan_install(paths, &inst.id, &modrinth, api.clone(), &api.name).await?;
-            print_and_install(plan).await?;
-        }
-        let r = resolve_profile(
-            paths,
-            &inst.id,
-            catalog,
-            &manifest,
-            profile,
-            &modrinth,
-            curseforge.is_available().then_some(&curseforge),
-        )
-        .await?;
-        for p in &r.prereleases {
-            println!("{}", prerelease_line(p));
-        }
-        for s in &r.skipped {
-            println!("{}", skipped_line(s));
-        }
-        for plan in r.plans {
-            print_and_install(plan).await?;
-        }
-        record(
-            paths,
-            &inst.id,
-            profile,
-            catalog.revision(),
-            r.skipped,
-            unix_now(),
-        )?;
-        let sha = match jar {
-            Some(jar) => bench::copy_mod_jar(paths, &inst.id, jar)?,
-            None => {
-                let known = shipped_jar_hashes(paths, &inst.id)?;
-                bench::install_shipped_jar(
-                    paths,
-                    &inst.id,
-                    &modrinth,
-                    &http_client(),
-                    &|p| delete_companion_jar(p, &known),
-                    sink.clone(),
-                    &cancel,
-                    unix_now(),
-                )
-                .await?
-            }
-        };
-        let source = if jar.is_some() { "local" } else { "shipped" };
-        println!("  companion jar ({source}) SHA-512 {sha}");
-        bench::write_options(paths, &inst.id)?;
-        let opts = LaunchOptions {
-            version: game.to_string(),
-            instance: Some(inst.id.clone()),
-            account: account.clone(),
-            java: None,
-            memory: Memory::Auto,
-            loader: Some(LoaderRequest {
-                kind: loader,
-                version: None,
-            }),
-            gc,
-            priority: Priority::Normal,
-        };
-        let mut p = prepare_with_progress(
-            paths,
-            &opts,
-            &Endpoints::default(),
-            Arc::new(SystemRunner),
-            sink.clone(),
-        )
-        .await?;
-        bench::bench_property(
-            &mut p,
-            &format!("{}/{}", bench::BENCH_DIR, bench::CONFIG_FILE),
-        )?;
-        prepared.push((profile, inst.id, p));
-    }
-    let result = format!("{}/{}", bench::BENCH_DIR, bench::RESULT_FILE);
-    let mut results = Vec::new();
-    // The first run of each profile creates the world, without HUD.
-    let order: Vec<(bench::Case, bool)> = profiles
-        .iter()
-        .map(|&p| ((p, Hud::Off), true))
-        .chain(
-            bench::run_order(profiles, huds, runs)
-                .into_iter()
-                .map(|c| (c, false)),
-        )
-        .collect();
-    let probe = hengst_core::perf::foreground::SystemProbe;
-    for (n, ((profile, hud), first)) in order.iter().enumerate() {
-        let (_, id, p) = prepared.iter().find(|(q, _, _)| q == profile).unwrap();
-        let config = bench::BenchConfig::new(*first, *hud);
-        bench::write_config(paths, id, &config)?;
-        let label = format!(
-            "run {}/{} {} hud {}{}",
-            n + 1,
-            order.len(),
-            profile.slug(),
-            hud.slug(),
-            if *first {
-                " (first run, not counted)"
-            } else {
-                ""
-            }
-        );
-        println!("Bring the game window to the front and leave it there until the run ends.");
-        match bench::run_once(p, &result, config.time_limit(), *hud, &probe).await {
-            Ok(r) => {
-                println!("{}", printable(&bench_line(&label, &r)));
-                results.push(((*profile, *hud), r));
-            }
-            Err(e) => println!(
-                "{}",
-                printable(&format!("{label}: failed, {}", error_text(&e.into())))
+    let setup_line = |e: SetupEvent| {
+        let line = match e {
+            SetupEvent::Instance { profile, id } => format!("{}: instance {id}", profile.slug()),
+            SetupEvent::Installing { title, file } => format!("  install {title} {file}"),
+            SetupEvent::Prerelease(p) => prerelease_line(&p),
+            SetupEvent::Skipped(s) => skipped_line(&s),
+            SetupEvent::Jar { local, sha512 } => format!(
+                "  companion jar ({}) SHA-512 {sha512}",
+                if local { "local" } else { "shipped" }
             ),
+        };
+        println!("{}", printable(&line));
+    };
+    let mut slots = Vec::new();
+    for &profile in profiles {
+        slots.push(bench::prepare_slot(paths, &setup, profile, &setup_line, &cancel).await?);
+    }
+    let run_line = |e: SeriesEvent| match e {
+        SeriesEvent::RunStarted { .. } => {
+            println!("Bring the game window to the front and leave it there until the run ends.")
         }
-    }
-    let cases: Vec<bench::Case> = profiles
-        .iter()
-        .flat_map(|&p| huds.iter().map(move |&h| (p, h)))
-        .collect();
+        SeriesEvent::RunEnded {
+            index,
+            total,
+            profile,
+            hud,
+            first,
+            outcome,
+        } => {
+            let label = format!(
+                "run {index}/{total} {} hud {}{}",
+                profile.slug(),
+                hud.slug(),
+                if first {
+                    " (first run, not counted)"
+                } else {
+                    ""
+                }
+            );
+            let line = match outcome {
+                Ok(r) => bench_line(&label, &r),
+                Err(e) => format!("{label}: failed, {}", error_text(&e.into())),
+            };
+            println!("{}", printable(&line));
+        }
+    };
+    let series = bench::run_series(
+        paths,
+        &slots,
+        huds,
+        runs,
+        &hengst_core::perf::foreground::SystemProbe,
+        &bench::DirectStarter,
+        &run_line,
+        &cancel,
+    )
+    .await?;
     println!();
-    print!("{}", bench::table(&bench::summarize(&cases, &results)));
-    for added in bench::added_frame_times(&cases, &results) {
-        println!("{}", printable(&bench::added_line(&added)));
-    }
-    if let Some((_, r)) = results.iter().rev().find(|(_, r)| r.accepted()) {
-        println!();
-        println!(
-            "{}",
-            printable(&format!(
-                "CPU: {}, RAM: {} MB, renderer: {}, Java {}, GC: {}, max memory {} MB",
-                bench::cpu_name(
-                    bench::processor_name_string(),
-                    std::env::var("PROCESSOR_IDENTIFIER").ok()
-                ),
-                hengst_core::perf::memory::installed_memory_mb()
-                    .map_or("unknown".to_string(), |m| m.to_string()),
-                r.renderer,
-                r.java_version,
-                r.gc.join(", "),
-                r.max_memory_mb
-            ))
-        );
-    }
+    print!(
+        "{}",
+        printable(&series.summary_text(
+            &bench::system_cpu(),
+            hengst_core::perf::memory::installed_memory_mb().map(u64::from)
+        ))
+    );
     Ok(())
 }
 

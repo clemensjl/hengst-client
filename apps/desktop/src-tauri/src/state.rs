@@ -62,6 +62,8 @@ pub struct AppState {
     /// Where the Hengst mod comes from: the core's built-in manifest (tests and the `e2e` build
     /// may set their own, `companion.rs`).
     pub companion: crate::companion::CompanionSource,
+    /// Runs the app's measurements (`bench.rs`); tests replace the runner.
+    pub bench: crate::bench::BenchService,
 }
 
 /// The log line for a settings file that cannot be read; folders are cut (`strip_paths`).
@@ -133,6 +135,7 @@ impl AppState {
             gpu: Arc::new(GpuService::new(Arc::new(MemoryStore::new()), &paths)),
             catalog: Catalog::shipped().ok().map(|c| Arc::new(c.clone())),
             companion: crate::companion::CompanionSource::default(),
+            bench: crate::bench::BenchService::default(),
             paths,
         }
     }

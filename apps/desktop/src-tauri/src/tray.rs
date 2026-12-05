@@ -6,7 +6,8 @@
 //! | Running              | shown     | Open, Stop game, separator, Quit     | "Hengst Client: {name} läuft"   |
 //! | Stopping             | shown     | Open, separator, Quit                | "Hengst Client: {name} läuft"   |
 //!
-//! - The game starts (to Running): the icon appears; with `minimize_on_launch` the window hides.
+//! - The game starts (to Running): the icon appears; with `minimize_on_launch` the window hides,
+//!   except for the runs of a measurement (`hides_on_launch`).
 //! - The game ends (Running or Stopping to Idle): the icon goes; a hidden or minimized window is
 //!   shown and restored, never focused (Windows may flash its taskbar button instead).
 //! - Closing the window while a game runs hides it; otherwise the window closes and the app quits
@@ -83,6 +84,12 @@ pub struct Reaction {
     /// The tray icon exists after the change.
     pub tray: bool,
     pub window: WindowChange,
+}
+
+/// Whether a starting game hides the window: with `minimize_on_launch`, but never for the runs of
+/// a measurement, whose dialog shows the progress.
+pub fn hides_on_launch(minimize_on_launch: bool, measuring: bool) -> bool {
+    minimize_on_launch && !measuring
 }
 
 /// What the move from `before` to `after` does to the tray and the window.
@@ -453,8 +460,10 @@ async fn instance_name<R: Runtime>(app: &AppHandle<R>, state: &GameStateDto) -> 
 }
 
 async fn apply<R: Runtime>(app: &AppHandle<R>, before: &GameStateDto, after: &GameStateDto) {
-    let settings = app.state::<AppState>().settings.get();
-    let reaction = react(before, after, settings.minimize_on_launch);
+    let state = app.state::<AppState>();
+    let settings = state.settings.get();
+    let hide = hides_on_launch(settings.minimize_on_launch, state.game.measuring());
+    let reaction = react(before, after, hide);
     let lang = lang_of(settings.language);
     let mut tray_shown = false;
     if reaction.tray {
@@ -701,6 +710,15 @@ mod tests {
         // The committing start first: its game may run afterwards, then the quit asks.
         assert_eq!(exit_step(true, true), ExitStep::WaitForStart);
         assert_eq!(exit_step(true, false), ExitStep::WaitForStart);
+    }
+
+    /// A measuring run never hides the window: the measurement's dialog stays where it is.
+    #[test]
+    fn a_measurement_never_hides_the_window() {
+        assert!(hides_on_launch(true, false));
+        assert!(!hides_on_launch(true, true));
+        assert!(!hides_on_launch(false, false));
+        assert!(!hides_on_launch(false, true));
     }
 
     /// The window per state change, with and without "minimize to the notification area".

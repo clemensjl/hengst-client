@@ -159,7 +159,8 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             (ErrorCode::ProfileNoRange, None)
         }
         Error::GpuPreference(_) => (ErrorCode::GpuPreference, None),
-        // The shipped data is checked by a test; the benchmark only runs from the CLI.
+        // The shipped data is checked by a test. A measurement asks only for pairs it offers
+        // (`bench.rs`), and a refused result shows as a failed run: no message of its own.
         Error::ProfileData(_) | Error::BenchInvalid(_) | Error::BenchUnsupported { .. } => {
             (ErrorCode::Internal, None)
         }
@@ -1039,7 +1040,7 @@ mod mapping_tests {
                 None,
                 &[],
             ),
-            // Only the shipped data or the CLI benchmark can cause these: internal for the app.
+            // Only the shipped data or a refused measuring result can cause these: internal.
             row(
                 Error::ProfileData("unsupported schema".into()),
                 ErrorCode::Internal,

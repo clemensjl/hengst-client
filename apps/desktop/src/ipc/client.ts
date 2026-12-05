@@ -1,6 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AccountsDto } from "./bindings/AccountsDto";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { BenchEvent } from "./bindings/BenchEvent";
+import type { BenchOfferDto } from "./bindings/BenchOfferDto";
 import type { CategoryDto } from "./bindings/CategoryDto";
 import type { CompanionOfferDto } from "./bindings/CompanionOfferDto";
 import type { CompanionPlanDto } from "./bindings/CompanionPlanDto";
@@ -358,4 +360,24 @@ export const api = {
    */
   companionPlan: (instance: string): Promise<CompanionPlanDto> =>
     guard(invoke<CompanionPlanDto>("companion_plan", { instance })),
+  /** Whether the instance's game version and loader can be measured in this build. */
+  benchOffer: (instance: string): Promise<BenchOfferDto> =>
+    guard(invoke<BenchOfferDto>("bench_offer", { instance })),
+  /**
+   * Starts a measurement in the benchmark instances of the instance's game version and loader
+   * (`runs` from 1 to 5). Resolves with its id at once; `preparing` arrives first, then one of
+   * `finished`, `failed`, `cancelled`.
+   */
+  benchStart: (
+    instance: string,
+    profiles: ProfileIdDto[],
+    runs: number,
+    onEvent: (e: BenchEvent) => void,
+  ): Promise<number> => {
+    const channel = new Channel<BenchEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("bench_start", { instance, profiles, runs, channel }));
+  },
+  /** `true` if the measurement was running; its current game ends and it reports `cancelled`. */
+  benchCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("bench_cancel", { op })),
 };

@@ -564,6 +564,25 @@ async fn no_dto_or_event_contains_a_token() {
         )
         .unwrap(),
     );
+    // Measuring: the offer for the instance with the fake token and a refused start of it.
+    seen.push(
+        serde_json::to_string(
+            &hengst_desktop_lib::bench::offer(&state, "9.9".into())
+                .await
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let refused = hengst_desktop_lib::bench::start(
+        &state,
+        "9.9".into(),
+        vec![hengst_desktop_lib::dto::profiles::ProfileIdDto::Vanilla],
+        3,
+        Arc::new(|_| {}),
+    )
+    .await
+    .unwrap_err();
+    seen.push(serde_json::to_string(&refused).unwrap());
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

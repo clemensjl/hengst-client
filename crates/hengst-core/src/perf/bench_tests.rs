@@ -876,3 +876,218 @@ async fn bench_without_manifest_entry_asks_for_mod_jar() {
     assert!(server.received_requests().await.unwrap().is_empty());
     assert!(!b.dir.join("mods").exists());
 }
+
+/// A starter that starts no process: it reports pid 4242 and writes the next scripted result
+/// (`None`: no result file), or cancels the series on call `cancel_at`.
+struct Scripted {
+    results: std::sync::Mutex<std::collections::VecDeque<Option<Value>>>,
+    cancel_at: Option<usize>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Scripted {
+    fn new(results: Vec<Option<Value>>, cancel_at: Option<usize>) -> Scripted {
+        Scripted {
+            results: std::sync::Mutex::new(results.into()),
+            cancel_at,
+            calls: Default::default(),
+        }
+    }
+}
+
+impl Starter for Scripted {
+    fn run<'a>(
+        &'a self,
+        p: &'a Prepared,
+        _limit: Duration,
+        cancel: &'a CancelFlag,
+        started: &'a (dyn Fn(u32) + Send + Sync),
+    ) -> StartFuture<'a> {
+        Box::pin(async move {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            started(4242);
+            if self.cancel_at == Some(n) {
+                cancel.cancel();
+                return Ok(Some(1));
+            }
+            if let Some(v) = self.results.lock().unwrap().pop_front().flatten() {
+                std::fs::write(p.game_dir.join(BENCH_DIR).join(RESULT_FILE), bytes(&v)).unwrap();
+            }
+            Ok(Some(0))
+        })
+    }
+}
+
+/// The scripted game is always in front.
+struct Front;
+
+impl ForegroundProbe for Front {
+    fn owner_pid(&self) -> Option<u32> {
+        Some(4242)
+    }
+}
+
+/// Benchmark instances for Vanilla and Max FPS with a start prepared into each.
+fn slots(paths: &Paths) -> Vec<Slot> {
+    [ProfileId::Vanilla, ProfileId::MaxFps]
+        .into_iter()
+        .map(|profile| {
+            let i = find_or_create(paths, "1.21.11", LoaderKind::Fabric, profile, 1).unwrap();
+            Slot {
+                profile,
+                instance: i.id.clone(),
+                prepared: prepared(&i.dir),
+            }
+        })
+        .collect()
+}
+
+type Events = std::sync::Mutex<Vec<String>>;
+
+/// Each event as one line, the outcome as "counted", "invalid <problems>" or "failed <why>".
+fn record_event(seen: &Events) -> impl Fn(SeriesEvent) + Sync + '_ {
+    move |e| {
+        let line = match e {
+            SeriesEvent::RunStarted {
+                index,
+                total,
+                profile,
+                first,
+                ..
+            } => format!("start {index}/{total} {} first={first}", profile.slug()),
+            SeriesEvent::RunEnded { index, outcome, .. } => match outcome {
+                Ok(r) if r.counted() => format!("end {index} counted"),
+                Ok(r) if r.first_run => format!("end {index} first"),
+                Ok(r) => format!("end {index} invalid {}", r.problems.join(",")),
+                Err(e) => format!("end {index} failed {e}"),
+            },
+        };
+        seen.lock().unwrap().push(line);
+    }
+}
+
+fn first_run() -> Option<Value> {
+    let mut v = good();
+    v["firstRun"] = json!(true);
+    Some(v)
+}
+
+#[tokio::test]
+async fn run_series_is_shared_by_cli_and_app() {
+    let (_dir, paths) = data();
+    let slots = slots(&paths);
+    let mut unfocused = good();
+    unfocused["valid"] = json!(false);
+    unfocused["problems"] = json!(["unfocused"]);
+    // Two first runs, then two rounds of Vanilla and Max FPS; the 4th is invalid, the 5th wrote
+    // nothing.
+    let starter = Scripted::new(
+        vec![
+            first_run(),
+            first_run(),
+            Some(good()),
+            Some(unfocused),
+            None,
+            Some(good()),
+        ],
+        None,
+    );
+    let seen = Events::default();
+    let series = run_series(
+        &paths,
+        &slots,
+        &[Hud::Off],
+        2,
+        &Front,
+        &starter,
+        &record_event(&seen),
+        &CancelFlag::new(),
+    )
+    .await
+    .unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(
+        seen[..4],
+        [
+            "start 1/6 vanilla first=true",
+            "end 1 first",
+            "start 2/6 max-fps first=true",
+            "end 2 first",
+        ]
+    );
+    assert_eq!(seen[5], "end 3 counted");
+    assert_eq!(seen[7], "end 4 invalid unfocused");
+    assert!(
+        seen[9].starts_with("end 5 failed ") && seen[9].contains("no result file"),
+        "{}",
+        seen[9]
+    );
+    assert_eq!(seen.len(), 12);
+    // The failed run brings no figures; the invalid one counts as invalid.
+    assert_eq!(series.results.len(), 5);
+    let summaries = series.summaries();
+    assert_eq!(
+        (
+            summaries[0].counted,
+            summaries[1].counted,
+            summaries[1].invalid
+        ),
+        (1, 1, 1)
+    );
+    // One text for the command line and the app: table, added frame times, environment.
+    let expected = format!(
+        "{}\nCPU: Test CPU, RAM: 16384 MB, renderer: Test GPU, Java 21.0.5, GC: G1 Young \
+         Generation, G1 Old Generation, max memory 4096 MB\n",
+        table(&summarize(&series.cases, &series.results))
+    );
+    assert_eq!(series.summary_text("Test CPU", Some(16384)), expected);
+    let env = series.environment("Test CPU", None).unwrap();
+    assert!(env.line().contains("RAM: unknown MB"), "{}", env.line());
+}
+
+#[tokio::test]
+async fn run_series_stops_when_cancelled() {
+    let (_dir, paths) = data();
+    let slots = slots(&paths);
+    let starter = Scripted::new(vec![first_run(), first_run(), Some(good())], Some(2));
+    let seen = Events::default();
+    let cancel = CancelFlag::new();
+    let r = run_series(
+        &paths,
+        &slots,
+        &[Hud::Off],
+        1,
+        &Front,
+        &starter,
+        &record_event(&seen),
+        &cancel,
+    )
+    .await;
+    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    // The cancelled run reports nothing and no further run starts.
+    assert_eq!(
+        seen.into_inner().unwrap(),
+        [
+            "start 1/4 vanilla first=true",
+            "end 1 first",
+            "start 2/4 max-fps first=true",
+            "end 2 first",
+            "start 3/4 vanilla first=false",
+        ]
+    );
+    // Cancelled before it starts: nothing runs.
+    let starter = Scripted::new(vec![], None);
+    let r = run_series(
+        &paths,
+        &slots,
+        &[Hud::Off],
+        1,
+        &Front,
+        &starter,
+        &|_| {},
+        &cancel,
+    )
+    .await;
+    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    assert_eq!(starter.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}

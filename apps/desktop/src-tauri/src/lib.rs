@@ -26,6 +26,7 @@ compile_error!("a release build needs the `custom-protocol` feature, which `pnpm
 pub mod accounts;
 #[cfg(test)]
 mod acl_tests;
+pub mod bench;
 pub mod commands;
 pub mod companion;
 pub mod content;
