@@ -21,6 +21,7 @@ import io.github.clemensjl.hengst.mod.common.hud.FrameCounter;
 import io.github.clemensjl.hengst.mod.common.hud.HudContext;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
 import io.github.clemensjl.hengst.mod.common.hud.HudRenderer;
+import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
@@ -740,6 +741,26 @@ public final class HengstCore {
         } catch (RuntimeException e) {
             failure(SITE_OPEN, "opening the HUD editor", e);
         }
+    }
+
+    /**
+     * Whether the adapter should hide the game's own effect icons this frame: true while the potion effects module
+     * runs (in the player's HUD, or in a measuring run's HUD case) with {@code hide_vanilla} on, on a version whose HUD
+     * has such icons (not 1.8.9). Modern adapters call it from their effect-overlay hook. Allocation free.
+     */
+    public boolean hideVanillaEffects() {
+        HudRenderer r = bench != null ? benchHud : renderer;
+        if (r == null) {
+            return false;
+        }
+        HudModule[] m = r.activeModules();
+        ModuleConfig[] c = r.activeConfigs();
+        for (int i = 0; i < m.length && i < c.length; i++) {
+            if (m[i] instanceof PotionEffectsModule) {
+                return ((PotionEffectsModule) m[i]).hidesVanilla(c[i], platform.version());
+            }
+        }
+        return false;
     }
 
     /**
