@@ -1,6 +1,6 @@
 [package]
 name = "hengst-desktop"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 # tauri 2.12 needs Rust 1.90; the core and the CLI keep the workspace value.
 rust-version = "1.90"
