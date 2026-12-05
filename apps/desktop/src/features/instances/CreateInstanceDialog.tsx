@@ -562,6 +562,14 @@ function CreateForm({
   const name = draft.nameEdited ? draft.name : game ? suggestName(game, loaderInfo) : "";
   const problem = nameProblem(name);
   const shownProblem = validated ? problem : null;
+  // The name field with its error line, brought into view of the scrolling body when the error
+  // shows while the field has focus or a create was refused (at 1366 × 768 the line lay below it).
+  const nameGroupRef = useRef<HTMLDivElement>(null);
+  const [revealName, setRevealName] = useState(0);
+  useEffect(() => {
+    if (shownProblem && (revealName > 0 || document.activeElement === nameRef.current))
+      nameGroupRef.current?.scrollIntoView({ block: "nearest" });
+  }, [shownProblem, revealName]);
   // The check and the counter count the same string the backend keeps.
   const count = nameLength(name);
 
@@ -577,6 +585,7 @@ function CreateForm({
     if (problem) {
       setValidated(true);
       nameRef.current?.focus();
+      setRevealName((n) => n + 1);
       return;
     }
     running.current = true;
@@ -843,7 +852,7 @@ function CreateForm({
           </div>
         )}
 
-        <div className="flex flex-col gap-2">
+        <div ref={nameGroupRef} className="flex flex-col gap-2">
           <Label htmlFor={ids.name}>{t("instances.form.name")}</Label>
           <Input
             ref={nameRef}

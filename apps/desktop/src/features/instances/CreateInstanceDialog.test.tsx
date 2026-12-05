@@ -255,6 +255,35 @@ describe("CreateInstanceDialog", () => {
     expect(nameField()).toHaveProperty("value", "Line oneline two");
   });
 
+  // At 1366 × 768 the name's error line lay under the visible part of the dialog (Phase 6).
+  it("name_error_scrolls_into_view: the field with its error line is brought into view", async () => {
+    await setup();
+    await versionsLoaded();
+    const scrolled = vi.mocked(Element.prototype.scrollIntoView);
+    scrolled.mockClear();
+    fireEvent.change(nameField(), { target: { value: "x".repeat(65) } });
+    fireEvent.click(createButton());
+    await act(async () => {});
+    const line = within(dialog()).getByText("At most 64 characters.");
+    const targets = scrolled.mock.contexts as Element[];
+    expect(targets.some((el) => el.contains(line) && el.contains(nameField()))).toBe(true);
+    const call =
+      scrolled.mock.calls[scrolled.mock.contexts.findIndex((el) => (el as Element).contains(line))];
+    expect(call[0]).toMatchObject({ block: "nearest" });
+  });
+
+  it("focus_moves_to_the_invalid_field: a refused create focuses the name", async () => {
+    const backend = await setup();
+    await versionsLoaded();
+    fireEvent.change(nameField(), { target: { value: "   " } });
+    createButton().focus();
+    fireEvent.click(createButton());
+    await act(async () => {});
+    expect(document.activeElement).toBe(nameField());
+    expect(within(dialog()).getByText("Enter a name.")).toBeTruthy();
+    expect(backend.count("instance_create")).toBe(0);
+  });
+
   it("offline with a cached list shows the offline caption, with another refresh failure the not-current caption", async () => {
     await setup();
     await versionsLoaded();
