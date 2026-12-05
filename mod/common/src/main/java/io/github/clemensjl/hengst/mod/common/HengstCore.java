@@ -19,6 +19,7 @@ import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
 import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
@@ -165,6 +166,7 @@ public final class HengstCore {
     private final TabPingTweak tabPing;
     private final SaturationTweak saturation;
     private final CrosshairTweak crosshair;
+    private final OverlaysTweak overlays;
     // The tweaks that run now, rebuilt with every configuration pass; ticked by onClientTick.
     private VanillaTweak[] activeTweaks = new VanillaTweak[0];
 
@@ -181,6 +183,7 @@ public final class HengstCore {
         tabPing = (TabPingTweak) registry.byId("tab_ping");
         saturation = (SaturationTweak) registry.byId("saturation");
         crosshair = (CrosshairTweak) registry.byId("crosshair");
+        overlays = (OverlaysTweak) registry.byId("overlays");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -830,6 +833,11 @@ public final class HengstCore {
             failure(SITE_TWEAK_RENDER, "the crosshair", e);
             return false;
         }
+    }
+
+    /** 38 for the adapters' fire, pumpkin and shield hooks. */
+    public OverlaysTweak overlaysTweak() {
+        return overlays;
     }
 
     /** 19 for the adapters' player list hook. */

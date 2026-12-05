@@ -191,4 +191,23 @@ class HengstCoreTweaksTest {
         assertTrue(core.tabPingTweak() == core.registry().byId("tab_ping"));
         assertFalse(core.tabPingTweak().active());
     }
+
+    @Test void the_overlays_tweak_follows_the_profile_and_the_lock() {
+        RestrictionPolicy lockOnServer = new RestrictionPolicy() {
+            @Override public boolean restricted(Feature feature, String server) {
+                return "mc.example.net".equals(server);
+            }
+        };
+        HengstCore core = HengstCore.start(platform, time, clock, lockOnServer);
+        assertTrue(core.overlaysTweak() == core.registry().byId("overlays"));
+        assertFalse(core.overlaysTweak().hidesPumpkin());
+        core.activeProfile().module("overlays").setEnabled(true);
+        core.applyConfigForTest();
+        assertTrue(core.overlaysTweak().hidesPumpkin());
+        assertEquals(0.3f, core.overlaysTweak().fireOffset());
+        platform.serverAddress = "mc.example.net";
+        core.onClientTick();
+        assertFalse(core.overlaysTweak().hidesPumpkin());
+        assertEquals(0f, core.overlaysTweak().fireOffset());
+    }
 }

@@ -5,6 +5,7 @@ import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
@@ -53,6 +54,7 @@ public final class FeatureCatalog {
         all.add(new SaturationTweak());
         all.add(new StopwatchModule());
         all.add(new CrosshairTweak());
+        all.add(new OverlaysTweak());
         return all;
     }
 
