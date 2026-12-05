@@ -3,6 +3,7 @@
 
 pub mod apply;
 pub mod bench;
+pub mod foreground;
 pub mod gpu;
 pub mod jvm;
 pub mod memory;

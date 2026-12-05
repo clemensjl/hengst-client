@@ -16,6 +16,8 @@
 //!   fields, known problem codes, finite numbers in range), else `BenchInvalid`.
 //! - A run has a hard time limit: after it, the game process this run started is killed (and no
 //!   other), and the run fails.
+//! - During a run the launcher only reads which process owns the foreground window
+//!   (`perf::foreground`); it never moves a window.
 
 use crate::content::book::{mods_dir, plain_file};
 use crate::error::{Error, Result};
@@ -23,6 +25,7 @@ use crate::instances::{self, Instance, InstanceLoader, Listed, NewInstance};
 use crate::launch::Prepared;
 use crate::loaders::LoaderKind;
 use crate::paths::{join_relative, write_atomic_sync, Paths, Replace};
+use crate::perf::foreground::{self, ForegroundProbe};
 use crate::perf::profiles::ProfileId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -60,6 +63,50 @@ pub const PROBLEMS: [&str; 7] = [
     "frameCapacity",
     "noFrames",
 ];
+
+/// The launcher's own problem code: the game was not in front during the measurement.
+pub const NOT_FOREGROUND: &str = "notForeground";
+
+/// Which HUD modules the mod draws while it measures (`hud` in the configuration).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hud {
+    /// No module (the baseline).
+    Off,
+    /// The four M0 modules at their default places.
+    Default,
+    /// Every HUD module the game version supports.
+    All,
+}
+
+impl Hud {
+    pub const ALL: [Hud; 3] = [Hud::Off, Hud::Default, Hud::All];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Hud::Off => "off",
+            Hud::Default => "default",
+            Hud::All => "all",
+        }
+    }
+}
+
+impl std::str::FromStr for Hud {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        Hud::ALL
+            .into_iter()
+            .find(|h| h.slug() == s)
+            .ok_or_else(|| "expected off, default or all".to_string())
+    }
+}
+
+impl std::fmt::Display for Hud {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.slug())
+    }
+}
 
 /// The API mod the companion mod needs, as its Modrinth project id (as in the catalogue's
 /// `projects`): versions are kept only when their project id is the one asked for.
@@ -100,11 +147,15 @@ pub struct BenchConfig {
     pub degrees_per_second: f64,
     pub pitch: f64,
     pub first_run: bool,
+    /// Ignored by jars from before this field; their results carry no `hud` (`check_hud`).
+    pub hud: Hud,
+    /// How long the mod waits for the window's focus before it gives up with `unfocused`.
+    pub focus_wait_seconds: u32,
 }
 
 impl BenchConfig {
     /// The defaults of the spec, a fixed world and seed, `RESULT_FILE`.
-    pub fn new(first_run: bool) -> BenchConfig {
+    pub fn new(first_run: bool, hud: Hud) -> BenchConfig {
         BenchConfig {
             schema: 1,
             world: "hengst-bench".into(),
@@ -115,12 +166,17 @@ impl BenchConfig {
             degrees_per_second: 6.0,
             pitch: 0.0,
             first_run,
+            hud,
+            focus_wait_seconds: 300,
         }
     }
 
     /// How long a run with this configuration may take before it is stopped.
     pub fn time_limit(&self) -> Duration {
-        START_ALLOWANCE + Duration::from_secs(u64::from(self.warmup_seconds + self.measure_seconds))
+        START_ALLOWANCE
+            + Duration::from_secs(u64::from(
+                self.focus_wait_seconds + self.warmup_seconds + self.measure_seconds,
+            ))
     }
 }
 
@@ -152,13 +208,110 @@ pub struct BenchResult {
     pub max_memory_mb: u64,
     pub mod_count: u32,
     pub renderer: String,
+    /// Echo of the configuration's `hud`; absent in results of jars from before it.
+    #[serde(default)]
+    pub hud: Option<String>,
+    /// Wall clock (ms since the Unix epoch) at the start and end of the measurement; absent in
+    /// results of jars from before them.
+    #[serde(default)]
+    pub measure_start_millis: Option<u64>,
+    #[serde(default)]
+    pub measure_end_millis: Option<u64>,
+    /// Problems the launcher found itself (`NOT_FOREGROUND`); never read from the file.
+    #[serde(skip)]
+    pub local_problems: Vec<String>,
 }
 
 impl BenchResult {
-    /// Counted in the summary: valid, and not the run that created the world.
+    /// Counted in the summary: valid, without a problem of the launcher's own, and not the run
+    /// that created the world.
     pub fn counted(&self) -> bool {
-        self.valid && !self.first_run
+        self.valid && self.local_problems.is_empty() && !self.first_run
     }
+
+    /// Valid by the mod and by the launcher's own checks.
+    pub fn accepted(&self) -> bool {
+        self.valid && self.local_problems.is_empty()
+    }
+
+    /// The mean frame time in ms (`durationMs / frames`), `None` without frames.
+    pub fn mean_frame_ms(&self) -> Option<f64> {
+        (self.frames > 0).then(|| self.duration_ms / self.frames as f64)
+    }
+}
+
+/// Refuses a result whose HUD echo is not the case asked for. A result without the echo comes
+/// from a jar that only measures without HUD.
+pub fn check_hud(r: &BenchResult, asked: Hud) -> Result<()> {
+    if r.hud.as_deref().unwrap_or(Hud::Off.slug()) == asked.slug() {
+        return Ok(());
+    }
+    Err(bad(
+        "the companion jar does not support the HUD case; build a newer one",
+    ))
+}
+
+/// Marks the run `NOT_FOREGROUND` when one of the moments the game was not in front (`gaps`, ms
+/// since the Unix epoch) lies in the measure window. A result without the window (a jar from
+/// before it) is left to the mod's own focus check.
+pub fn mark_foreground(r: &mut BenchResult, gaps: &[u64]) {
+    if let (Some(start), Some(end)) = (r.measure_start_millis, r.measure_end_millis) {
+        if gaps.iter().any(|g| (start..=end).contains(g))
+            && !r.local_problems.iter().any(|p| p == NOT_FOREGROUND)
+        {
+            r.local_problems.push(NOT_FOREGROUND.to_string());
+        }
+    }
+}
+
+/// The processor's model name from the registry value `ProcessorNameString`, else
+/// `PROCESSOR_IDENTIFIER` (family and stepping), else "unknown".
+pub fn cpu_name(registry: Option<String>, identifier: Option<String>) -> String {
+    [registry, identifier]
+        .into_iter()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\ProcessorNameString`, read only. Not
+/// compiled into this crate's tests, so no test reaches the registry.
+#[cfg(all(windows, not(test)))]
+pub fn processor_name_string() -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, value) = (
+        wide(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"),
+        wide("ProcessorNameString"),
+    );
+    let mut buf = [0u16; 256];
+    let mut bytes = (buf.len() * 2) as u32;
+    // SAFETY: key and value are NUL-terminated UTF-16; `buf` is writable for `bytes` bytes and the
+    // call writes at most that many (a longer value fails with ERROR_MORE_DATA).
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return None;
+    }
+    let len = (bytes as usize / 2).saturating_sub(1).min(buf.len());
+    String::from_utf16(&buf[..len]).ok()
+}
+
+/// Without Windows there is no such registry value.
+#[cfg(all(not(windows), not(test)))]
+pub fn processor_name_string() -> Option<String> {
+    None
 }
 
 /// Parses and checks a result file's bytes. Anything outside the contract is `BenchInvalid`.
@@ -205,6 +358,14 @@ pub fn parse_result(bytes: &[u8]) -> Result<BenchResult> {
         || !r.gc.iter().all(|g| short(g, 64))
     {
         return Err(bad("the result file has a text field out of range"));
+    }
+    if r.hud.as_deref().is_some_and(|h| h.parse::<Hud>().is_err()) {
+        return Err(bad("the result file names an unknown HUD case"));
+    }
+    match (r.measure_start_millis, r.measure_end_millis) {
+        (None, None) => {}
+        (Some(start), Some(end)) if start <= end => {}
+        _ => return Err(bad("the result file has an inconsistent measure window")),
     }
     Ok(r)
 }
@@ -438,24 +599,73 @@ pub fn bench_property(p: &mut Prepared, config: &str) -> Result<()> {
 }
 
 /// Starts the prepared game, waits at most `limit` (then kills this game and fails) and reads the
-/// result file `result` (relative to the game folder).
-pub async fn run_once(p: &Prepared, result: &str, limit: Duration) -> Result<BenchResult> {
+/// result file `result` (relative to the game folder). Meanwhile `probe` is asked every
+/// `foreground::INTERVAL` whether the started process owns the foreground window; a moment
+/// without it inside the measure window marks the run `NOT_FOREGROUND`. A result for another HUD
+/// case than `hud` fails the run (`check_hud`).
+pub async fn run_once(
+    p: &Prepared,
+    result: &str,
+    limit: Duration,
+    hud: Hud,
+    probe: &dyn ForegroundProbe,
+) -> Result<BenchResult> {
     let file = join_relative(&p.game_dir, result)?;
-    match crate::launch::run_until(p, Some(limit)).await? {
-        None => Err(bad(format!(
-            "the game did not end within {} s and was stopped",
-            limit.as_secs()
-        ))),
+    let pid = std::sync::atomic::AtomicU32::new(0);
+    let mut gaps = Vec::new();
+    let run = crate::launch::run_until_with(p, Some(limit), |id| {
+        pid.store(id, std::sync::atomic::Ordering::Relaxed)
+    });
+    let watch = async {
+        let mut tick = tokio::time::interval(foreground::INTERVAL);
+        loop {
+            tick.tick().await;
+            let id = pid.load(std::sync::atomic::Ordering::Relaxed);
+            if id != 0 {
+                foreground::sample(probe, id, unix_millis(), &mut gaps);
+            }
+        }
+    };
+    let ended = tokio::select! {
+        ended = run => ended?,
+        never = watch => never,
+    };
+    let mut r = match ended {
+        None => {
+            return Err(bad(format!(
+                "the game did not end within {} s and was stopped",
+                limit.as_secs()
+            )))
+        }
         Some(code) => read_result(&file).map_err(|e| match e {
             Error::BenchInvalid(why) => bad(format!("{why} (game exit code {code})")),
             other => other,
-        }),
-    }
+        })?,
+    };
+    check_hud(&r, hud)?;
+    mark_foreground(&mut r, &gaps);
+    Ok(r)
 }
 
-/// The order of the runs: the profiles in turn, `runs` rounds (A B C A B C).
-pub fn run_order(profiles: &[ProfileId], runs: u32) -> Vec<ProfileId> {
-    (0..runs).flat_map(|_| profiles.iter().copied()).collect()
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A profile measured with a HUD case.
+pub type Case = (ProfileId, Hud);
+
+/// The order of the runs: per round each profile, within it each HUD case
+/// (A-off A-default B-off B-default, then again), `runs` rounds.
+pub fn run_order(profiles: &[ProfileId], huds: &[Hud], runs: u32) -> Vec<Case> {
+    (0..runs)
+        .flat_map(|_| {
+            profiles
+                .iter()
+                .flat_map(|&p| huds.iter().map(move |&h| (p, h)))
+        })
+        .collect()
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -468,10 +678,11 @@ fn median(mut v: Vec<f64>) -> f64 {
     }
 }
 
-/// Medians over the counted runs of one profile.
+/// Medians over the counted runs of one profile and HUD case.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     pub profile: ProfileId,
+    pub hud: Hud,
     pub counted: usize,
     pub invalid: usize,
     pub avg_fps: f64,
@@ -480,22 +691,30 @@ pub struct Summary {
     pub p99_frame_ms: f64,
 }
 
-/// One `Summary` per profile, in the order of `profiles`.
-pub fn summarize(profiles: &[ProfileId], runs: &[(ProfileId, BenchResult)]) -> Vec<Summary> {
-    profiles
+fn counted_of(runs: &[(Case, BenchResult)], case: Case) -> Vec<&BenchResult> {
+    runs.iter()
+        .filter(|(c, r)| *c == case && r.counted())
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// One `Summary` per case, in the order of `cases`.
+pub fn summarize(cases: &[Case], runs: &[(Case, BenchResult)]) -> Vec<Summary> {
+    cases
         .iter()
-        .map(|&profile| {
+        .map(|&(profile, hud)| {
             let mine: Vec<&BenchResult> = runs
                 .iter()
-                .filter(|(p, _)| *p == profile)
+                .filter(|(c, _)| *c == (profile, hud))
                 .map(|(_, r)| r)
                 .collect();
-            let counted: Vec<&&BenchResult> = mine.iter().filter(|r| r.counted()).collect();
+            let counted = counted_of(runs, (profile, hud));
             let of = |f: fn(&BenchResult) -> f64| median(counted.iter().map(|r| f(r)).collect());
             Summary {
                 profile,
+                hud,
                 counted: counted.len(),
-                invalid: mine.iter().filter(|r| !r.valid).count(),
+                invalid: mine.iter().filter(|r| !r.accepted()).count(),
                 avg_fps: of(|r| r.avg_fps),
                 one_percent_low_fps: of(|r| r.one_percent_low_fps),
                 median_frame_ms: of(|r| r.median_frame_ms),
@@ -508,7 +727,7 @@ pub fn summarize(profiles: &[ProfileId], runs: &[(ProfileId, BenchResult)]) -> V
 /// The summary as a Markdown table (medians; `-` without counted runs).
 pub fn table(summaries: &[Summary]) -> String {
     let mut t = String::from(
-        "| Profile | Runs | Avg FPS | 1% low FPS | Median frame ms | p99 frame ms |\n|---|---|---|---|---|---|\n",
+        "| Profile | HUD | Runs | Avg FPS | 1% low FPS | Median frame ms | p99 frame ms |\n|---|---|---|---|---|---|---|\n",
     );
     for s in summaries {
         let cell = |v: f64, digits: usize| {
@@ -519,8 +738,9 @@ pub fn table(summaries: &[Summary]) -> String {
             }
         };
         t.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
             s.profile.slug(),
+            s.hud.slug(),
             s.counted,
             cell(s.avg_fps, 1),
             cell(s.one_percent_low_fps, 1),
@@ -529,6 +749,50 @@ pub fn table(summaries: &[Summary]) -> String {
         ));
     }
     t
+}
+
+/// The frame time a HUD case adds to its profile without HUD.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Added {
+    pub profile: ProfileId,
+    pub hud: Hud,
+    /// Median mean frame time of the case minus the same median without HUD, in µs; NaN when
+    /// either side has no counted run.
+    pub micros: f64,
+    pub counted: usize,
+    pub counted_off: usize,
+}
+
+/// One `Added` per case other than `Hud::Off`, in the order of `cases`.
+pub fn added_frame_times(cases: &[Case], runs: &[(Case, BenchResult)]) -> Vec<Added> {
+    let mean = |rs: &[&BenchResult]| median(rs.iter().filter_map(|r| r.mean_frame_ms()).collect());
+    cases
+        .iter()
+        .filter(|(_, hud)| *hud != Hud::Off)
+        .map(|&(profile, hud)| {
+            let case = counted_of(runs, (profile, hud));
+            let off = counted_of(runs, (profile, Hud::Off));
+            Added {
+                profile,
+                hud,
+                micros: (mean(&case) - mean(&off)) * 1000.0,
+                counted: case.len(),
+                counted_off: off.len(),
+            }
+        })
+        .collect()
+}
+
+/// "<profile> <hud>: +12.3 us added frame time (3 runs, 3 off runs)".
+pub fn added_line(a: &Added) -> String {
+    let head = format!("{} {}", a.profile.slug(), a.hud.slug());
+    if a.micros.is_nan() {
+        return format!("{head}: added frame time unknown, no counted runs");
+    }
+    format!(
+        "{head}: {:+.1} us added frame time ({} runs, {} off runs)",
+        a.micros, a.counted, a.counted_off
+    )
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@ use hengst_core::paths::Paths;
 use hengst_core::perf::apply::{
     record, resolve as resolve_profile, Prerelease, SkipReason, Skipped,
 };
+use hengst_core::perf::bench::Hud;
 use hengst_core::perf::jvm::{GcMode, Priority};
 use hengst_core::perf::memory::Memory;
 use hengst_core::perf::profiles::{Catalog, ProfileId};
@@ -141,9 +142,12 @@ enum Cmd {
         /// Comma-separated: vanilla, balanced, max-fps
         #[arg(long, value_delimiter = ',', default_value = "vanilla,balanced,max-fps", value_parser = ProfileId::from_str)]
         profiles: Vec<ProfileId>,
-        /// Counted runs per profile
+        /// Counted runs per profile and HUD case
         #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=20))]
         runs: u32,
+        /// Comma-separated HUD cases the mod draws while measuring: off, default, all
+        #[arg(long, value_delimiter = ',', default_value = "off", value_parser = Hud::from_str)]
+        hud: Vec<Hud>,
         /// The locally built companion mod jar (`hengst-<version>+<game>.jar`)
         #[arg(long)]
         mod_jar: PathBuf,
@@ -521,6 +525,7 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             loader,
             profiles,
             runs,
+            hud,
             mod_jar,
             gc,
             offline,
@@ -544,11 +549,18 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                     profiles_seen.push(p);
                 }
             }
+            let mut huds = Vec::new();
+            for h in hud {
+                if !huds.contains(&h) {
+                    huds.push(h);
+                }
+            }
             bench_cmd(
                 &paths,
                 &game,
                 loader,
                 &profiles_seen,
+                &huds,
                 runs,
                 &mod_jar,
                 gc,
@@ -561,13 +573,15 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
 }
 
 /// `hengst bench`: prepares one benchmark instance per profile (API mod, profile, companion jar,
-/// options), a first run each that creates the world (not counted), then `runs` rounds in turn.
+/// options), a first run each that creates the world (not counted), then `runs` rounds in turn,
+/// each profile with each HUD case.
 #[allow(clippy::too_many_arguments)]
 async fn bench_cmd(
     paths: &Paths,
     game: &str,
     loader: LoaderKind,
     profiles: &[ProfileId],
+    huds: &[Hud],
     runs: u32,
     jar: &std::path::Path,
     gc: GcMode,
@@ -706,34 +720,38 @@ async fn bench_cmd(
     }
     let result = format!("{}/{}", bench::BENCH_DIR, bench::RESULT_FILE);
     let mut results = Vec::new();
-    let order: Vec<(ProfileId, bool)> = profiles
+    // The first run of each profile creates the world, without HUD.
+    let order: Vec<(bench::Case, bool)> = profiles
         .iter()
-        .map(|&p| (p, true))
+        .map(|&p| ((p, Hud::Off), true))
         .chain(
-            bench::run_order(profiles, runs)
+            bench::run_order(profiles, huds, runs)
                 .into_iter()
-                .map(|p| (p, false)),
+                .map(|c| (c, false)),
         )
         .collect();
-    for (n, (profile, first)) in order.iter().enumerate() {
+    let probe = hengst_core::perf::foreground::SystemProbe;
+    for (n, ((profile, hud), first)) in order.iter().enumerate() {
         let (_, id, p) = prepared.iter().find(|(q, _, _)| q == profile).unwrap();
-        let config = bench::BenchConfig::new(*first);
+        let config = bench::BenchConfig::new(*first, *hud);
         bench::write_config(paths, id, &config)?;
         let label = format!(
-            "run {}/{} {}{}",
+            "run {}/{} {} hud {}{}",
             n + 1,
             order.len(),
             profile.slug(),
+            hud.slug(),
             if *first {
                 " (first run, not counted)"
             } else {
                 ""
             }
         );
-        match bench::run_once(p, &result, config.time_limit()).await {
+        println!("Bring the game window to the front and leave it there until the run ends.");
+        match bench::run_once(p, &result, config.time_limit(), *hud, &probe).await {
             Ok(r) => {
                 println!("{}", printable(&bench_line(&label, &r)));
-                results.push((*profile, r));
+                results.push(((*profile, *hud), r));
             }
             Err(e) => println!(
                 "{}",
@@ -741,15 +759,25 @@ async fn bench_cmd(
             ),
         }
     }
+    let cases: Vec<bench::Case> = profiles
+        .iter()
+        .flat_map(|&p| huds.iter().map(move |&h| (p, h)))
+        .collect();
     println!();
-    print!("{}", bench::table(&bench::summarize(profiles, &results)));
-    if let Some((_, r)) = results.iter().rev().find(|(_, r)| r.valid) {
+    print!("{}", bench::table(&bench::summarize(&cases, &results)));
+    for added in bench::added_frame_times(&cases, &results) {
+        println!("{}", printable(&bench::added_line(&added)));
+    }
+    if let Some((_, r)) = results.iter().rev().find(|(_, r)| r.accepted()) {
         println!();
         println!(
             "{}",
             printable(&format!(
                 "CPU: {}, RAM: {} MB, renderer: {}, Java {}, GC: {}, max memory {} MB",
-                std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_else(|_| "unknown".into()),
+                bench::cpu_name(
+                    bench::processor_name_string(),
+                    std::env::var("PROCESSOR_IDENTIFIER").ok()
+                ),
                 hengst_core::perf::memory::installed_memory_mb()
                     .map_or("unknown".to_string(), |m| m.to_string()),
                 r.renderer,
@@ -764,13 +792,19 @@ async fn bench_cmd(
 
 /// One line per run: the figures, or why it does not count.
 fn bench_line(label: &str, r: &hengst_core::perf::bench::BenchResult) -> String {
-    if r.valid {
+    if r.accepted() {
         format!(
             "{label}: {:.1} FPS, 1% low {:.1}, median {:.2} ms, p99 {:.2} ms, {} mods",
             r.avg_fps, r.one_percent_low_fps, r.median_frame_ms, r.p99_frame_ms, r.mod_count
         )
     } else {
-        format!("{label}: invalid ({}), not counted", r.problems.join(", "))
+        let problems: Vec<&str> = r
+            .problems
+            .iter()
+            .chain(&r.local_problems)
+            .map(String::as_str)
+            .collect();
+        format!("{label}: invalid ({}), not counted", problems.join(", "))
     }
 }
 
@@ -1273,12 +1307,15 @@ mod tests {
             "C:/m/h+1.8.9.jar",
             "--gc",
             "zgc",
+            "--hud",
+            "off,default",
         ])
         .unwrap();
         let Cmd::Bench {
             loader,
             profiles,
             runs,
+            hud,
             gc,
             offline,
             ..
@@ -1288,6 +1325,7 @@ mod tests {
         };
         assert_eq!(loader, LoaderKind::LegacyFabric);
         assert_eq!(profiles, [ProfileId::MaxFps, ProfileId::Vanilla]);
+        assert_eq!(hud, [Hud::Off, Hud::Default]);
         assert_eq!((runs, gc, offline), (2, GcMode::Zgc, None));
         let defaults = Cli::try_parse_from([
             "hengst",
@@ -1300,12 +1338,20 @@ mod tests {
             "j.jar",
         ])
         .unwrap();
-        let Cmd::Bench { profiles, runs, .. } = defaults.cmd else {
+        let Cmd::Bench {
+            profiles,
+            runs,
+            hud,
+            ..
+        } = defaults.cmd
+        else {
             panic!("not bench");
         };
         assert_eq!(profiles, ProfileId::ALL);
         assert_eq!(runs, 3);
+        assert_eq!(hud, [Hud::Off]);
         for bad in [
+            &["--hud", "on"][..],
             &["--runs", "0"][..],
             &["--profiles", "fast"][..],
             &["--loader", "forge2"][..],

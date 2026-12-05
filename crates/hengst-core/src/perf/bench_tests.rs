@@ -128,11 +128,9 @@ fn unfocused_run_is_not_counted() {
     let mut first = good();
     first["firstRun"] = json!(true);
     assert!(!parse_result(&bytes(&first)).unwrap().counted());
-    let runs = vec![
-        (ProfileId::Vanilla, r),
-        (ProfileId::Vanilla, parse_result(&bytes(&good())).unwrap()),
-    ];
-    let s = summarize(&[ProfileId::Vanilla], &runs);
+    let v = (ProfileId::Vanilla, Hud::Off);
+    let runs = vec![(v, r), (v, parse_result(&bytes(&good())).unwrap())];
+    let s = summarize(&[v], &runs);
     assert_eq!((s[0].counted, s[0].invalid), (1, 1));
     assert_eq!(s[0].avg_fps, 240.0);
 }
@@ -140,11 +138,211 @@ fn unfocused_run_is_not_counted() {
 #[test]
 fn runs_alternate_between_profiles() {
     use ProfileId::*;
+    let off = |p| (p, Hud::Off);
     assert_eq!(
-        run_order(&[Vanilla, Balanced, MaxFps], 2),
-        [Vanilla, Balanced, MaxFps, Vanilla, Balanced, MaxFps]
+        run_order(&[Vanilla, Balanced, MaxFps], &[Hud::Off], 2),
+        [
+            off(Vanilla),
+            off(Balanced),
+            off(MaxFps),
+            off(Vanilla),
+            off(Balanced),
+            off(MaxFps)
+        ]
     );
-    assert!(run_order(&[Vanilla], 0).is_empty());
+    assert!(run_order(&[Vanilla], &[Hud::Off], 0).is_empty());
+}
+
+#[test]
+fn hud_cases_alternate_with_profiles() {
+    use ProfileId::*;
+    assert_eq!(
+        run_order(&[Vanilla, MaxFps], &[Hud::Off, Hud::Default], 2),
+        [
+            (Vanilla, Hud::Off),
+            (Vanilla, Hud::Default),
+            (MaxFps, Hud::Off),
+            (MaxFps, Hud::Default),
+            (Vanilla, Hud::Off),
+            (Vanilla, Hud::Default),
+            (MaxFps, Hud::Off),
+            (MaxFps, Hud::Default),
+        ]
+    );
+    // The names on the command line and in the configuration.
+    for (hud, slug) in [
+        (Hud::Off, "off"),
+        (Hud::Default, "default"),
+        (Hud::All, "all"),
+    ] {
+        assert_eq!(hud.slug(), slug);
+        assert_eq!(slug.parse::<Hud>().unwrap(), hud);
+    }
+    assert!("Default".parse::<Hud>().is_err());
+    assert!("none".parse::<Hud>().is_err());
+    // The configuration carries the case and the focus wait.
+    let config = serde_json::to_value(BenchConfig::new(false, Hud::Default)).unwrap();
+    assert_eq!(config["hud"], "default");
+    assert_eq!(config["focusWaitSeconds"], 300);
+    // The focus wait counts towards the time limit.
+    let c = BenchConfig::new(false, Hud::Off);
+    assert_eq!(
+        c.time_limit(),
+        Duration::from_secs(600 + 120 + 300 + 30 + 60)
+    );
+}
+
+/// A result of a run with the given HUD echo, mean frame time `frame_ms` and measure window.
+fn run_with(hud: &str, frame_ms: f64, window: Option<(u64, u64)>) -> BenchResult {
+    let mut v = good();
+    v["hud"] = json!(hud);
+    v["frames"] = json!(10000);
+    v["durationMs"] = json!(frame_ms * 10000.0);
+    if let Some((start, end)) = window {
+        v["measureStartMillis"] = json!(start);
+        v["measureEndMillis"] = json!(end);
+    }
+    parse_result(&bytes(&v)).unwrap()
+}
+
+#[test]
+fn added_frame_time_is_difference_of_median_mean_frame_times() {
+    use ProfileId::*;
+    let runs = vec![
+        ((Vanilla, Hud::Off), run_with("off", 4.0, None)),
+        ((Vanilla, Hud::Default), run_with("default", 4.05, None)),
+        ((Vanilla, Hud::Off), run_with("off", 4.2, None)),
+        ((Vanilla, Hud::Default), run_with("default", 4.1, None)),
+        ((Vanilla, Hud::Off), run_with("off", 3.9, None)),
+        ((Vanilla, Hud::Default), run_with("default", 4.3, None)),
+        // Not counted: neither in the case nor in the baseline.
+        ((Vanilla, Hud::Default), {
+            let mut r = run_with("default", 99.0, None);
+            r.first_run = true;
+            r
+        }),
+    ];
+    let cases = [(Vanilla, Hud::Off), (Vanilla, Hud::Default)];
+    let added = added_frame_times(&cases, &runs);
+    assert_eq!(added.len(), 1, "one line per case other than off");
+    let a = &added[0];
+    assert_eq!((a.profile, a.hud), (Vanilla, Hud::Default));
+    // Medians: case 4.1 ms, off 4.0 ms: 100 us.
+    assert!((a.micros - 100.0).abs() < 1e-6, "{}", a.micros);
+    assert_eq!((a.counted, a.counted_off), (3, 3));
+    let line = added_line(a);
+    assert!(line.contains("vanilla default"), "{line}");
+    assert!(line.contains("+100.0 us"), "{line}");
+    assert!(line.contains("3 runs, 3 off runs"), "{line}");
+    // Without counted runs on either side: no number.
+    let none = added_frame_times(&cases, &runs[..1]);
+    assert!(none[0].micros.is_nan());
+    assert!(added_line(&none[0]).contains("no counted runs"));
+    // The table has the HUD column.
+    let t = table(&summarize(&cases, &runs));
+    assert!(t.starts_with("| Profile | HUD | Runs |"), "{t}");
+    assert!(t.contains("| vanilla | default | 3 |"), "{t}");
+}
+
+#[test]
+fn run_with_foreground_gap_in_measure_window_is_not_counted() {
+    let mut r = run_with("off", 4.0, Some((10_000, 70_000)));
+    assert!(r.counted());
+    mark_foreground(&mut r, &[2_000, 40_000]);
+    assert_eq!(r.local_problems, [NOT_FOREGROUND]);
+    assert!(!r.counted());
+    // At the very edges of the window as well.
+    for at in [10_000, 70_000] {
+        let mut r = run_with("off", 4.0, Some((10_000, 70_000)));
+        mark_foreground(&mut r, &[at]);
+        assert!(!r.counted(), "{at}");
+    }
+    // The run line names it.
+    let r2 = {
+        let mut r = run_with("off", 4.0, Some((10_000, 70_000)));
+        mark_foreground(&mut r, &[40_000]);
+        r
+    };
+    let runs = vec![((ProfileId::Vanilla, Hud::Off), r2)];
+    let s = summarize(&[(ProfileId::Vanilla, Hud::Off)], &runs);
+    assert_eq!((s[0].counted, s[0].invalid), (0, 1));
+}
+
+#[test]
+fn foreground_gap_outside_measure_window_is_ignored() {
+    let mut r = run_with("off", 4.0, Some((10_000, 70_000)));
+    mark_foreground(&mut r, &[1_000, 9_999, 70_001, 80_000]);
+    assert!(r.local_problems.is_empty());
+    assert!(r.counted());
+    // A result without the window (a jar from before B1): the probe cannot place the gap, the
+    // run is judged as before by the mod's own focus check.
+    let mut old = run_with("off", 4.0, None);
+    mark_foreground(&mut old, &[40_000]);
+    assert!(old.counted());
+}
+
+#[test]
+fn old_result_without_new_fields_parses() {
+    // `good()` is a result as the mod wrote it before B1: no hud, no measure times.
+    let r = parse_result(&bytes(&good())).unwrap();
+    assert_eq!(r.hud, None);
+    assert_eq!((r.measure_start_millis, r.measure_end_millis), (None, None));
+    assert!(r.counted());
+    // An old jar measures without HUD: it fits the case off.
+    check_hud(&r, Hud::Off).unwrap();
+    // A new result with every field.
+    let r = run_with("default", 4.0, Some((1, 2)));
+    assert_eq!(r.hud.as_deref(), Some("default"));
+    assert_eq!(r.measure_start_millis, Some(1));
+    // Checked like every other field.
+    let mut v = good();
+    v["hud"] = json!("everything");
+    invalid(parse_result(&bytes(&v)));
+    let mut v = good();
+    v["measureStartMillis"] = json!(5);
+    v["measureEndMillis"] = json!(4);
+    invalid(parse_result(&bytes(&v)));
+    let mut v = good();
+    v["measureStartMillis"] = json!(5);
+    invalid(parse_result(&bytes(&v)));
+    let mut v = good();
+    v["measureStartMillis"] = json!(-5);
+    v["measureEndMillis"] = json!(4);
+    invalid(parse_result(&bytes(&v)));
+    // A field only the launcher sets is not read from the file.
+    let mut v = good();
+    v["localProblems"] = json!([]);
+    invalid(parse_result(&bytes(&v)));
+}
+
+#[test]
+fn hud_echo_mismatch_invalidates_the_run() {
+    let old = parse_result(&bytes(&good())).unwrap();
+    let why = invalid(check_hud(&old, Hud::Default).map(|_| old.clone()));
+    assert_eq!(
+        why,
+        "the companion jar does not support the HUD case; build a newer one"
+    );
+    let r = run_with("all", 4.0, None);
+    invalid(check_hud(&r, Hud::Default).map(|_| r.clone()));
+    check_hud(&r, Hud::All).unwrap();
+}
+
+#[test]
+fn cpu_name_falls_back_to_processor_identifier() {
+    assert_eq!(
+        cpu_name(
+            Some("  AMD Ryzen 7 7800X3D 8-Core Processor   ".into()),
+            Some("AMD64 Family 25".into())
+        ),
+        "AMD Ryzen 7 7800X3D 8-Core Processor"
+    );
+    assert_eq!(
+        cpu_name(None, Some("AMD64 Family 25".into())),
+        "AMD64 Family 25"
+    );
+    assert_eq!(cpu_name(Some("   ".into()), None), "unknown");
+    assert_eq!(cpu_name(None, None), "unknown");
 }
 
 #[test]
@@ -157,14 +355,18 @@ fn summary_uses_medians_of_runs() {
         v["p99FrameMs"] = json!(p99);
         parse_result(&bytes(&v)).unwrap()
     };
+    let (max, van) = (
+        (ProfileId::MaxFps, Hud::Off),
+        (ProfileId::Vanilla, Hud::Off),
+    );
     let runs = vec![
-        (ProfileId::MaxFps, run(300.0, 100.0, 3.0, 9.0)),
-        (ProfileId::Vanilla, run(100.0, 50.0, 10.0, 20.0)),
-        (ProfileId::MaxFps, run(100.0, 300.0, 5.0, 7.0)),
-        (ProfileId::MaxFps, run(200.0, 200.0, 4.0, 8.0)),
-        (ProfileId::Vanilla, run(200.0, 70.0, 6.0, 30.0)),
+        (max, run(300.0, 100.0, 3.0, 9.0)),
+        (van, run(100.0, 50.0, 10.0, 20.0)),
+        (max, run(100.0, 300.0, 5.0, 7.0)),
+        (max, run(200.0, 200.0, 4.0, 8.0)),
+        (van, run(200.0, 70.0, 6.0, 30.0)),
     ];
-    let s = summarize(&[ProfileId::Vanilla, ProfileId::MaxFps], &runs);
+    let s = summarize(&[van, max], &runs);
     assert_eq!(s[0].profile, ProfileId::Vanilla);
     // Even count: the mean of the two middle values.
     assert_eq!(
@@ -188,13 +390,13 @@ fn summary_uses_medians_of_runs() {
     assert_eq!(s[1].counted, 3);
     let t = table(&s);
     assert!(
-        t.contains("| max-fps | 3 | 200.0 | 200.0 | 4.00 | 8.00 |"),
+        t.contains("| max-fps | off | 3 | 200.0 | 200.0 | 4.00 | 8.00 |"),
         "{t}"
     );
     // A profile without counted runs.
-    let none = summarize(&[ProfileId::Balanced], &runs);
+    let none = summarize(&[(ProfileId::Balanced, Hud::Off)], &runs);
     assert_eq!(none[0].counted, 0);
-    assert!(table(&none).contains("| balanced | 0 | - | - | - | - |"));
+    assert!(table(&none).contains("| balanced | off | 0 | - | - | - | - |"));
 }
 
 fn data() -> (tempfile::TempDir, Paths) {
@@ -250,7 +452,7 @@ fn bench_never_writes_into_a_normal_instance() {
     for refused in [
         copy_mod_jar(&paths, &plain.id, &j).map(|_| ()),
         write_options(&paths, &plain.id),
-        write_config(&paths, &plain.id, &BenchConfig::new(true)).map(|_| ()),
+        write_config(&paths, &plain.id, &BenchConfig::new(true, Hud::Off)).map(|_| ()),
     ] {
         assert!(
             matches!(refused, Err(Error::BenchInvalid(_))),
@@ -416,7 +618,7 @@ fn prepared(game_dir: &Path) -> Prepared {
 fn property_path_stays_inside_the_game_dir() {
     let (_dir, paths) = data();
     let b = find_or_create(&paths, "26.3", LoaderKind::Fabric, ProfileId::Balanced, 1).unwrap();
-    let rel = write_config(&paths, &b.id, &BenchConfig::new(true)).unwrap();
+    let rel = write_config(&paths, &b.id, &BenchConfig::new(true, Hud::Off)).unwrap();
     let config: Value = serde_json::from_slice(&std::fs::read(b.dir.join(&rel)).unwrap()).unwrap();
     assert_eq!(config["resultFile"], RESULT_FILE);
     assert_eq!(config["firstRun"], true);
