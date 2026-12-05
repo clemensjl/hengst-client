@@ -4,6 +4,7 @@ import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { ModalMark } from "./modalOpen";
 
 /* DESIGN.md 10.9: --surface-raised panel, radius 10, padding 24, the layer outline and level-1
    elevation, on --overlay. The panel is at most the window height minus 48 px; the body scrolls,
@@ -92,6 +93,7 @@ function DialogContent({
         )}
         {...props}
       >
+        <ModalMark />
         {children}
         {closeLabel && <DialogCloseButton label={closeLabel} busyReason={closeBusyReason} />}
       </DialogPrimitive.Popup>

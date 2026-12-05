@@ -629,6 +629,7 @@ Switch: 36 × 20 track, pill. Off: `--hover` track, 1 px `--border-control`, thu
 - Bottom right, 24 px from the edges, width 356, at most 3 visible, newest on top.
 - `--surface-raised`, radius 10, level-1 elevation, padding 12 16, title 14/20 weight 600 `--text`, description 13/18 `--text-muted`, icon 16 (success `check` in `--success`, info `info` in `--text-muted`). Names in toasts wrap, never truncate.
 - 4 s, paused while hovered or focused; Sonner's live region announces them.
+- While a modal dialog (dialog or alert dialog, 10.9) is open, toasts take no pointer events: at small window sizes a toast lies over the dialog's footer, and a click there reaches the dialog, never the toast. They stay shown at full opacity and are announced as usual; they are not moved (a dialog at the minimum window height leaves no free place) and not hidden. Hover-pause and swipe work again once the last dialog closes.
 - Toasts confirm results ("{{name}} angelegt", "Angemeldet als {{name}}") and report background events that need no action (settings reset, a version-list refresh that fell back to the saved list). An error that needs the user to act is never only a toast: it appears where it happened. No undo in v0.1.
 
 ### 10.11 ErrorPanel (custom, Task 4) and inline error
