@@ -129,7 +129,10 @@ enum Walk {
 /// The version the book records is looked up by its id (one request each, inside the request
 /// budget) and its required dependencies are walked like those of a root; the installed file is
 /// not planned, not checked and not touched. A project not in the book, a recorded version the
-/// platform no longer serves (404 or no file), and an answer for another project add nothing.
+/// platform no longer serves (404 or no file), and an answer for another project add nothing. A
+/// dependency of an installed file whose file name is there already (in the book under any
+/// platform, or in `mods/`, also switched off) is not planned: a copy from the other platform
+/// under another name cannot be told apart, the catalogue holds no mapping between platforms.
 pub async fn plan_with_installed<P: ContentProvider>(
     paths: &Paths,
     id: &str,
@@ -154,6 +157,15 @@ pub async fn plan_with_installed<P: ContentProvider>(
         book.entries
             .iter()
             .find(|e| e.same_project(platform, project))
+    };
+    // A file of this name is there already: in the book under any platform, or in `mods/` (added
+    // by hand, also switched off). A linked `mods` is refused by `install`, not here.
+    let mods = book::mods_dir(&instance.dir).ok().flatten();
+    let present = |name: &str| {
+        book.entries.iter().any(|e| e.names(name))
+            || mods
+                .as_ref()
+                .is_some_and(|m| taken(&m.join(name)) || taken(&m.join(disabled_name(name))))
     };
 
     // Named after the chosen projects (one for `plan_install`).
@@ -189,6 +201,8 @@ pub async fn plan_with_installed<P: ContentProvider>(
             Ok(())
         }
     };
+    // Installed entries in the queue: only their dependencies are walked.
+    let mut installed_queued = 0usize;
     for project in installed_projects {
         let Some(entry) = installed(&project) else {
             continue;
@@ -206,10 +220,14 @@ pub async fn plan_with_installed<P: ContentProvider>(
         // An answer for another project is never walked in its place.
         if entry.same_project(v.provider, &v.project_id) {
             queue.push_back((v, entry.title.clone(), Walk::Installed));
+            installed_queued += 1;
         }
     }
     let mut files: Vec<PlannedFile> = Vec::new();
     while let Some((v, name, walk)) = queue.pop_front() {
+        if walk == Walk::Installed {
+            installed_queued -= 1;
+        }
         if walk != Walk::Installed {
             check_file(&v, &name)?;
         }
@@ -239,8 +257,9 @@ pub async fn plan_with_installed<P: ContentProvider>(
                 }
                 DependencyKind::Required => {
                     // Bounded before every request: the current file, everything planned or
-                    // queued, and the one this dependency would add.
-                    if files.len() + queue.len() + 2 > MAX_PLAN_FILES {
+                    // queued (installed entries waiting in the queue never become files), and the
+                    // one this dependency would add.
+                    if files.len() + queue.len() - installed_queued + 2 > MAX_PLAN_FILES {
                         return Err(too_many());
                     }
                     let project = match (&dep.project_id, &dep.version_id) {
@@ -276,6 +295,11 @@ pub async fn plan_with_installed<P: ContentProvider>(
                     .ok_or_else(|| Error::NoCompatibleVersion {
                         project: project.clone(),
                     })?;
+                    // What an installed file requires can be there from the other platform (another
+                    // project id) or added by hand: the same file name is not planned a second time.
+                    if walk == Walk::Installed && present(&resolved.file.file_name) {
+                        continue;
+                    }
                     let dep_title = resolved.name.clone();
                     queue.push_back((resolved, dep_title, Walk::Dependency));
                 }
@@ -290,7 +314,7 @@ pub async fn plan_with_installed<P: ContentProvider>(
             explicit: walk == Walk::Chosen,
             requires,
         });
-        if files.len() + queue.len() > MAX_PLAN_FILES {
+        if files.len() + queue.len() - installed_queued > MAX_PLAN_FILES {
             return Err(too_many());
         }
     }

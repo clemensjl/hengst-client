@@ -1235,6 +1235,197 @@ async fn installed_lookups_count_against_the_request_budget() {
     );
 }
 
+/// A book entry of `project` on `provider` with the file `file`.
+fn entry(provider: Provider, project: &str, version_id: &str, file: &str) -> BookEntry {
+    BookEntry {
+        provider,
+        project_id: project.into(),
+        version_id: version_id.into(),
+        title: project.into(),
+        file_name: file.into(),
+        sha1: None,
+        sha512: None,
+        enabled: true,
+        explicit: false,
+        installed_at: 1,
+        requires: Vec::new(),
+        published: None,
+    }
+}
+
+#[tokio::test]
+async fn installed_entries_waiting_in_the_queue_are_not_counted_as_files() {
+    let s = Setup::new().await;
+    // 63 installed projects without dependencies: none of them becomes a file of the plan.
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    let kept: Vec<String> = (0..MAX_PLAN_FILES - 1).map(|i| format!("k{i}")).collect();
+    for k in &kept {
+        let v = s.ver(k, vec![]);
+        b.entries
+            .push(entry(Provider::Modrinth, k, &v.id, &format!("{k}.jar")));
+    }
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    let mut versions: Vec<ContentVersion> = kept.iter().map(|k| s.ver(k, vec![])).collect();
+    versions.push(s.ver("dep", vec![]));
+    let fake = Fake::new(versions);
+    let roots = vec![(s.ver("a", vec![req("dep")]), "A".to_string())];
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, roots, kept)
+        .await
+        .unwrap();
+    let files: Vec<&str> = plan
+        .files
+        .iter()
+        .map(|f| f.version.project_id.as_str())
+        .collect();
+    assert_eq!(files, ["a", "dep"]);
+}
+
+#[tokio::test]
+async fn a_malformed_book_version_id_ends_in_unsafe_path() {
+    let s = Setup::new().await;
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries
+        .push(entry(Provider::Modrinth, "x", "../../evil", "x.jar"));
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    // The real client against the mock: the id is refused before any request.
+    let modrinth = crate::content::modrinth::Modrinth::new(http_client(), s.server.uri());
+    let err = plan_with_installed(&s.paths, &s.id, &modrinth, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert!(s.server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_incompatible_entry_of_an_installed_version_is_ignored() {
+    let s = Setup::new().await;
+    // `x` declares `y` incompatible, both are in the book (added by hand or before the rule).
+    let x = s.ver(
+        "x",
+        vec![Dependency {
+            project_id: Some("y".into()),
+            version_id: None,
+            kind: DependencyKind::Incompatible,
+        }],
+    );
+    let y = s.ver("y", vec![]);
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries
+        .push(entry(Provider::Modrinth, "x", &x.id, "x.jar"));
+    b.entries
+        .push(entry(Provider::Modrinth, "y", &y.id, "y.jar"));
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    let fake = Fake::new(vec![x.clone(), y]);
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    assert!(plan.files.is_empty());
+}
+
+#[tokio::test]
+async fn installing_a_plan_with_installed_leaves_the_installed_file_alone() {
+    let s = Setup::new().await;
+    let bin = Bin::new(&s);
+    let api = s.ver("api", vec![]);
+    let x = s.ver("x", vec![req("api")]);
+    s.serve_all(&["api.jar", "x.jar"]).await;
+    let fake = Fake::new(vec![api.clone(), x.clone()]);
+    s.put(&fake, x.clone(), &bin).await.unwrap();
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries.retain(|e| e.project_id != "api");
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    std::fs::remove_file(s.mods().join("api.jar")).unwrap();
+    let x_entry = b.entries.iter().find(|e| e.project_id == "x").cloned();
+    let x_bytes = std::fs::read(s.mods().join("x.jar")).unwrap();
+    let x_modified = std::fs::metadata(s.mods().join("x.jar"))
+        .unwrap()
+        .modified()
+        .unwrap();
+
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    let added = install(
+        &s.paths,
+        &plan,
+        &http_client(),
+        &|p| bin.trash(p),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        9,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        added
+            .iter()
+            .map(|e| e.project_id.as_str())
+            .collect::<Vec<_>>(),
+        ["api"]
+    );
+    assert_eq!(s.mod_names(), ["api.jar", "x.jar"]);
+    assert_eq!(std::fs::read(s.mods().join("x.jar")).unwrap(), x_bytes);
+    assert_eq!(
+        std::fs::metadata(s.mods().join("x.jar"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        x_modified
+    );
+    let b = book::read(&s.dir(), &s.id).unwrap();
+    assert_eq!(
+        b.entries.iter().find(|e| e.project_id == "x").cloned(),
+        x_entry
+    );
+    assert!(bin.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_dependency_present_under_another_platform_is_not_planned_twice() {
+    let s = Setup::new().await;
+    // `x` from Modrinth requires `api`; `api` came from CurseForge (another project id there) with
+    // the same file name.
+    let api = s.ver("api", vec![]);
+    let x = s.ver("x", vec![req("api")]);
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries
+        .push(entry(Provider::Modrinth, "x", &x.id, "x.jar"));
+    b.entries
+        .push(entry(Provider::CurseForge, "306612", "4711", "api.jar"));
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    std::fs::create_dir_all(s.mods()).unwrap();
+    std::fs::write(s.mods().join("x.jar"), body("x.jar")).unwrap();
+    std::fs::write(s.mods().join("api.jar"), body("api.jar")).unwrap();
+    let fake = Fake::new(vec![api.clone(), x.clone()]);
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    assert!(plan.files.is_empty(), "{:?}", plan.files);
+
+    // The same for a file added by hand (not in the book), also when disabled.
+    let mut b = book::read(&s.dir(), &s.id).unwrap();
+    b.entries.retain(|e| e.project_id != "306612");
+    book::write(&s.dir(), &s.id, &b).unwrap();
+    std::fs::rename(s.mods().join("api.jar"), s.mods().join("api.jar.disabled")).unwrap();
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    assert!(plan.files.is_empty(), "{:?}", plan.files);
+
+    // A copy under another file name cannot be told apart without a mapping: still planned.
+    std::fs::remove_file(s.mods().join("api.jar.disabled")).unwrap();
+    std::fs::write(s.mods().join("api-cf.jar"), body("api.jar")).unwrap();
+    let plan = plan_with_installed(&s.paths, &s.id, &fake, Vec::new(), vec!["x".into()])
+        .await
+        .unwrap();
+    let files: Vec<&str> = plan
+        .files
+        .iter()
+        .map(|f| f.version.project_id.as_str())
+        .collect();
+    assert_eq!(files, ["api"]);
+}
+
 // Security review of tasks 1-3
 
 #[tokio::test]
