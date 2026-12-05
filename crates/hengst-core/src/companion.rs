@@ -267,7 +267,7 @@ fn companion_item(paths: &Paths, id: &str) -> Result<Option<InstalledItem>> {
 
 /// Refuses a `hengst-mod-*` file in `mods/` (also switched off, any case) that is not the book's
 /// companion entry: two companion mods must never load together.
-fn refuse_manual_copy(paths: &Paths, id: &str) -> Result<()> {
+pub(crate) fn refuse_manual_copy(paths: &Paths, id: &str) -> Result<()> {
     for i in book::list(paths, id)? {
         let ours = i
             .entry
@@ -393,10 +393,12 @@ pub(crate) async fn plan_from(
     Ok(CompanionPlan { api, jar })
 }
 
-/// Installs `plan` through `content::install::install`: the API mod first, then the jar (staging,
-/// hash check in memory, run lock, an older companion jar to `trash`). A companion jar that was
-/// switched off stays off after an update: the user's choice is kept, the new file is switched
-/// off right after it is placed (the game cannot run in between, `install` checked that).
+/// Installs `plan` through `content::install`: the API mod first, then the jar (staging, hash
+/// check in memory, run lock, an older companion jar to `trash`). The jar must be exactly the
+/// entry of the manifest built into this build for the instance (address, file name, size,
+/// SHA-512), whoever made the plan. Under the content lock the jar step looks again for a
+/// `hengst-mod-*` file added by hand, and a companion jar that was switched off is placed
+/// switched off (the user's choice is kept).
 #[allow(clippy::too_many_arguments)]
 pub async fn install(
     paths: &Paths,
@@ -408,16 +410,25 @@ pub async fn install(
     now: u64,
 ) -> Result<Vec<BookEntry>> {
     install_from(
-        paths, plan, client, trash, progress, cancel, now, URL_PREFIX,
+        paths,
+        plan,
+        Manifest::shipped()?,
+        client,
+        trash,
+        progress,
+        cancel,
+        now,
+        URL_PREFIX,
     )
     .await
 }
 
-/// `install` for jars downloaded from `prefix` (tests: their mock).
+/// `install` against `manifest`, for jars downloaded from `prefix` (tests: their mock).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn install_from(
     paths: &Paths,
     plan: &CompanionPlan,
+    manifest: &Manifest,
     client: &reqwest::Client,
     trash: &(dyn Fn(&Path) -> Result<()> + Sync),
     progress: ProgressSink,
@@ -426,21 +437,27 @@ pub(crate) async fn install_from(
     prefix: &str,
 ) -> Result<Vec<BookEntry>> {
     let id = plan.jar.instance.as_str();
-    // The plan's fields are public: the jar part must be the companion jar from a release
-    // address, the API part plain Modrinth files of the same instance.
+    let instance = load(paths, id)?;
+    let entry = checked_entry(
+        manifest,
+        &instance.config.game,
+        instance.config.loader.as_ref().map(|l| l.kind),
+    )?;
+    let version = manifest.mod_version();
+    // The plan's fields are public: the jar part must be the manifest's entry field by field,
+    // the API part plain Modrinth files of the same instance.
     let jar_ok = plan.jar.files.len() == 1
         && plan.jar.files.iter().all(|f| {
             let v = &f.version;
-            parse_version(&v.id).is_some()
-                && v.provider == Provider::Companion
+            v.provider == Provider::Companion
                 && v.project_id == PROJECT_ID
-                && v.file
-                    .file_name
-                    .starts_with(&format!("hengst-mod-{}+", v.id))
-                && safe_file_name(&v.file.file_name).is_ok()
+                && v.id == version
+                && v.file.file_name == entry.file
                 && v.file.url.as_deref()
-                    == Some(format!("{prefix}{}/{}", v.id, v.file.file_name).as_str())
-                && v.file.sha512.is_some()
+                    == Some(format!("{prefix}{version}/{}", entry.file).as_str())
+                && v.file.size == entry.size
+                && v.file.sha512.as_deref() == Some(entry.sha512.as_str())
+                && v.file.sha1.is_none()
         });
     let api_ok = plan.api.as_ref().is_none_or(|a| {
         a.instance == id
@@ -451,21 +468,16 @@ pub(crate) async fn install_from(
     if !jar_ok || !api_ok {
         return Err(bad("the install plan is not a plan of the Hengst mod"));
     }
-    let was_off = companion_item(paths, id)?.is_some_and(|i| !i.missing && !i.enabled);
     let mut added = Vec::new();
     if let Some(api) = &plan.api {
         added.extend(
             install::install(paths, api, client, trash, progress.clone(), cancel, now).await?,
         );
     }
-    let mut jar = install::install(paths, &plan.jar, client, trash, progress, cancel, now).await?;
-    if was_off {
-        for e in &mut jar {
-            install::set_enabled(paths, id, &e.file_name, false)?;
-            e.enabled = false;
-        }
-    }
-    added.extend(jar);
+    added.extend(
+        install::install_companion_jar(paths, &plan.jar, client, trash, progress, cancel, now)
+            .await?,
+    );
     Ok(added)
 }
 

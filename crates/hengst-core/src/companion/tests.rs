@@ -560,10 +560,16 @@ impl Env {
         .await
     }
 
-    async fn install(&self, plan: &CompanionPlan, bin: &Bin) -> Result<Vec<BookEntry>> {
+    async fn install(
+        &self,
+        m: &Manifest,
+        plan: &CompanionPlan,
+        bin: &Bin,
+    ) -> Result<Vec<BookEntry>> {
         install_from(
             &self.fx.paths,
             plan,
+            m,
             &http_client(),
             &|p: &Path| bin.trash(p),
             Arc::new(|_| {}),
@@ -635,13 +641,21 @@ async fn plan_has_api_and_jar() {
         5,
     )
     .await;
-    assert!(matches!(r, Err(Error::CompanionData(_))), "{r:?}");
+    // Compared with the shipped manifest (no entries until the first release): refused either
+    // as not supported or as not the manifest's jar.
+    assert!(
+        matches!(
+            r,
+            Err(Error::CompanionData(_) | Error::CompanionUnsupported { .. })
+        ),
+        "{r:?}"
+    );
     let mut forged = p.clone();
     forged.jar.files[0].version.provider = Provider::Modrinth;
-    assert!(env.install(&forged, &bin).await.is_err());
+    assert!(env.install(&m, &forged, &bin).await.is_err());
     assert_eq!(env.server.received_requests().await.unwrap().len(), before);
     // Installed: the jar and the API mod are in mods/ and in the book.
-    let added = env.install(&p, &bin).await.unwrap();
+    let added = env.install(&m, &p, &bin).await.unwrap();
     assert_eq!(added.len(), 2);
     assert!(env.mods().join(&e.file).is_file());
     assert!(env.mods().join("fabric-api.jar").is_file());
@@ -702,7 +716,7 @@ async fn install_goes_through_staging_and_hash_check() {
     let m = env.release("0.9.0", Some("0".repeat(128))).await;
     let p = env.plan(&m).await.unwrap();
     let bin = Bin::new(&env.fx);
-    let r = env.install(&p, &bin).await;
+    let r = env.install(&m, &p, &bin).await;
     assert!(r.is_err(), "{r:?}");
     let jar = env.mods().join(file_name("0.9.0", "1.21.11"));
     assert!(!jar.exists());
@@ -730,7 +744,7 @@ async fn install_refused_while_the_game_runs() {
     .unwrap()
     .expect("run lock free");
     let bin = Bin::new(&env.fx);
-    let r = env.install(&p, &bin).await;
+    let r = env.install(&m, &p, &bin).await;
     assert!(matches!(r, Err(Error::InstanceRunning { .. })), "{r:?}");
     assert!(!env.mods().join(file_name("0.9.0", "1.21.11")).exists());
 }
@@ -778,7 +792,7 @@ async fn update_replaces_the_old_jar_to_the_trash() {
     let env = Env::new().await;
     let bin = Bin::new(&env.fx);
     let old = env.release("0.8.0", None).await;
-    env.install(&env.plan(&old).await.unwrap(), &bin)
+    env.install(&old, &env.plan(&old).await.unwrap(), &bin)
         .await
         .unwrap();
     let new = env.release("0.9.0", None).await;
@@ -791,7 +805,7 @@ async fn update_replaces_the_old_jar_to_the_trash() {
     );
     let p = env.plan(&new).await.unwrap();
     assert!(p.api.is_none(), "the API mod is there already");
-    env.install(&p, &bin).await.unwrap();
+    env.install(&new, &p, &bin).await.unwrap();
     assert!(env.mods().join(file_name("0.9.0", "1.21.11")).is_file());
     assert!(!env.mods().join(file_name("0.8.0", "1.21.11")).exists());
     assert_eq!(bin.names(), [file_name("0.8.0", "1.21.11")]);
@@ -805,7 +819,7 @@ async fn disabled_jar_stays_disabled_after_update() {
     let env = Env::new().await;
     let bin = Bin::new(&env.fx);
     let old = env.release("0.8.0", None).await;
-    env.install(&env.plan(&old).await.unwrap(), &bin)
+    env.install(&old, &env.plan(&old).await.unwrap(), &bin)
         .await
         .unwrap();
     crate::content::install::set_enabled(
@@ -817,7 +831,7 @@ async fn disabled_jar_stays_disabled_after_update() {
     .unwrap();
     let new = env.release("0.9.0", None).await;
     let added = env
-        .install(&env.plan(&new).await.unwrap(), &bin)
+        .install(&new, &env.plan(&new).await.unwrap(), &bin)
         .await
         .unwrap();
     let name = file_name("0.9.0", "1.21.11");
@@ -838,7 +852,7 @@ async fn remove_uses_the_recycle_bin_callback() {
     let env = Env::new().await;
     let bin = Bin::new(&env.fx);
     let m = env.release("0.9.0", None).await;
-    env.install(&env.plan(&m).await.unwrap(), &bin)
+    env.install(&m, &env.plan(&m).await.unwrap(), &bin)
         .await
         .unwrap();
     remove(&env.fx.paths, &env.id, &|p: &Path| bin.trash(p)).unwrap();
@@ -865,7 +879,7 @@ async fn update_check_offers_the_manifest_version() {
     let env = Env::new().await;
     let bin = Bin::new(&env.fx);
     let old = env.release("0.8.0", None).await;
-    env.install(&env.plan(&old).await.unwrap(), &bin)
+    env.install(&old, &env.plan(&old).await.unwrap(), &bin)
         .await
         .unwrap();
     let new = env.release("0.9.0", None).await;
@@ -888,7 +902,7 @@ async fn forged_update_candidate_is_refused() {
     let env = Env::new().await;
     let bin = Bin::new(&env.fx);
     let old = env.release("0.8.0", None).await;
-    env.install(&env.plan(&old).await.unwrap(), &bin)
+    env.install(&old, &env.plan(&old).await.unwrap(), &bin)
         .await
         .unwrap();
     let before = env.server.received_requests().await.unwrap().len();
@@ -929,4 +943,193 @@ async fn forged_update_candidate_is_refused() {
         "no download"
     );
     assert_eq!(env.companion_entries()[0].version_id, "0.8.0");
+}
+
+// Hardening after the L1/L2 review.
+
+/// A plan is installed only when its jar is the manifest's entry field by field: another hash,
+/// size or a file of another `mod-v*` tag of the same repository is refused before any request.
+#[tokio::test]
+async fn install_takes_only_the_manifest_entry() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    let p = env.plan(&m).await.unwrap();
+    let bin = Bin::new(&env.fx);
+    let before = env.server.received_requests().await.unwrap().len();
+    let mut forged = Vec::new();
+    let mut hash = p.clone();
+    hash.jar.files[0].version.file.sha512 = Some("b".repeat(128));
+    forged.push(hash);
+    let mut size = p.clone();
+    size.jar.files[0].version.file.size += 1;
+    forged.push(size);
+    let mut sha1 = p.clone();
+    sha1.jar.files[0].version.file.sha1 = Some("c".repeat(40));
+    forged.push(sha1);
+    // Another tag's file, consistent in itself (address, name and version agree).
+    let mut tag = p.clone();
+    let v = &mut tag.jar.files[0].version;
+    v.id = "0.8.0".into();
+    v.file.file_name = file_name("0.8.0", "1.21.11");
+    v.file.url = Some(format!("{}0.8.0/{}", env.prefix(), v.file.file_name));
+    forged.push(tag);
+    // The file of another game version under the right tag.
+    let mut game = p.clone();
+    let v = &mut game.jar.files[0].version;
+    v.file.file_name = file_name("0.9.0", "26.3");
+    v.file.url = Some(format!("{}0.9.0/{}", env.prefix(), v.file.file_name));
+    forged.push(game);
+    for f in &forged {
+        let r = env.install(&m, f, &bin).await;
+        assert!(matches!(r, Err(Error::CompanionData(_))), "{r:?}");
+    }
+    assert_eq!(env.server.received_requests().await.unwrap().len(), before);
+    assert!(!env.mods().exists());
+    // The public install compares with the shipped manifest, which has no entries yet.
+    let r = install(
+        &env.fx.paths,
+        &p,
+        &http_client(),
+        &|p: &Path| bin.trash(p),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        5,
+    )
+    .await;
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(env.server.received_requests().await.unwrap().len(), before);
+}
+
+/// The switched-off state is kept inside the locked step: the new jar is placed switched off and
+/// never exists under its enabled name, not even while the old one goes to the Recycle Bin.
+#[tokio::test]
+async fn disabled_jar_is_never_switched_on_during_the_update() {
+    let env = Env::new().await;
+    let bin = Bin::new(&env.fx);
+    let old = env.release("0.8.0", None).await;
+    env.install(&old, &env.plan(&old).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    crate::content::install::set_enabled(
+        &env.fx.paths,
+        &env.id,
+        &file_name("0.8.0", "1.21.11"),
+        false,
+    )
+    .unwrap();
+    let new = env.release("0.9.0", None).await;
+    let plan = env.plan(&new).await.unwrap();
+    let name = file_name("0.9.0", "1.21.11");
+    let mods = env.mods();
+    let seen = Mutex::new(Vec::new());
+    let trash = |p: &Path| -> Result<()> {
+        seen.lock().unwrap().push((
+            mods.join(&name).exists(),
+            mods.join(format!("{name}.disabled")).exists(),
+        ));
+        bin.trash(p)
+    };
+    let added = install_from(
+        &env.fx.paths,
+        &plan,
+        &new,
+        &http_client(),
+        &trash,
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        6,
+        &env.prefix(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*seen.lock().unwrap(), [(false, true)]);
+    assert!(added.iter().all(|e| !e.enabled));
+    let entry = &env.companion_entries()[0];
+    assert!(!entry.enabled && entry.version_id == "0.9.0");
+    assert!(!mods.join(&name).exists());
+}
+
+/// A Hengst mod copied by hand between planning and installing is found again under the lock.
+#[tokio::test]
+async fn manual_copy_is_checked_again_at_install() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    let p = env.plan(&m).await.unwrap();
+    std::fs::create_dir_all(env.mods()).unwrap();
+    std::fs::write(env.mods().join("hengst-mod-0.7.0+1.21.11.jar"), b"PK").unwrap();
+    let bin = Bin::new(&env.fx);
+    let r = env.install(&m, &p, &bin).await;
+    assert!(matches!(r, Err(Error::CompanionManualCopy { .. })), "{r:?}");
+    assert!(!env.mods().join(file_name("0.9.0", "1.21.11")).exists());
+    assert!(env.companion_entries().is_empty());
+    assert!(bin.names().is_empty());
+}
+
+/// Pins today's behaviour for a book edited by hand: a `companion` entry naming a user's jar is
+/// trusted as far as the status goes, and on an update that file goes to the Recycle Bin through
+/// the callback and the verified jar of the manifest takes its place. The user's bytes are never
+/// installed or recorded with the manifest's hash.
+#[tokio::test]
+async fn hand_edited_companion_entry_is_replaced_by_the_verified_jar() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    let dir = env.fx.paths.instance(&env.id);
+    std::fs::create_dir_all(env.mods()).unwrap();
+    std::fs::write(env.mods().join("my-hud.jar"), b"user bytes").unwrap();
+    let mut b = Book::default();
+    b.entries.push(BookEntry {
+        provider: Provider::Companion,
+        project_id: PROJECT_ID.into(),
+        version_id: "0.8.0".into(),
+        title: TITLE.into(),
+        file_name: "my-hud.jar".into(),
+        sha1: None,
+        sha512: Some("d".repeat(128)),
+        enabled: true,
+        explicit: true,
+        installed_at: 1,
+        requires: vec![],
+        published: None,
+    });
+    book::write(&dir, &env.id, &b).unwrap();
+    assert_eq!(
+        status(&env.fx.paths, &env.id, &m).unwrap(),
+        Status::UpdateAvailable {
+            from: "0.8.0".into(),
+            to: "0.9.0".into()
+        }
+    );
+    let bin = Bin::new(&env.fx);
+    env.install(&m, &env.plan(&m).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    assert_eq!(bin.names(), ["my-hud.jar"]);
+    let name = file_name("0.9.0", "1.21.11");
+    assert_eq!(
+        std::fs::read(env.mods().join(&name)).unwrap(),
+        jar_bytes("0.9.0")
+    );
+    let entries = env.companion_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].file_name, name);
+    assert_eq!(
+        entries[0].sha512.as_deref(),
+        Some(sha512_hex(&jar_bytes("0.9.0")).as_str())
+    );
+}
+
+/// A book with a `companion` entry is written and read back by the current parser unchanged.
+#[test]
+fn book_with_a_companion_entry_round_trips() {
+    let fx = Fixture::new();
+    let id = fx.instance("1.21.11", Some(LoaderKind::Fabric));
+    fx.seed(&id, "1.21.11", "0.9.0", false);
+    let dir = fx.paths.instance(&id);
+    let raw = std::fs::read_to_string(dir.join(book::BOOK_FILE)).unwrap();
+    assert!(raw.contains("\"companion\""), "{raw}");
+    let read = book::read(&dir, &id).unwrap();
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].provider, Provider::Companion);
+    book::write(&dir, &id, &read).unwrap();
+    assert_eq!(book::read(&dir, &id).unwrap().entries, read.entries);
 }

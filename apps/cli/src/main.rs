@@ -860,7 +860,6 @@ async fn bench_cmd(
                 bench::install_shipped_jar(
                     paths,
                     &inst.id,
-                    hengst_core::companion::Manifest::shipped()?,
                     &modrinth,
                     &http_client(),
                     &delete_companion_jar,

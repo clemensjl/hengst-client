@@ -504,14 +504,13 @@ pub fn shipped_jar_entry<'m>(
 }
 
 /// Puts the shipped companion jar into benchmark instance `id` (never another instance): drops
-/// the local build an earlier `--mod-jar` run copied there, then installs the jar of `manifest`
-/// through `companion::plan` and `companion::install` (staging, hash check, run lock), or switches
+/// the local build an earlier `--mod-jar` run copied there, then installs the jar of the manifest
+/// built into this build through `companion::plan` and `companion::install` (staging, hash check, run lock), or switches
 /// an installed one on again. An older companion jar goes to `trash`. Returns the jar's SHA-512.
 #[allow(clippy::too_many_arguments)]
 pub async fn install_shipped_jar(
     paths: &Paths,
     id: &str,
-    manifest: &Manifest,
     modrinth: &Modrinth,
     client: &reqwest::Client,
     trash: &(dyn Fn(&Path) -> Result<()> + Sync),
@@ -522,7 +521,7 @@ pub async fn install_shipped_jar(
     install_shipped_jar_from(
         paths,
         id,
-        manifest,
+        Manifest::shipped()?,
         modrinth,
         client,
         trash,
@@ -585,8 +584,10 @@ pub(crate) async fn install_shipped_jar_from(
         }
         _ => {
             let plan = companion::plan_from(paths, id, manifest, modrinth, prefix).await?;
-            companion::install_from(paths, &plan, client, trash, progress, cancel, now, prefix)
-                .await?;
+            companion::install_from(
+                paths, &plan, manifest, client, trash, progress, cancel, now, prefix,
+            )
+            .await?;
             Ok(sha)
         }
     }
