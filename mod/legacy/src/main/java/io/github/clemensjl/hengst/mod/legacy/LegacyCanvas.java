@@ -2,8 +2,14 @@ package io.github.clemensjl.hengst.mod.legacy;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawableHelper;
+import net.minecraft.client.render.DiffuseLighting;
+import net.minecraft.entity.effect.StatusEffect;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.Identifier;
 
 /**
  * The core's canvas over 1.8.9's fixed-function GUI drawing. One instance per call site, rebound with {@link #begin}
@@ -33,7 +39,10 @@ import net.minecraft.client.gui.DrawableHelper;
  * 0; a fill with alpha 0 is skipped.
  */
 public final class LegacyCanvas implements Canvas {
+    private static final Identifier INVENTORY = new Identifier("textures/gui/container/inventory.png");
+
     private TextRenderer font;
+    private boolean drewItem;
     private int width;
     private int height;
 
@@ -97,5 +106,67 @@ public final class LegacyCanvas implements Canvas {
     @Override
     public void popTransform() {
         GlStateManager.popMatrix();
+    }
+
+    /**
+     * As the hotbar draws a slot ({@code ItemRenderer.renderInGuiWithOverrides} under the GUI lighting), without count
+     * and durability bar. A block item is a 3D model whose faces need the depth test, so it is on for the item and off
+     * again afterwards, the state of the HUD pass. The renderer leaves blending on and the alpha test off; both are
+     * put back to what the other calls leave (blending off, alpha test on), with the colour reset.
+     *
+     * <p>The item writes depth at z 150, as the hotbar items do: {@link #endPass} reports it, and the HUD hook then
+     * clears the depth buffer so that the chat and the player list drawn later are not hidden behind it.
+     */
+    @Override
+    public void item(Object stack, int x, int y) {
+        GlStateManager.enableDepthTest();
+        GlStateManager.enableRescaleNormal();
+        DiffuseLighting.enable();
+        MinecraftClient.getInstance().getItemRenderer().renderInGuiWithOverrides((ItemStack) stack, x, y);
+        DiffuseLighting.disable();
+        GlStateManager.disableRescaleNormal();
+        GlStateManager.disableDepthTest();
+        GlStateManager.disableBlend();
+        GlStateManager.enableAlphaTest();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        drewItem = true;
+    }
+
+    /**
+     * The icon cell the inventory screen draws for the effect, from {@code textures/gui/container/inventory.png}, with
+     * blending for its transparent border; blending off and the colour reset afterwards. Nothing for an effect without
+     * icon.
+     */
+    @Override
+    public void effectIcon(Object effect, int x, int y) {
+        StatusEffect type = LegacyItems.type((StatusEffectInstance) effect);
+        if (type == null || !type.hasIcon()) {
+            return;
+        }
+        int level = type.getIconLevel();
+        GlStateManager.enableBlend();
+        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        MinecraftClient.getInstance().getTextureManager().bindTexture(INVENTORY);
+        DrawableHelper.drawTexture(x, y, iconU(level), iconV(level), EFFECT_ICON_SIZE, EFFECT_ICON_SIZE, 256.0F,
+                256.0F);
+        GlStateManager.disableBlend();
+    }
+
+    /** Column of an effect's icon in the inventory texture: eight per row, 18 pixels apart. */
+    static int iconU(int iconLevel) {
+        return iconLevel % 8 * 18;
+    }
+
+    /** Row of an effect's icon in the inventory texture, from y 198. */
+    static int iconV(int iconLevel) {
+        return 198 + iconLevel / 8 * 18;
+    }
+
+    /** True if an item was drawn since the last call: the depth buffer then holds the item's depth. */
+    boolean endPass() {
+        boolean drew = drewItem;
+        drewItem = false;
+        return drew;
     }
 }

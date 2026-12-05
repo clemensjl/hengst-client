@@ -140,6 +140,9 @@ public final class HengstLegacyMod implements ClientModInitializer {
                     LegacyInput.guiSize(mc.height, scale));
             GlStateManager.disableDepthTest();
             core.onHudRender(HUD_CANVAS, tickDelta);
+            if (HUD_CANVAS.endPass()) {
+                GlStateManager.clear(256);                        // the items' depth, see LegacyCanvas.item
+            }
             GlStateManager.enableDepthTest();
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_HUD, e);

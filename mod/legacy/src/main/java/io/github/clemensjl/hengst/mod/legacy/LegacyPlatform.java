@@ -4,11 +4,16 @@ import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
+import io.github.clemensjl.hengst.mod.common.platform.ItemView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.resource.ResourcePackLoader;
 import net.minecraft.entity.player.ClientPlayerEntity;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
@@ -28,6 +33,30 @@ public final class LegacyPlatform implements Platform {
 
     private final Game game = new Game();
     private final Input input = new Input();
+    private final LegacyItems items = new LegacyItems(LegacyPlatform::player);
+
+    /** Raised at the end of every resource reload by ResourceReloadMixin; read and written on the client thread. */
+    private static long resourceGeneration;
+
+    /** From ResourceReloadMixin (which checks {@link HengstLegacyMod#ENABLED} first), at the end of a reload. */
+    public static void onResourcesReloaded() {
+        resourceGeneration++;
+    }
+
+    static long resourceGeneration() {
+        return resourceGeneration;
+    }
+
+    /** The local player while a world exists, otherwise null. */
+    private static ClientPlayerEntity player() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc.world == null ? null : mc.player;
+    }
+
+    @Override
+    public ItemView items() {
+        return items;
+    }
 
     @Override
     public GameVersion version() {
@@ -82,6 +111,34 @@ public final class LegacyPlatform implements Platform {
     }
 
     private static final class Game implements GameView {
+        /**
+         * {@code MinecraftClient.reloadResources} runs on every pack change in the pack screen, F3+T and for a server
+         * pack; a language change reloads only the language and keeps the packs.
+         */
+        @Override
+        public long resourcePackGeneration() {
+            return resourceGeneration;
+        }
+
+        /**
+         * Topmost first: the loader lists the selected packs bottom first (the pack screen shows them reversed), as
+         * the pack screen names them (the file or folder name). The default pack is not in that list. A server's pack
+         * is left out: the game knows it only by the hashed file name of the download.
+         */
+        @Override
+        public List<String> resourcePackNames() {
+            ResourcePackLoader loader = MinecraftClient.getInstance().getResourcePackLoader();
+            if (loader == null) {
+                return Collections.emptyList();
+            }
+            List<ResourcePackLoader.Entry> selected = loader.getSelectedResourcePacks();
+            List<String> names = new ArrayList<>(selected.size());
+            for (int i = selected.size() - 1; i >= 0; i--) {
+                names.add(selected.get(i).getName());
+            }
+            return names;
+        }
+
         @Override
         public boolean inWorld() {
             MinecraftClient mc = MinecraftClient.getInstance();

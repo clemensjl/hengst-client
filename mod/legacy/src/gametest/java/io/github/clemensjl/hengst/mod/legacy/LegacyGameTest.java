@@ -14,6 +14,8 @@ import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
 import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ArmorModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
 import io.github.clemensjl.hengst.mod.common.json.Json;
 import io.github.clemensjl.hengst.mod.common.json.JsonObjects;
 import io.github.clemensjl.hengst.mod.common.layout.Anchor;
@@ -66,6 +68,7 @@ import net.minecraft.client.gui.screen.options.ControlsListWidget;
 import net.minecraft.client.gui.screen.options.ControlsOptionsScreen;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.resource.ResourcePackLoader;
 import net.minecraft.client.resource.language.I18n;
 import net.minecraft.client.resource.language.LanguageDefinition;
 import net.minecraft.client.resource.language.LanguageManager;
@@ -167,10 +170,10 @@ public final class LegacyGameTest implements ClientModInitializer {
      * seen was 72). A hang still ends the run; a slow, loaded machine does not.
      */
     private static long watchdogMillis() {
-        long cases = 1 + 2L * NEW_IDS.length + 2;                                  // m0, alone, marginal, all, off
+        long cases = 1 + 2L * (NEW_IDS.length + M1B_IDS.length) + 2;           // m0, alone, marginal, all, off
         long frames = cases * (COST_WARMUP + COST_FRAMES) + COST_WARMUP + ALLOC_SETTLE + ALLOC_FRAMES
-                + 2L * PAIRS * 2 * (PAIR_SETTLE + PAIR_FRAMES);                 // two modules in paired windows
-        return TimeUnit.MINUTES.toMillis(8) + frames * 1000 / 30;
+                + 3L * PAIRS * 2 * (PAIR_SETTLE + PAIR_FRAMES);                 // three modules in paired windows
+        return TimeUnit.MINUTES.toMillis(10) + frames * 1000 / 30;          // two more minutes for the M1b step
     }
 
     // ---- probes (client thread) ----
@@ -498,11 +501,17 @@ public final class LegacyGameTest implements ClientModInitializer {
 
         keyRegistration(core);
         infoModules(core);
+        itemModules(core);
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
         dispatchAllocation();
-        costMeasurement(core);
+        itemScene(true);
+        try {
+            costMeasurement(core);
+        } finally {
+            itemScene(false);
+        }
         check(onClient(() -> core.renderer().activeCount()) == 4, "four active modules after the M1a steps");
         pass("after the M1a steps only the four M0 modules are active");
 
@@ -1312,17 +1321,31 @@ public final class LegacyGameTest implements ClientModInitializer {
     // Frames drawn through the counting canvas before the allocation window counts: a new canvas class reaching the
     // compiled frame path makes the JIT deoptimise it once (seen on 1.8.9 as 896 bytes in one frame).
     private static final int ALLOC_SETTLE = 100;
-    private static final int MAX_MODULES = 11;
+    private static final int MAX_MODULES = 14;
     private static final String[] M0_IDS = {"fps", "cps", "keystrokes", "coordinates"};
     private static final String[] NEW_IDS = {"direction", "ping", "clock", "server_address", "memory", "speed",
         "stopwatch"};
+    // The M1b modules, measured in the scene of itemScene (two armour pieces, three effects, the test pack), each
+    // with its own budget of spec 8.8 (items and icons drawn through the game's renderer count).
+    private static final String[] M1B_IDS = {"armor", "potion_effects", "resource_pack"};
+    private static final long[] M1B_BUDGETS = {30_000, 30_000, 10_000};
+    private static final String[] ALL_IDS = allIds();
+
+    private static String[] allIds() {
+        String[] all = new String[M0_IDS.length + NEW_IDS.length + M1B_IDS.length];
+        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
+        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
+        System.arraycopy(M1B_IDS, 0, all, M0_IDS.length + NEW_IDS.length, M1B_IDS.length);
+        return all;
+    }
     // Budgets of the measured quantity (spec 8.8), median per version, in ns. The strict judgement (four M0 modules on
     // the median of at least three runs, each M1a module's marginal cost at 10 us) is made by the reader of the runs;
     // the suite fails only where noise on a loaded machine cannot reach: all eleven above the budget, a marginal cost
     // above twice its budget, the four M0 modules above twice theirs. Each strict miss is logged as a WARN line.
     private static final long M0_BUDGET = 50_000;
     private static final long MODULE_BUDGET = 10_000;
-    private static final long ALL_BUDGET = 120_000;
+    // The eleven's 120 us plus the budgets of the three M1b modules.
+    private static final long ALL_BUDGET = 190_000;
 
     // Written by the HUD probe on the client thread, read there (computeOnClient) after the window closed.
     private static final long[] COST_TIMES = new long[MAX_MODULES];
@@ -1412,13 +1435,13 @@ public final class LegacyGameTest implements ClientModInitializer {
      */
     private static void costMeasurement(final HengstCore core) throws Exception {
         long[] res = new long[1];
-        final String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
+        final String[] all = ALL_IDS;
         long m0;
         long allMedian;
         long[] alone = new long[NEW_IDS.length];
         long[] marginal = new long[NEW_IDS.length];
+        long[] aloneB = new long[M1B_IDS.length];
+        long[] marginalB = new long[M1B_IDS.length];
         onClient(() -> {
             core.renderer().setRenderTimes(COST_TIMES);
             return null;
@@ -1438,6 +1461,17 @@ public final class LegacyGameTest implements ClientModInitializer {
                         + " with the four M0 modules on, drawn after them; case total " + r[0] + " ns minus the m0 case "
                         + m0 + " ns = " + (r[0] - m0) + " ns)");
             }
+            for (int i = 0; i < M1B_IDS.length; i++) {
+                aloneB[i] = costCase(core, all, M1B_IDS[i], new String[] {M1B_IDS[i]}, new String[] {M1B_IDS[i]},
+                        null, res)[0];
+                String[] on = Arrays.copyOf(M0_IDS, M0_IDS.length + 1);
+                on[M0_IDS.length] = M1B_IDS[i];
+                long[] r = costCase(core, all, "m0+" + M1B_IDS[i], on, on, M1B_IDS[i], res);
+                marginalB[i] = r[1];
+                LOGGER.info("[hengst-gametest] COST marginal " + M1B_IDS[i] + " median " + r[1] + " ns (its own time"
+                        + " with the four M0 modules on; case total " + r[0] + " ns minus the m0 case " + m0 + " ns = "
+                        + (r[0] - m0) + " ns)");
+            }
             allMedian = costCase(core, all, "all", all, all, null, res)[0];
             costCase(core, all, "off", new String[0], new String[0], null, res);
             allocationWindow(core, all);
@@ -1448,6 +1482,9 @@ public final class LegacyGameTest implements ClientModInitializer {
             for (int i : cheapestAndDearest(marginal)) {
                 pairedCheck(core, all, NEW_IDS[i], marginal[i]);
             }
+            int[] m1bRange = cheapestAndDearest(marginalB);
+            int dearest = m1bRange[m1bRange.length - 1];
+            pairedCheck(core, all, M1B_IDS[dearest], marginalB[dearest]);
         } finally {
             onClient(() -> {
                 core.renderer().setRenderTimes(null);
@@ -1480,10 +1517,20 @@ public final class LegacyGameTest implements ClientModInitializer {
                 failures.add("marginal " + NEW_IDS[i] + " median " + marginal[i] + " ns > " + 2 * MODULE_BUDGET + " ns");
             }
         }
+        for (int i = 0; i < M1B_IDS.length; i++) {
+            verdict.append(", ").append(M1B_IDS[i]).append(' ').append(marginalB[i]).append(" (alone ")
+                    .append(aloneB[i]).append(", budget ").append(M1B_BUDGETS[i]).append(')');
+            if (marginalB[i] > M1B_BUDGETS[i]) {
+                LOGGER.warn("[hengst-gametest] WARN COST marginal " + M1B_IDS[i] + " median " + marginalB[i] + " ns above the " + M1B_BUDGETS[i] + " ns budget");
+            }
+            if (marginalB[i] > 2 * M1B_BUDGETS[i]) {
+                failures.add("marginal " + M1B_IDS[i] + " median " + marginalB[i] + " ns > " + 2 * M1B_BUDGETS[i] + " ns");
+            }
+        }
         LOGGER.info("[hengst-gametest] COST verdict: m0 " + m0 + " ns (budget " + M0_BUDGET + "), all " + allMedian + " ns (budget " + ALL_BUDGET + "), marginal per module ns: " + verdict);
         check(failures.isEmpty(), "cost thresholds missed: " + failures);
-        pass("cost per module per frame (including the GL calls): all eleven within " + ALL_BUDGET + " ns, each marginal"
-                + " cost within twice " + MODULE_BUDGET + " ns, the four M0 modules within twice " + M0_BUDGET
+        pass("cost per module per frame (including the GL calls): all fourteen within " + ALL_BUDGET + " ns, each"
+                + " marginal cost within twice its budget, the four M0 modules within twice " + M0_BUDGET
                 + " ns (strict comparison in the COST verdict and WARN lines)");
     }
 
@@ -1766,8 +1813,8 @@ public final class LegacyGameTest implements ClientModInitializer {
             HudModule[] active = core.renderer().activeModules();
             int changed = 0;
             for (int i = 0; i < active.length && i < MAX_MODULES; i++) {
-                if (active[i] instanceof TextHudModule) {
-                    String t = ((TextHudModule) active[i]).text();
+                String t = shownText(active[i]);
+                if (t != null) {
                     if (t != LAST_TEXT[i]) {
                         if (LAST_TEXT[i] != null) {
                             TEXT_CHANGES[i]++;
@@ -1874,6 +1921,278 @@ public final class LegacyGameTest implements ClientModInitializer {
             d.popTransform();
             add(a);
         }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            long a = allocated();
+            d.item(stack, x, y);
+            add(a);
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            long a = allocated();
+            d.effectIcon(effect, x, y);
+            add(a);
+        }
+    }
+
+    // ---- M1b: armour, potion effects, resource pack ----
+
+    private static final int YELLOW = 0xFFFFFF55;
+    private static final String TEST_PACK = "hengst-test";
+
+    /**
+     * The three M1b modules one at a time in the real world: equipment and effects set by command, a pack folder
+     * selected through the game's pack loader, checked through the core's rows and on the pixels, switched off again.
+     * 1.8.9 has no off hand and draws no effect icons on the HUD (so no hide_vanilla); an effect sent with a duration
+     * above 32767 ticks arrives as permanent and shows "**:**".
+     */
+    private static void itemModules(final HengstCore core) throws Exception {
+        // Armour: an iron helmet with 83 of 165 damage (82 left, below half: yellow, 49 %) and diamond boots (429).
+        command("/replaceitem entity @p slot.armor.head minecraft:iron_helmet 1 83");
+        command("/replaceitem entity @p slot.armor.feet minecraft:diamond_boots");
+        setEnabled(core, "armor", true);
+        waitUntil(() -> rowCountOnClient(core, "armor") == 2, 3_000, "armour shows two rows");
+        String[] armorRows = onClient(() -> new String[] {armor(core).rowText(0), armor(core).rowText(1)});
+        check(armorRows[0].equals("82") && armorRows[1].equals("429"), "armour rows 82 and 429, got "
+                + Arrays.toString(armorRows));
+        settle();
+        Layout l = layout();
+        check(l.items.size() == 2, "two items drawn, got " + l.items.size());
+        Text helmet = l.find("82", YELLOW);
+        check(helmet != null, "the helmet's text is drawn in yellow");
+        BufferedImage img = shot("hengst-1b-armor");
+        BufferedImage base = f1Baseline("hengst-1b-armor-f1");
+        checkShown(img, base, l, "armor", "armour drawn");
+        int yellow = yellowPixels(img, helmet.rect());
+        check(yellow >= MIN_TEXT_PIXELS, "yellow pixels in the helmet's text: " + yellow);
+        // Without the module's background, an item's square differs from the baseline only if the item is drawn.
+        setBackground(core, "armor", false);
+        settle();
+        img = shot("hengst-1b-armor-items");
+        base = f1Baseline("hengst-1b-armor-items-f1");
+        for (int i = 0; i < l.items.size(); i++) {
+            checkDiffers(img, base, l.items.get(i), "armour item " + i + " drawn");
+        }
+        setBackground(core, "armor", true);
+        setOption(core, "armor", "durability", "percent");
+        waitUntil(() -> clientBool(() -> "49%".equals(armor(core).rowText(0)) && "100%".equals(armor(core).rowText(1))),
+                2_000, "armour in percent: 49% and 100%");
+        setOption(core, "armor", "durability", "remaining");
+        int[] rect = l.rect("armor");
+        command("/replaceitem entity @p slot.armor.head minecraft:air");
+        command("/replaceitem entity @p slot.armor.feet minecraft:air");
+        waitUntil(() -> rowCountOnClient(core, "armor") == 0, 3_000, "armour without equipment shows no row");
+        settle();
+        check(!layout().has("armor"), "armour without equipment has no box");
+        checkHidden(shot("hengst-1b-armor-none"), f1Baseline("hengst-1b-armor-none-f1"), rect,
+                "armour without equipment");
+        setEnabled(core, "armor", false);
+        pass("armour: rows 82 (yellow, 49%) and 429 (100%), items and text drawn (pixels), no box without equipment");
+
+        // Potion effects: Speed II for 30 s (id 1, amplifier 1), Night Vision for 1000000 s (id 16): permanent.
+        command("/effect @p 1 30 1");
+        command("/effect @p 16 1000000 0");
+        setEnabled(core, "potion_effects", true);
+        waitUntil(() -> rowCountOnClient(core, "potion_effects") == 2, 3_000, "effects show two rows");
+        String[] rows = onClient(() -> new String[] {potions(core).rowName(0), potions(core).rowTime(0),
+            potions(core).rowName(1), potions(core).rowTime(1)});
+        check(rows[0].equals("Speed II") && rows[1].matches("0:[0-3]\\d"), "first row Speed II 0:xx, got " + rows[0]
+                + " " + rows[1]);
+        check(rows[2].equals("Night Vision") && rows[3].equals("**:**"), "the permanent effect last, got " + rows[2]
+                + " " + rows[3]);
+        settle();
+        l = layout();
+        check(l.icons.size() == 2, "two effect icons laid out, got " + l.icons.size());
+        img = shot("hengst-1b-potion_effects");
+        base = f1Baseline("hengst-1b-potion_effects-f1");
+        checkShown(img, base, l, "potion_effects", "effects drawn");
+        setBackground(core, "potion_effects", false);
+        settle();
+        img = shot("hengst-1b-potion_effects-icons");
+        base = f1Baseline("hengst-1b-potion_effects-icons-f1");
+        for (int i = 0; i < l.icons.size(); i++) {
+            checkDiffers(img, base, l.icons.get(i), "effect icon " + i + " drawn");
+        }
+        setBackground(core, "potion_effects", true);
+        setOption(core, "potion_effects", "style", "compact");
+        waitUntil(() -> clientBool(() -> potions(core).rowName(0).isEmpty()), 2_000, "compact style drops the names");
+        setOption(core, "potion_effects", "style", "full");
+        settle();
+        offAndGone(core, "potion_effects", layout().rect("potion_effects"), "hengst-1b-potion_effects-off");
+        command("/effect @p clear");
+        pass("potion effects: 'Speed II " + rows[1] + "', 'Night Vision **:**' last, icons drawn (pixels)");
+
+        // Resource pack: a pack folder written by the test, selected through the pack loader and reloaded.
+        setEnabled(core, "resource_pack", true);
+        long generation = onClient(() -> LegacyPlatform.resourceGeneration());
+        selectTestPack(true);
+        check(onClient(() -> LegacyPlatform.resourceGeneration()) > generation,
+                "the reload raised the generation (ResourceReloadMixin)");
+        waitText(core, "resource_pack", equal("Pack: " + TEST_PACK), 3_000, "the test pack shown");
+        int[] packRect = shownByPixels("resource_pack", "hengst-1b-resource_pack");
+        selectTestPack(false);
+        waitText(core, "resource_pack", equal(""), 3_000, "no pack after deselecting it");
+        settle();
+        check(!layout().has("resource_pack"), "no pack: no box");
+        checkHidden(shot("hengst-1b-resource_pack-none"), f1Baseline("hengst-1b-resource_pack-none-f1"), packRect,
+                "no pack");
+        setEnabled(core, "resource_pack", false);
+        pass("resource pack: 'Pack: " + TEST_PACK + "' after selecting and reloading, drawn (pixels), empty without it");
+    }
+
+    /**
+     * The scene of the cost cases: both armour pieces, three effects that outlast the measurement, the test pack. On
+     * false everything is taken away again.
+     */
+    private static void itemScene(boolean on) throws Exception {
+        if (on) {
+            command("/replaceitem entity @p slot.armor.head minecraft:iron_helmet 1 83");
+            command("/replaceitem entity @p slot.armor.feet minecraft:diamond_boots");
+            command("/effect @p 1 100000 1");
+            command("/effect @p 3 100000 0");
+            command("/effect @p 16 1000000 0");
+        } else {
+            command("/replaceitem entity @p slot.armor.head minecraft:air");
+            command("/replaceitem entity @p slot.armor.feet minecraft:air");
+            command("/effect @p clear");
+        }
+        selectTestPack(on);
+        settle();
+    }
+
+    /** A command as the player types it in the chat (singleplayer with cheats). */
+    private static void command(final String command) throws Exception {
+        onClient(() -> {
+            MinecraftClient.getInstance().player.sendChatMessage(command);
+            return null;
+        });
+        waitTicks(2);
+    }
+
+    private static int rowCountOnClient(final HengstCore core, final String id) {
+        try {
+            return onClient(() -> "armor".equals(id) ? armor(core).rowCount() : potions(core).rowCount());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A condition read on the client thread, for waitUntil. */
+    private static boolean clientBool(Callable<Boolean> condition) {
+        try {
+            return onClient(condition);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+    /** Client thread only. */
+    private static ArmorModule armor(HengstCore core) {
+        return (ArmorModule) core.registry().byId("armor");
+    }
+
+    /** Client thread only. */
+    private static PotionEffectsModule potions(HengstCore core) {
+        return (PotionEffectsModule) core.registry().byId("potion_effects");
+    }
+
+    private static void setBackground(final HengstCore core, final String id, final boolean on) throws Exception {
+        onClient(() -> {
+            core.activeProfile().module(id).setBackground(on);
+            core.applyConfigForTest();
+            return null;
+        });
+    }
+
+    /**
+     * Writes a pack folder with only a pack.mcmeta (format 1, the format of 1.8.9), then selects or deselects it as the
+     * pack screen's Done button does: the loader's selection and the options' list set, the options saved, the
+     * resources reloaded (on the client thread, synchronously).
+     */
+    private static void selectTestPack(final boolean on) throws Exception {
+        onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            ResourcePackLoader loader = mc.getResourcePackLoader();
+            File dir = new File(loader.getResourcePackDir(), TEST_PACK);
+            Files.createDirectories(dir.toPath());
+            Files.write(new File(dir, "pack.mcmeta").toPath(), ("{\"pack\": {\"pack_format\": 1, \"description\":"
+                    + " \"Hengst in-game test\"}}\n").getBytes(StandardCharsets.UTF_8));
+            loader.initResourcePacks();
+            List<ResourcePackLoader.Entry> selected = new ArrayList<ResourcePackLoader.Entry>();
+            for (ResourcePackLoader.Entry e : loader.getSelectedResourcePacks()) {
+                if (!TEST_PACK.equals(e.getName())) {
+                    selected.add(e);
+                }
+            }
+            if (on) {
+                ResourcePackLoader.Entry test = null;
+                for (ResourcePackLoader.Entry e : loader.getAvailableResourcePacks()) {
+                    if (TEST_PACK.equals(e.getName())) {
+                        test = e;
+                    }
+                }
+                check(test != null, "test pack " + TEST_PACK + " found by the game");
+                selected.add(test);
+            }
+            loader.setSelectedResourcePacks(selected);
+            mc.options.resourcePacks.clear();
+            for (ResourcePackLoader.Entry e : selected) {
+                mc.options.resourcePacks.add(e.getName());
+            }
+            mc.options.save();
+            mc.reloadResources();
+            return null;
+        });
+        settle();
+        boolean selected = onClient(() -> {
+            for (ResourcePackLoader.Entry e : MinecraftClient.getInstance().getResourcePackLoader()
+                    .getSelectedResourcePacks()) {
+                if (TEST_PACK.equals(e.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        });
+        check(selected == on, "test pack " + (on ? "selected" : "deselected") + " after the reload");
+    }
+
+    /** The region differs from the baseline: something was drawn there. */
+    private static void checkDiffers(BufferedImage img, BufferedImage base, int[] r, String what) {
+        double diff = diffFraction(img, base, r);
+        check(diff >= 0.2, what + ": differs from the baseline, fraction " + diff);
+    }
+
+    /** Pixels of the module's yellow (high red and green, low blue). */
+    private static int yellowPixels(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                if (((c >> 16) & 255) >= TEXT_LEVEL && ((c >> 8) & 255) >= TEXT_LEVEL && (c & 255) < 150) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * The text a module shows, for the allocation window's change detection: a text module's text, the first armour
+     * row, the first effect's time; null for a module without such a text.
+     */
+    private static String shownText(HudModule m) {
+        if (m instanceof TextHudModule) {
+            return ((TextHudModule) m).text();
+        }
+        if (m instanceof ArmorModule) {
+            return ((ArmorModule) m).rowText(0);
+        }
+        if (m instanceof PotionEffectsModule) {
+            return ((PotionEffectsModule) m).rowTime(0);
+        }
+        return null;
     }
 
     // ---- M1a helpers ----
@@ -3309,6 +3628,19 @@ public final class LegacyGameTest implements ClientModInitializer {
             ox = 0;
             oy = 0;
             scale = 1.0F;
+        }
+
+        final List<int[]> items = new ArrayList<int[]>();
+        final List<int[]> icons = new ArrayList<int[]>();
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            items.add(extend(x, y, x + 16, y + 16));
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            icons.add(extend(x, y, x + EFFECT_ICON_SIZE, y + EFFECT_ICON_SIZE));
         }
     }
 }
