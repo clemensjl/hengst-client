@@ -86,22 +86,24 @@ Stand Phase 3: Der Launcher setzt heute Fabric, Quilt, Legacy Fabric, Forge und 
 
 Konkrete Mod-Versionen werden nicht hart codiert, sondern beim Anlegen über die Modrinth-/CurseForge-API zur Version aufgelöst. Die Profile in `data/` beschreiben nur "welche Projekte für welchen Bereich", plus bekannte Unverträglichkeiten.
 
+Stand Phase 6: Der Katalog ist `data/fps-profiles.json` (Revision 03.12.2026, aus Modrinth-Abfragen; CurseForge-Ids fehlen, solange kein Key da ist). Rückfallregel: Hat ein Profilplatz für die Spielversion und den Loader der Instanz keine passende Version, wird er übersprungen und als „nicht verfügbar“ gemeldet; der Rest des Profils wird installiert. Abweichungen von der Tabelle oben: ModernFix steht in keinem Bereich (keine Version an der oberen Grenze eines Bereichs); in 1.13 bis 1.16.5 ist „Max FPS“ gleich „Ausgewogen“; Celeritas und Vintagium (1.12.2) sind nicht auf Modrinth und bleiben ohne CurseForge-Key immer „nicht verfügbar“; auf Legacy Fabric 1.8.9 und 1.12.2 gibt es keinen Profilplatz mit Mod (die Mods dort gibt es auf Modrinth nur für Forge), alle drei Profile sind dort dieselben Dateien.
+
 ## 5. FPS-Strategie
 
 Drei Ebenen, jede einzeln abschaltbar:
 
-1. **Mod-Profile** (größter Hebel, 2x bis 5x je nach Version): siehe Tabelle oben. Varianten "Max FPS", "Ausgewogen", "Vanilla" (nichts). Shader-Variante mit Iris/Angelica.
+1. **Mod-Profile** (größter Hebel; erwartet waren 2x bis 5x je nach Version, die Messungen der Phase 6 bestätigen das nicht, siehe 11): siehe Tabelle oben. Varianten "Max FPS", "Ausgewogen", "Vanilla" (nichts). Shader-Variante mit Iris/Angelica (noch nicht umgesetzt).
 2. **JVM-Tuning:**
-   - Speicher automatisch aus RAM und Mod-Anzahl (Vanilla 2 GB, kleines Pack 4 GB, großes 6 bis 8 GB). Zu viel RAM wird bewusst vermieden.
-   - Java 21+: Generational ZGC oder abgestimmtes G1 (A/B-gemessen, Standard wird nach Messung festgelegt).
+   - Speicher automatisch aus RAM und Mod-Anzahl (seit Phase 6: 0 aktivierte Mods 2048 MB, 1 bis 40 3072 MB, 41 bis 120 4096 MB, 121 bis 200 6144 MB, darüber 8192 MB; höchstens der halbe RAM, nie unter 1024 MB). Zu viel RAM wird bewusst vermieden.
+   - Java 21+: Generational ZGC oder abgestimmtes G1, A/B gemessen (Phase 6, Fabric 1.21.11): ZGC verfehlte die Regel (1 %-Low nur 3,7 % statt mindestens 5 % über G1), Standard bleibt abgestimmtes G1. ZGC ist wählbar.
    - Java 8: G1 mit Client-tauglichen Flags.
-   - Optional GraalVM als Laufzeit (Experten).
+   - Optional GraalVM als Laufzeit (Experten, noch nicht umgesetzt).
 3. **System:**
-   - Windows-Grafikvorgabe "Hohe Leistung" für die Java-Exe setzen (verhindert iGPU-Start auf Laptops).
-   - Prozesspriorität "Höher als normal" optional.
-   - Launcher geht während des Spiels in den Tray und gibt Speicher frei.
+   - Windows-Grafikvorgabe "Hohe Leistung" für die Java-Exe setzen (verhindert iGPU-Start auf Laptops). Seit Phase 6 als Schalter, standardmäßig aus (siehe 8).
+   - Prozesspriorität "Höher als normal" optional (seit Phase 6).
+   - Launcher geht während des Spiels in den Tray. Speicher gibt er dabei nicht frei: Ein Versuch in Phase 6 (WebView2 auf niedrige Speicherstufe) brachte keinen messbaren Rückgang der Private Bytes und wurde zurückgenommen.
 
-**Messbar machen:** Benchmark-Modus startet eine feste Szene (eigene Testwelt, festes Kameraskript über die Begleitmod) und misst Durchschnitt, 1%-Low und Frametime. Ergebnis pro Profil, damit "meiste FPS" belegt und nicht behauptet wird.
+**Messbar machen:** Benchmark-Modus startet eine feste Szene (eigene Testwelt, festes Kameraskript über die Begleitmod) und misst Durchschnitt, 1%-Low und Frametime. Ergebnis pro Profil, damit "meiste FPS" belegt und nicht behauptet wird. Seit Phase 6 über `hengst bench` (CLI) mit dem Messmodus der Begleitmod (`docs/begleitmod-spec.md`, 13), noch nicht in der App.
 
 ## 6. In-Game-Ebene (was Lunar ausmacht)
 
@@ -122,7 +124,7 @@ Priorität: **M** = MVP (v0.1), **1** = v1.0, **S** = später.
 - 1: Offline-Konto nur, wenn mindestens ein gekauftes Konto angemeldet ist (wie Prism)
 
 ### Instanzen
-- M: Anlegen mit Version + Loader + Profil, Starten, Log-Fenster
+- M: Anlegen mit Version + Loader + Profil, Starten, Log-Fenster (Profil seit Phase 6)
 - M: Versionsfilter (Release, Snapshot, Beta, Alpha)
 - 1: Kopieren, Gruppen, Symbole, Notizen, Spielzeit-Zähler
 - 1: Desktop-Verknüpfung pro Instanz, Start direkt ohne Launcher-Fenster
@@ -152,7 +154,7 @@ Priorität: **M** = MVP (v0.1), **1** = v1.0, **S** = später.
 - M: Live-Log mit Filter
 - 1: Crash-Analyse (bekannte Muster: falsche Java-Version, fehlende Abhängigkeit, Mixin-Konflikt) mit Klartext-Lösung
 - 1: Log-Upload zu mclo.gs auf Knopfdruck
-- 1: Benchmark-Modus (siehe 5)
+- 1: Benchmark-Modus (siehe 5; seit Phase 6 in der CLI, `hengst bench`)
 
 ### Komfort
 - 1: Discord Rich Presence (abschaltbar)
@@ -177,6 +179,7 @@ Priorität: **M** = MVP (v0.1), **1** = v1.0, **S** = später.
 - Keine Telemetrie. Absturzberichte nur manuell.
 - CurseForge-API-Key wird nicht im Klartext ins Repo gelegt (Build-Secret in GitHub Actions); Forks müssen eigenen Key beantragen. Ein Build ohne Key bietet nur Modrinth an und sagt das in der Ansicht „Inhalte“.
 - Inhalte (seit Phase 5): Der `.mrpack`-Import zeigt vor dem Installieren eine Warnung, wenn das Pack Mod-Dateien ohne Plattform-Herkunft mitbringt (Mods in seinen Overrides). Grenzen der Downloads und des Imports siehe 11, Stand Phase 5.
+- Grafikvorgabe (seit Phase 6, Schalter in den Einstellungen, standardmäßig aus): Ist er an, schreibt der Launcher direkt vor jedem Start für genau die Java-Datei, die er startet, unter `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` einen Wert mit dem vollen Pfad der `java.exe` bzw. `javaw.exe` als Namen und `GpuPreference=2;` als Daten (pro Benutzer, ohne Adminrechte). Nur absolute Pfade zu `java.exe`/`javaw.exe` werden geschrieben. Einen vorhandenen Wert, den nicht Hengst geschrieben hat, ändert er nie. Was er schreibt, notiert er vorher in `gpu-preferences.json` im Datenordner; Ausschalten entfernt jeden notierten Wert, der noch genau das enthält, was Hengst geschrieben hat, ein inzwischen vom Nutzer geänderter Wert bleibt. Schlägt das Schreiben fehl, startet das Spiel trotzdem, mit einem Hinweis.
 
 ### Spielausgabe und Schwärzung (Phase 4)
 
@@ -282,16 +285,112 @@ Version 0.2.0 (Desktop-App und Rust-Crates; der Begleitmod bleibt unverändert).
 
 **Bekannte Grenzen:**
 
-- Abhängigkeiten werden mit ihrem Versionsnamen statt mit dem Projekttitel benannt (etwa „2.8.2+1.21.10“ für Placeholder API), im Installationsplan und in der Liste.
+- Abhängigkeiten werden mit ihrem Versionsnamen statt mit dem Projekttitel benannt (etwa „2.8.2+1.21.10“ für Placeholder API), im Installationsplan und in der Liste. Seit Phase 6 für neue Installationen behoben (siehe Stand Phase 6).
 
 - Weiterleitungen eines Downloads werden nur für die erste URL gegen die erlaubten Hosts geprüft; der Hash legt den Inhalt fest.
-- Updates prüfen nicht, ob die gefundene Version neuer ist als die installierte.
+- Updates prüfen nicht, ob die gefundene Version neuer ist als die installierte. Seit Phase 6 für Mods behoben, die ab Phase 6 installiert wurden (siehe Stand Phase 6).
 - `replace_file` versucht es bis zu 3,2 s erneut und blockiert in dieser Zeit einen Arbeitsthread.
 - Keine Symbole aus dem Netz (die CSP erlaubt keine fremden Bildquellen).
 - CurseForge nur mit einem API-Key, der beim Bauen eingebunden wird; ohne Key gibt es nur Modrinth.
 - Legacy Fabric hat keine CurseForge-Suche.
 - Nur Mods, keine Resourcepacks und Shaderpacks.
 - Modpacks nur aus einer lokalen `.mrpack`-Datei, nicht aus der Suche und nicht von CurseForge.
+
+### Stand Phase 6 (05.12.2026)
+
+Version 0.3.0 (Desktop-App und Rust-Crates; der Begleitmod bleibt unverändert). Kein Release und kein Tag.
+
+**Umgesetzt:**
+
+- Leistungsprofile „Vanilla“, „Ausgewogen“ und „Max FPS“ aus dem Katalog `data/fps-profiles.json` (siehe 4), aufgelöst über Modrinth mit allen Abhängigkeiten in einem gemeinsamen Plan. Release vor Beta vor Alpha; wird eine Vorabversion genommen, sagt der Plan das. Nicht verfügbare Plätze werden übersprungen und genannt. Unverträgliche Mods (etwa Sodium neben OptiFine) werden nicht nebeneinander installiert. Ein Profil fügt nur hinzu, installierte Mods bleiben, wie sie sind. Das zuletzt angewendete Profil steht in `instance.json`.
+- Erneutes Anwenden eines Profils plant fehlende Pflicht-Abhängigkeiten schon installierter Mods nach (etwa nach einer abgebrochenen Installation). Liegt eine Datei gleichen Namens schon vor (im Buch unter einer anderen Plattform oder von Hand in `mods/`, auch deaktiviert), wird sie nicht doppelt geplant.
+- Automatischer Arbeitsspeicher aus RAM und Zahl der aktivierten Mods (Tabelle in 5), in der App ein Schalter, standardmäßig an; ein früher bewusst gewählter Wert bleibt bei der Umstellung wirksam.
+- Speicherbereinigung: Automatisch (abgestimmtes G1), G1, ZGC (ab Java 21; mit älterem oder eigenem Java bleibt G1, mit Hinweis), Keine Vorgabe. Bringt die Spielversion eigene GC-Flags mit, setzt der Launcher keine. Regel für ZGC als Standard und Ergebnis siehe Messwerte.
+- Prozesspriorität „Höher als normal“ als Schalter.
+- Grafikvorgabe „Hohe Leistung“ für die gestartete Java-Datei als Schalter, standardmäßig aus (was geschrieben wird: 8).
+- Messmodus der Begleitmod (`docs/begleitmod-spec.md`, 13) und `hengst bench`: je Profil eine eigene Messinstanz, ein erster Lauf legt die Welt an und zählt nicht, danach die Läufe abwechselnd, nur Läufe mit vollem Fokusanteil zählen, am Ende eine Tabelle mit Medianen.
+- Desktop-App: Profilwahl im Anlegen-Dialog (mit Loader ist „Max FPS“ vorausgewählt, ohne Loader sind die Profile gesperrt mit Begründung), danach der Plan mit Hinweisen und „Profil installieren“; in „Inhalte“ die Profilzeile und „Profil anwenden“; in den Einstellungen unter „Leistung“ Speicherautomatik, Speicherbereinigung, Priorität und Grafikvorgabe mit Statuszeile.
+- CLI: `hengst profile list|apply`, `hengst bench`, bei `hengst launch` `--memory`, `--gc`, `--priority`.
+- Updates werden nur noch für später veröffentlichte Versionen angeboten (gilt für Mods, die ab jetzt installiert werden; ältere Einträge ohne Datum verhalten sich wie bisher).
+- Abhängigkeiten tragen im Plan und in der Liste ihren Projekttitel statt des Versionsnamens (für neue Installationen; fehlt der Titel, bleibt der Versionsname).
+- Einblendungen (Toasts) nehmen keine Klicks an, solange ein modaler Dialog offen ist; ein Klick auf den Dialog darunter kommt an.
+
+**Wie geprüft:**
+
+- Automatisch: Rust-Tests des Workspace (1134 mit allen Features, 21 ignoriert; Dienste gemockt), 984 Frontend-Tests (Vitest), Clippy und Formatprüfung. Das sind Tests gegen Mocks.
+- E2E über WebDriver gegen die echte App mit `hengst-mock`: alle 15 Spec-Dateien liefen auf dem Endstand dreimal hintereinander grün (je rund 2 min 40 s bis 3 min 10 s). Ein vorheriger Lauf unter fremder Last (12 min) hatte zwei rote Spec-Dateien (`play`, `tray`) mit Zeitrennen in den Specs; ohne Änderung danach grün.
+- Profile echt gegen Modrinth über die CLI (Debug-Build mit `dev-offline`, Fabric Loader 0.20.1): Fabric 1.21.11 und 26.3 „Max FPS“ installierten je neun Profil-Mods plus Fabric API und Cloth Config API als Abhängigkeiten (auf 26.3 mit dem Hinweis, dass ScalableLux nur als Alpha vorliegt), Fabric 1.21.11 „Ausgewogen“ vier Mods, Legacy Fabric 1.8.9 nichts (alle Plätze nicht verfügbar). Spielstarts mit diesen Instanzen ohne Crash-Report.
+- In der echten App (Debug-Build mit `dev-offline`, unsichtbarer Agent-Desktop): Anlegen mit Profil (Fabric 1.21.11, „Max FPS“: 11 Dateien, 8,9 MB, installiert), Profilzeile und „Profil anwenden“ mit Wechsel auf „Ausgewogen“ und zurück, die Leistungs-Einstellungen in Deutsch dunkel bei 960 × 600 und Englisch hell bei 1366 × 768. Zwei Spielstarts aus der App: Java-Prozess als Kind der App mit Priorität „Höher als normal“, `-Xmx3072M -Xms512M` (automatisch, 11 Mods) und den G1-Flags.
+- Grafikvorgabe in der App einmal echt geschrieben und zurückgenommen: Statuszeile „Wird beim nächsten Spielstart eingetragen.“, nach dem Start „Für 1 Java-Datei eingetragen.“, nach dem Ausschalten „Nicht eingetragen.“. Eine Wirkung auf die Bildrate ist auf diesem Rechner mit einer Grafikkarte nicht messbar.
+- Speicher der Web-Ansicht bei laufendem Spiel (Summe der Private Bytes der WebView2-Prozesse der App): mit verstecktem Fenster und niedriger Speicherstufe 194,6 MB, mit sichtbarem Fenster 195,8 MB (Rückgang 0,6 %); der Arbeitssatz fiel von 356 auf 42 MB. Verglichen wurde mit einem sichtbaren Fenster, nicht mit einem versteckten ohne Speicherstufe (dieser Start ließ sich auf dem Agent-Desktop nicht herstellen). Die Änderung wurde zurückgenommen (Schwelle war 10 % Private Bytes).
+- Messungen mit `hengst bench`: siehe unten.
+- Gefundene und behobene Fehler in den echten Läufen: `hengst bench` fand die API-Mod nicht (Slug statt Modrinth-Id); der AFK-Begrenzer des Spiels drosselte die unberührte Messwelt (jetzt `inactivityFpsLimit:"minimized"`, dazu `onboardAccessibility:false`); die API-Mod wurde zweimal geplant, die Installation brach mittendrin ab, und erneutes Anwenden holte die fehlende Abhängigkeit nicht nach (beides behoben); der Fokus-Test des Messmodus auf 26.3 meldete Fokus ohne Tastaturfokus (behoben, siehe unten). Bei der Durchsicht gefunden und behoben: Beim erneuten Anwenden wurde der Dateiname einer Abhängigkeit vor seiner Prüfung auf der Platte gesucht; ein absoluter oder UNC-Name aus einer Plattformantwort führte damit aus `mods/` hinaus. Jetzt wird nur ein geprüfter Name gesucht, ein unsicherer lehnt den Plan ab.
+
+**Messwerte** (ein Rechner, eine NVIDIA-Grafikkarte, Treiber 621.01 laut Log von ImmediatelyFast, Modell von Prozessor und Grafikkarte nicht festgehalten; Messung in der Nacht vom 04. auf den 05.12.2026, 1.8.9 am 05.12.2026). Einstellungen aller Läufe: Fenster 854 × 480, Sichtweite 12, VSync aus, Bildratenbegrenzung aus (260), Ton 0, Welt `hengst-bench` mit Seed 20261203, Kreativ, friedlich, Mittag, klares Wetter, Tages- und Wetterzyklus und Mob-Spawning aus, Kamera dreht 6° je Sekunde bei Nickwinkel 0, 30 s Vorlauf, 60 s Messung, Speicher automatisch (3072 MB), G1. Je Profil ein erster Lauf, der die Welt anlegt und nicht zählt; danach abwechselnd. Avg FPS und 1 %-Low sind der Median der gezählten Läufe (bei zwei Läufen deren Mittel). Mods: geladene Mods der obersten Ebene ohne Spiel, Java und Loader, mit API-Mod und Begleitmod.
+
+Fabric 1.21.11 (Java 21.0.13.1):
+
+| Profil | Gezählte Läufe | Avg FPS | 1 %-Low FPS | Median Frame ms | p99 Frame ms | Mods |
+|---|---|---|---|---|---|---|
+| Vanilla | 2 | 913,6 | 366,6 | 1,03 | 2,17 | 3 |
+| Ausgewogen | 3 | 1048,4 | 481,9 | 0,89 | 1,73 | 7 |
+| Max FPS | 3 | 1060,7 | 407,6 | 0,83 | 1,98 | 13 |
+
+Alle Läufe: Vanilla 858,9 / 968,3 (ein dritter Lauf ungültig, Fenster verlor den Fokus), Ausgewogen 1092,1 / 980,2 / 1048,4, Max FPS 1161,2 / 1057,5 / 1060,7; erste Läufe 988,1 / 1060,1 / 1130,4. Beide Profile liegen über Vanilla. Die Streuung zwischen den Läufen eines Profils (Vanilla 859 bis 968, Max FPS 1058 bis 1161) ist so groß wie der Abstand zwischen „Ausgewogen“ und „Max FPS“: Eine Reihenfolge zwischen diesen beiden belegen die Zahlen nicht.
+
+Fabric 26.3 (Java 25.0.5.1):
+
+| Profil | Gezählte Läufe | Avg FPS | 1 %-Low FPS | Median Frame ms | p99 Frame ms | Mods |
+|---|---|---|---|---|---|---|
+| Vanilla | 3 | 1031,7 | 377,8 | 0,88 | 2,05 | 3 |
+| Ausgewogen | 3 | 1100,4 | 339,6 | 0,79 | 2,21 | 7 |
+| Max FPS | 0 | – | – | – | – | 13 |
+
+Alle Läufe: Vanilla 773,9 / 1038,5 / 1031,7, Ausgewogen 942,8 / 1100,4 / 1173,1; erste Läufe 948,2 / 1088,5. Für „Max FPS“ gibt es keine gezählte Reihe. Die erste Reihe ergab dreimal 59,9 FPS: Dynamic FPS begrenzt ein Fenster ohne Tastaturfokus, über dem der Mauszeiger steht, auf 60 FPS, und der Fokus-Test des Messmodus auf 26.3 meldete Fokus, obwohl das Fenster nie den Tastaturfokus hatte (das Spiel setzt seinen Fokus-Zustand beim Start auf „ja“ und ändert ihn nur bei Fokus-Ereignissen). Der Test liest auf 26.x jetzt den echten Tastaturfokus des Fensters. Danach wurden die weiteren Läufe richtig als ohne Fokus verworfen, weil Windows in dieser Sitzung das Fenster eines neu gestarteten Spiels nicht nach vorn holte. Ein nicht gezählter erster Lauf mit dem Fenster vorn ergab 1424,8 FPS (1 %-Low 629,4), ein weiterer im Versuch mit geänderter Dynamic-FPS-Einstellung 1310,4 FPS. Folge für die übrigen Reihen: Vanilla und Ausgewogen auf 26.3 liefen vor dieser Korrektur. Sie haben keine Bildratenbegrenzung für ein Fenster im Hintergrund, ihre Zahlen sind davon also nicht gedrückt; dass das Fenster während der ganzen Messung vorn war, ist für sie aber nicht belegt.
+
+Legacy Fabric 1.8.9 (Java 1.8.0_51):
+
+| Profil | Gezählte Läufe | Avg FPS | 1 %-Low FPS | Median Frame ms | p99 Frame ms | Mods |
+|---|---|---|---|---|---|---|
+| Vanilla | 3 | 550,7 | 195,6 | 1,61 | 4,08 | 3 |
+
+Alle Läufe: 550,7 / 582,3 / 516,2; erster Lauf 531,7. Nur Vanilla gemessen: Für Legacy Fabric 1.8.9 gibt es auf Modrinth keine Profil-Mod, alle drei Profile sind dort dieselben Dateien. Das Spielfenster war in keiner Stichprobe vorn, trotzdem zählten alle Läufe als mit Fokus (der Fokus-Test auf 1.8.9 ist kein Beleg für Fokus). Vanilla 1.8.9 hat für ein Fenster im Hintergrund keine Bildratenbegrenzung, die Zahlen sind davon nicht gedrückt; dass das Fenster vorn war, ist nicht belegt.
+
+G1 gegen ZGC (Fabric 1.21.11, „Max FPS“, je 3 gezählte Läufe, zwei Aufrufe direkt nacheinander, nicht abwechselnd):
+
+| GC | Avg FPS je Lauf | Median Avg FPS | 1 %-Low je Lauf | Median 1 %-Low |
+|---|---|---|---|---|
+| G1 (abgestimmte Flags) | 1068,0 / 1058,2 / 1134,6 | 1068,0 | 427,2 / 423,6 / 492,9 | 427,2 |
+| ZGC (generational) | 1088,4 / 1090,5 / 1079,5 | 1088,4 | 443,0 / 487,1 / 436,7 | 443,0 |
+
+Regel: ZGC wird Standard nur, wenn sein Median der Avg FPS nicht unter G1 liegt und sein Median des 1 %-Low auf beiden Versionen (1.21.11 und 26.3) mindestens 5 % über G1 liegt. Auf 1.21.11: Avg FPS +1,9 % (erfüllt), 1 %-Low +3,7 % (nicht erfüllt). Die Regel scheitert damit schon an 1.21.11; „Automatisch“ bleibt G1. Das Paar auf 26.3 wurde nicht gemessen.
+
+Einordnung: Das sind Zahlen von einem Rechner, in einem sehr kleinen Fenster und bei sehr hohen Bildraten in einer leichten Szene. Sie zeigen, dass die Profile hier keine Bildrate kosten und etwas gewinnen (1.21.11 rund 15 %, 26.3 rund 7 % für „Ausgewogen“ gegenüber Vanilla), nicht, was ein Spieler in einer schweren Szene gewinnt. Der in 5 erwartete Faktor 2 bis 5 ist damit nicht belegt.
+
+**Nicht geprüft:**
+
+- Eine gezählte Messreihe „Max FPS“ auf 26.3 und das G1/ZGC-Paar auf 26.3.
+- Dass das Spielfenster bei den Reihen Vanilla und Ausgewogen auf 26.3 und Vanilla auf 1.8.9 die ganze Messung vorn war (siehe oben).
+- Messungen in einer schweren Szene, bei größerer Fenstergröße oder auf einem zweiten Rechner.
+- Die Grafikvorgabe auf einem Laptop mit zwei Grafikkarten (Wirkung auf die Bildrate).
+- Profile mit NeoForge, Forge oder Quilt; alle Spielversionen außer Fabric 1.21.11, Fabric 26.3 und Legacy Fabric 1.8.9.
+- CurseForge als Quelle für Profil-Mods (kein Key).
+- Ein Messlauf aus der App (es gibt ihn nur in der CLI).
+- Umbruch der GC-Segmente bei kleiner Fenstergröße (in der echten App nicht sichtbar, die Ansicht ließ sich nicht scrollen); Fokus nach dem Schließen des Anlegen-Dialogs.
+- Der Speicher der Web-Ansicht mit verstecktem Fenster ohne niedrige Speicherstufe.
+- Rest aus Phase 4 und 5 (siehe dort), soweit oben nicht genannt.
+
+**Bekannte Grenzen:**
+
+- Lücken im Katalog: keine ModernFix-Version in irgendeinem Bereich; „Max FPS“ gleich „Ausgewogen“ in 1.13 bis 1.16.5; in 1.18 bis 1.20.4 fehlen ImmediatelyFast und Krypton, in 1.17 ImmediatelyFast und More Culling; 1.12.2 Celeritas und Vintagium nie verfügbar ohne CurseForge-Key; Legacy Fabric 1.8.9 und 1.12.2 ohne Profil-Mod; Celeritas für 1.8.9 nicht aufgenommen (kein Beleg).
+- Ohne CurseForge-Key lösen Profile nur über Modrinth auf.
+- Eine Abhängigkeit, die schon unter einem anderen Dateinamen von der anderen Plattform installiert ist, wird beim erneuten Anwenden noch einmal geplant (der Katalog kennt keine Zuordnung zwischen den Plattformen).
+- „Profil anwenden“ mit einem kleineren Profil entfernt keine Mods des früheren Profils; die App sagt, dass sie unter „Installiert“ zu entfernen sind.
+- `hengst bench` kann das Spielfenster nicht selbst nach vorn holen; ohne Vordergrund werden Läufe auf 1.21.11 und 26.3 als ohne Fokus verworfen. Auf 1.8.9 erkennt der Messmodus fehlenden Fokus nicht.
+- Dynamic FPS (in „Max FPS“) begrenzt ein Spielfenster im Hintergrund, über dem der Mauszeiger steht, auf 60 FPS, ohne Mauszeiger stärker. Das ist der Zweck der Mod, für Messungen aber eine Falle.
+- Anlegen-Dialog bei 1366 × 768: Die Fehlerzeile zu einem zu langen Namen liegt unter dem sichtbaren Bereich des Dialogs (nur ihr roter Rand ist zu sehen).
+- Die Profile wurden nur mit Fabric echt installiert und gestartet.
+- Messmodus in der App erst mit der Auslieferung der Begleitmod (Phase 7).
 
 | Phase | Inhalt | Ergebnis |
 |---|---|---|
