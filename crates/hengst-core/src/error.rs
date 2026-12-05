@@ -146,6 +146,8 @@ pub enum Error {
     CompanionData(String),
     #[error("the Hengst mod is not available for {loader} on game version {game}")]
     CompanionUnsupported { game: String, loader: String },
+    #[error("{file} in the mods folder is a Hengst mod added by hand; remove it first so that two copies never load")]
+    CompanionManualCopy { file: String },
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]

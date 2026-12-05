@@ -11,6 +11,8 @@
 //!   `apply` refuses it before any download (`DistributionBlocked`).
 //! - Nothing changes while the game of the instance runs (`InstanceRunning`, checked first and
 //!   again by `install` right before files move).
+//! - The companion jar is offered from the launcher's embedded manifest (`companion`) and applied
+//!   through `companion::plan` and `companion::install`, never looked up on a platform.
 
 use super::book::{self, BookEntry};
 use super::curseforge::CurseForge;
@@ -147,6 +149,12 @@ pub async fn check(
             }
         }
     }
+    // The companion jar: from the manifest built into this launcher, no request.
+    out.extend(crate::companion::update_candidates(
+        paths,
+        id,
+        crate::companion::Manifest::shipped()?,
+    )?);
     out.sort_by_key(|c| c.file_name.to_lowercase());
     Ok(out)
 }
@@ -231,7 +239,17 @@ async fn apply_one(
         Provider::CurseForge => {
             plan_install(paths, id, curseforge, to.clone(), &entry.title).await?
         }
-        Provider::Pack | Provider::Companion => return Err(Error::UnsafePath(to.id.clone())),
+        Provider::Companion => {
+            // Planned from the shipped manifest, never from the candidate's own address or hash.
+            let manifest = crate::companion::Manifest::shipped()?;
+            if to.id != manifest.mod_version() {
+                return Err(Error::UnsafePath(to.id.clone()));
+            }
+            let plan = crate::companion::plan(paths, id, manifest, modrinth).await?;
+            return crate::companion::install(paths, &plan, client, trash, progress, cancel, now)
+                .await;
+        }
+        Provider::Pack => return Err(Error::UnsafePath(to.id.clone())),
     };
     if adopt {
         // The pack file becomes an entry of the project its hash belongs to, so `install` takes

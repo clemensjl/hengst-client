@@ -15,15 +15,24 @@
 //!   `MAX_FILE_BYTES`; only the game versions and loaders of `perf::bench::SUPPORTED`, each once.
 //! - Errors are fixed texts and never quote the manifest.
 
-use crate::content::book::{self, Origin};
-use crate::content::{check_remote_id, safe_file_name, Provider};
+use crate::content::book::{self, BookEntry, InstalledItem, Origin};
+use crate::content::install::{self, plan_many, InstallPlan, PlannedFile};
+use crate::content::modrinth::Modrinth;
+use crate::content::update::UpdateCandidate;
+use crate::content::{
+    check_remote_id, safe_file_name, ContentProvider, ContentVersion, Provider, RemoteFile,
+    VersionType,
+};
 use crate::download::MAX_FILE_BYTES;
 use crate::instances::load;
 use crate::loaders::LoaderKind;
 use crate::paths::Paths;
 use crate::perf::bench;
+use crate::process::CancelFlag;
+use crate::progress::ProgressSink;
 use crate::{Error, Result};
 use serde::Deserialize;
+use std::path::Path;
 
 /// The project id of the companion jar's book entry.
 pub const PROJECT_ID: &str = "hengst";
@@ -238,6 +247,263 @@ pub fn status(paths: &Paths, id: &str, manifest: &Manifest) -> Result<Status> {
         version,
         enabled: item.enabled,
     })
+}
+
+/// What installing the companion mod adds: the API mod (unless it is there) and the jar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompanionPlan {
+    pub api: Option<InstallPlan>,
+    pub jar: InstallPlan,
+}
+
+/// The companion item of an instance's list: the book entry `Provider::Companion`, `PROJECT_ID`.
+fn companion_item(paths: &Paths, id: &str) -> Result<Option<InstalledItem>> {
+    Ok(book::list(paths, id)?.into_iter().find(|i| {
+        i.entry
+            .as_ref()
+            .is_some_and(|e| e.same_project(Provider::Companion, PROJECT_ID))
+    }))
+}
+
+/// Refuses a `hengst-mod-*` file in `mods/` (also switched off, any case) that is not the book's
+/// companion entry: two companion mods must never load together.
+fn refuse_manual_copy(paths: &Paths, id: &str) -> Result<()> {
+    for i in book::list(paths, id)? {
+        let ours = i
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.same_project(Provider::Companion, PROJECT_ID));
+        if !ours && !i.missing && i.file_name.to_lowercase().starts_with("hengst-mod-") {
+            return Err(Error::CompanionManualCopy { file: i.file_name });
+        }
+    }
+    Ok(())
+}
+
+/// The jar of `entry` as a version to install, downloaded from `prefix` + `<modVersion>/<file>`.
+fn jar_version(manifest: &Manifest, entry: &Entry, prefix: &str) -> ContentVersion {
+    let v = manifest.mod_version();
+    ContentVersion {
+        provider: Provider::Companion,
+        project_id: PROJECT_ID.into(),
+        id: v.into(),
+        name: format!("{TITLE} {v}"),
+        file: RemoteFile {
+            url: Some(format!("{prefix}{v}/{}", entry.file)),
+            file_name: entry.file.clone(),
+            size: entry.size,
+            sha1: None,
+            sha512: Some(entry.sha512.clone()),
+        },
+        dependencies: Vec::new(),
+        published: String::new(),
+        version_type: VersionType::Release,
+    }
+}
+
+/// The manifest's entry for instance `id`, its address and file name checked once more.
+fn checked_entry<'m>(
+    manifest: &'m Manifest,
+    game: &str,
+    loader: Option<LoaderKind>,
+) -> Result<&'m Entry> {
+    let entry = loader
+        .and_then(|l| manifest.entry(game, l))
+        .ok_or_else(|| Error::CompanionUnsupported {
+            game: game.to_string(),
+            loader: loader.map_or("no loader".to_string(), |l| l.to_string()),
+        })?;
+    // Defence in depth: a manifest built in a test that slipped through is still refused here.
+    if entry.file != file_name(manifest.mod_version(), game) || safe_file_name(&entry.file).is_err()
+    {
+        return Err(bad("an entry has an unexpected file name"));
+    }
+    check_url(&entry.url, manifest.mod_version(), &entry.file)?;
+    Ok(entry)
+}
+
+/// Plans the companion mod for instance `id` by `manifest`: the API mod through `plan_many`
+/// (skipped when the book records its project or a file of its name is in `mods/`) and the jar
+/// as one file of `Provider::Companion`. Refused for an unsupported instance
+/// (`CompanionUnsupported`) and while another `hengst-mod-*` file lies in `mods/`
+/// (`CompanionManualCopy`).
+pub async fn plan(
+    paths: &Paths,
+    id: &str,
+    manifest: &Manifest,
+    modrinth: &Modrinth,
+) -> Result<CompanionPlan> {
+    plan_from(paths, id, manifest, modrinth, URL_PREFIX).await
+}
+
+/// `plan` downloading from `prefix` instead of `URL_PREFIX`: only tests pass another (their mock),
+/// the manifest's addresses are checked against `URL_PREFIX` all the same.
+pub(crate) async fn plan_from(
+    paths: &Paths,
+    id: &str,
+    manifest: &Manifest,
+    modrinth: &Modrinth,
+    prefix: &str,
+) -> Result<CompanionPlan> {
+    let instance = load(paths, id)?;
+    let game = instance.config.game.clone();
+    let loader = instance.config.loader.as_ref().map(|l| l.kind);
+    let entry = checked_entry(manifest, &game, loader)?;
+    let loader = loader.expect("checked_entry found an entry for the loader");
+    refuse_manual_copy(paths, id)?;
+    let book = book::read(&instance.dir, id)?;
+    let api = if book
+        .entries
+        .iter()
+        .any(|e| e.same_project(Provider::Modrinth, &entry.api))
+    {
+        None
+    } else {
+        let versions = modrinth.versions(&entry.api, &game, loader).await?;
+        let v = versions
+            .iter()
+            .find(|v| v.version_type == VersionType::Release)
+            .or(versions.first())
+            .cloned()
+            .ok_or_else(|| Error::NoCompatibleVersion {
+                project: entry.api.clone(),
+            })?;
+        let name = safe_file_name(&v.file.file_name)?;
+        let mods = book::mods_dir(&instance.dir)?;
+        let present = book.find(&name).is_some()
+            || mods.is_some_and(|m| {
+                book::taken(&m.join(&name)) || book::taken(&m.join(book::disabled_name(&name)))
+            });
+        if present {
+            None
+        } else {
+            let title = v.name.clone();
+            Some(plan_many(paths, id, modrinth, vec![(v, title)]).await?)
+        }
+    };
+    let jar = InstallPlan {
+        instance: id.to_string(),
+        files: vec![PlannedFile {
+            version: jar_version(manifest, entry, prefix),
+            title: TITLE.into(),
+            explicit: true,
+            requires: Vec::new(),
+        }],
+    };
+    Ok(CompanionPlan { api, jar })
+}
+
+/// Installs `plan` through `content::install::install`: the API mod first, then the jar (staging,
+/// hash check in memory, run lock, an older companion jar to `trash`). A companion jar that was
+/// switched off stays off after an update: the user's choice is kept, the new file is switched
+/// off right after it is placed (the game cannot run in between, `install` checked that).
+#[allow(clippy::too_many_arguments)]
+pub async fn install(
+    paths: &Paths,
+    plan: &CompanionPlan,
+    client: &reqwest::Client,
+    trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+    progress: ProgressSink,
+    cancel: &CancelFlag,
+    now: u64,
+) -> Result<Vec<BookEntry>> {
+    install_from(
+        paths, plan, client, trash, progress, cancel, now, URL_PREFIX,
+    )
+    .await
+}
+
+/// `install` for jars downloaded from `prefix` (tests: their mock).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn install_from(
+    paths: &Paths,
+    plan: &CompanionPlan,
+    client: &reqwest::Client,
+    trash: &(dyn Fn(&Path) -> Result<()> + Sync),
+    progress: ProgressSink,
+    cancel: &CancelFlag,
+    now: u64,
+    prefix: &str,
+) -> Result<Vec<BookEntry>> {
+    let id = plan.jar.instance.as_str();
+    // The plan's fields are public: the jar part must be the companion jar from a release
+    // address, the API part plain Modrinth files of the same instance.
+    let jar_ok = plan.jar.files.len() == 1
+        && plan.jar.files.iter().all(|f| {
+            let v = &f.version;
+            parse_version(&v.id).is_some()
+                && v.provider == Provider::Companion
+                && v.project_id == PROJECT_ID
+                && v.file
+                    .file_name
+                    .starts_with(&format!("hengst-mod-{}+", v.id))
+                && safe_file_name(&v.file.file_name).is_ok()
+                && v.file.url.as_deref()
+                    == Some(format!("{prefix}{}/{}", v.id, v.file.file_name).as_str())
+                && v.file.sha512.is_some()
+        });
+    let api_ok = plan.api.as_ref().is_none_or(|a| {
+        a.instance == id
+            && a.files
+                .iter()
+                .all(|f| f.version.provider == Provider::Modrinth)
+    });
+    if !jar_ok || !api_ok {
+        return Err(bad("the install plan is not a plan of the Hengst mod"));
+    }
+    let was_off = companion_item(paths, id)?.is_some_and(|i| !i.missing && !i.enabled);
+    let mut added = Vec::new();
+    if let Some(api) = &plan.api {
+        added.extend(
+            install::install(paths, api, client, trash, progress.clone(), cancel, now).await?,
+        );
+    }
+    let mut jar = install::install(paths, &plan.jar, client, trash, progress, cancel, now).await?;
+    if was_off {
+        for e in &mut jar {
+            install::set_enabled(paths, id, &e.file_name, false)?;
+            e.enabled = false;
+        }
+    }
+    added.extend(jar);
+    Ok(added)
+}
+
+/// Removes the companion jar of instance `id` through `content::install::remove` (to `trash`,
+/// the Recycle Bin in the app) and drops its book entry. The API mod stays. Without a companion
+/// entry: `ContentNotFound`.
+pub fn remove(paths: &Paths, id: &str, trash: &(dyn Fn(&Path) -> Result<()> + Sync)) -> Result<()> {
+    let item = companion_item(paths, id)?.ok_or_else(|| Error::ContentNotFound {
+        file: file_name("*", "*"),
+    })?;
+    install::remove(paths, id, &[item.file_name], trash)?;
+    Ok(())
+}
+
+/// The update `update::check` offers for the companion jar: one candidate when the book records
+/// an older version than `manifest`'s. No network.
+pub fn update_candidates(
+    paths: &Paths,
+    id: &str,
+    manifest: &Manifest,
+) -> Result<Vec<UpdateCandidate>> {
+    let Status::UpdateAvailable { from, .. } = status(paths, id, manifest)? else {
+        return Ok(Vec::new());
+    };
+    let instance = load(paths, id)?;
+    let entry = checked_entry(
+        manifest,
+        &instance.config.game,
+        instance.config.loader.as_ref().map(|l| l.kind),
+    )?;
+    let Some(item) = companion_item(paths, id)? else {
+        return Ok(Vec::new());
+    };
+    Ok(vec![UpdateCandidate {
+        file_name: item.file_name,
+        from_version: from,
+        to: jar_version(manifest, entry, URL_PREFIX),
+    }])
 }
 
 #[cfg(test)]

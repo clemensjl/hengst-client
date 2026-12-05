@@ -130,7 +130,9 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("limit", limit.to_string());
             (ErrorCode::TooManyDependencies, None)
         }
-        Error::ContentFileExists { file } => {
+        // A hand-placed Hengst jar blocks installing the shipped one: the same message as any
+        // file in the way (L4 may give it its own).
+        Error::ContentFileExists { file } | Error::CompanionManualCopy { file } => {
             put("file", file.clone());
             (ErrorCode::ContentFileExists, None)
         }
@@ -964,6 +966,14 @@ mod mapping_tests {
                 ErrorCode::ContentFileExists,
                 None,
                 &[("file", "x.jar")],
+            ),
+            row(
+                Error::CompanionManualCopy {
+                    file: "hengst-mod-0.8.0+1.21.11.jar".into(),
+                },
+                ErrorCode::ContentFileExists,
+                None,
+                &[("file", "hengst-mod-0.8.0+1.21.11.jar")],
             ),
             row(
                 Error::ContentNotFound {

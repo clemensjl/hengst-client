@@ -432,3 +432,501 @@ async fn companion_entries_never_reach_the_modrinth_hash_lookup() {
     assert!(found.is_empty(), "{found:?}");
     server.verify().await;
 }
+
+// L2: planning, installing, updating, removing. wiremock serves the jar (under the release path,
+// reached through the crate-internal `plan_from`) and the API mod.
+
+use crate::content::install::InstallPlan;
+use crate::content::modrinth::Modrinth;
+use crate::download::{http_client, sha1_hex, sha512_hex};
+use crate::process::CancelFlag;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const RELEASE_PATH: &str = "/clemensjl/hengst-client/releases/download/mod-v";
+
+fn jar_bytes(version: &str) -> Vec<u8> {
+    format!("PK hengst {version}").into_bytes()
+}
+
+/// A trasher that moves the file into `bin` and records the calls.
+struct Bin {
+    dir: PathBuf,
+    calls: Mutex<Vec<PathBuf>>,
+}
+
+impl Bin {
+    fn new(fx: &Fixture) -> Self {
+        let dir = fx.paths.root().join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        Self {
+            dir,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+    fn trash(&self, p: &Path) -> Result<()> {
+        assert!(p.is_absolute(), "{}", p.display());
+        self.calls.lock().unwrap().push(p.to_path_buf());
+        std::fs::rename(p, self.dir.join(p.file_name().unwrap()))?;
+        Ok(())
+    }
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+struct Env {
+    fx: Fixture,
+    server: MockServer,
+    id: String,
+}
+
+impl Env {
+    /// A 1.21.11 Fabric instance; the mock serves Fabric API `fabric-api.jar`.
+    async fn new() -> Self {
+        let fx = Fixture::new();
+        let id = fx.instance("1.21.11", Some(LoaderKind::Fabric));
+        let server = MockServer::start().await;
+        let env = Self { fx, server, id };
+        let api = jar_bytes("api");
+        Mock::given(method("GET"))
+            .and(path("/v2/project/P7dR8mSH/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": "APIV0001", "project_id": "P7dR8mSH", "name": "Fabric API 0.1",
+                "version_type": "release",
+                "game_versions": ["1.21.11"], "loaders": ["fabric"],
+                "date_published": "2099-01-01T00:00:00Z", "dependencies": [],
+                "files": [{"hashes": {"sha1": sha1_hex(&api), "sha512": sha512_hex(&api)},
+                    "url": format!("{}/files/fabric-api.jar", env.server.uri()),
+                    "filename": "fabric-api.jar", "primary": true, "size": api.len()}]
+            }])))
+            .mount(&env.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/fabric-api.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(api))
+            .mount(&env.server)
+            .await;
+        env
+    }
+
+    fn modrinth(&self) -> Modrinth {
+        Modrinth::new(http_client(), self.server.uri())
+    }
+
+    fn prefix(&self) -> String {
+        format!("{}{RELEASE_PATH}", self.server.uri())
+    }
+
+    fn mods(&self) -> PathBuf {
+        self.fx.paths.instance(&self.id).join("mods")
+    }
+
+    /// Serves the jar of `version` and returns a manifest naming it with `hash` (its real
+    /// SHA-512 when `None`).
+    async fn release(&self, version: &str, hash: Option<String>) -> Manifest {
+        let bytes = jar_bytes(version);
+        let file = file_name(version, "1.21.11");
+        Mock::given(method("GET"))
+            .and(path(format!("{RELEASE_PATH}{version}/{file}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .mount(&self.server)
+            .await;
+        Manifest::from_json(
+            &json!({"schema": 1, "modVersion": version, "entries": [{
+                "game": "1.21.11", "loader": "fabric", "file": file, "size": bytes.len(),
+                "sha512": hash.unwrap_or_else(|| sha512_hex(&bytes)),
+                "url": format!("{URL_PREFIX}{version}/{file}"), "api": "P7dR8mSH"}]})
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    async fn plan(&self, m: &Manifest) -> Result<CompanionPlan> {
+        plan_from(
+            &self.fx.paths,
+            &self.id,
+            m,
+            &self.modrinth(),
+            &self.prefix(),
+        )
+        .await
+    }
+
+    async fn install(&self, plan: &CompanionPlan, bin: &Bin) -> Result<Vec<BookEntry>> {
+        install_from(
+            &self.fx.paths,
+            plan,
+            &http_client(),
+            &|p: &Path| bin.trash(p),
+            Arc::new(|_| {}),
+            &CancelFlag::new(),
+            5,
+            &self.prefix(),
+        )
+        .await
+    }
+
+    fn companion_entries(&self) -> Vec<BookEntry> {
+        book::read(&self.fx.paths.instance(&self.id), &self.id)
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|e| e.provider == Provider::Companion)
+            .collect()
+    }
+}
+
+fn jar_of(plan: &InstallPlan) -> &crate::content::install::PlannedFile {
+    assert_eq!(plan.files.len(), 1);
+    &plan.files[0]
+}
+
+#[tokio::test]
+async fn plan_has_api_and_jar() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    let p = env.plan(&m).await.unwrap();
+    let api = p.api.as_ref().expect("API mod planned");
+    assert_eq!(api.files.len(), 1);
+    assert_eq!(api.files[0].version.project_id, "P7dR8mSH");
+    assert_eq!(api.instance, env.id);
+    let jar = jar_of(&p.jar);
+    let e = m.entry("1.21.11", LoaderKind::Fabric).unwrap();
+    assert_eq!(jar.version.provider, Provider::Companion);
+    assert_eq!(jar.version.project_id, PROJECT_ID);
+    assert_eq!(jar.version.id, "0.9.0");
+    assert_eq!(jar.title, TITLE);
+    assert!(jar.explicit);
+    assert_eq!(jar.version.file.file_name, e.file);
+    assert_eq!(jar.version.file.sha512.as_deref(), Some(e.sha512.as_str()));
+    assert_eq!(jar.version.file.sha1, None);
+    assert_eq!(jar.version.file.size, e.size);
+    assert_eq!(
+        jar.version.file.url.as_deref(),
+        Some(format!("{}0.9.0/{}", env.prefix(), e.file).as_str())
+    );
+    // The public entry point downloads from the release address itself.
+    let real = plan(&env.fx.paths, &env.id, &m, &env.modrinth())
+        .await
+        .unwrap();
+    assert_eq!(
+        jar_of(&real.jar).version.file.url.as_deref(),
+        Some(e.url.as_str())
+    );
+    // The public install takes only release addresses: the mock plan is refused before any
+    // download.
+    let bin = Bin::new(&env.fx);
+    let before = env.server.received_requests().await.unwrap().len();
+    let r = install(
+        &env.fx.paths,
+        &p,
+        &http_client(),
+        &|p: &Path| bin.trash(p),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        5,
+    )
+    .await;
+    assert!(matches!(r, Err(Error::CompanionData(_))), "{r:?}");
+    let mut forged = p.clone();
+    forged.jar.files[0].version.provider = Provider::Modrinth;
+    assert!(env.install(&forged, &bin).await.is_err());
+    assert_eq!(env.server.received_requests().await.unwrap().len(), before);
+    // Installed: the jar and the API mod are in mods/ and in the book.
+    let added = env.install(&p, &bin).await.unwrap();
+    assert_eq!(added.len(), 2);
+    assert!(env.mods().join(&e.file).is_file());
+    assert!(env.mods().join("fabric-api.jar").is_file());
+    assert_eq!(
+        status(&env.fx.paths, &env.id, &m).unwrap(),
+        Status::Installed {
+            version: "0.9.0".into(),
+            enabled: true
+        }
+    );
+}
+
+#[tokio::test]
+async fn unsupported_instance_has_no_plan() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    let quilt = env.fx.instance("1.21.11", Some(LoaderKind::Quilt));
+    let r = plan_from(&env.fx.paths, &quilt, &m, &env.modrinth(), &env.prefix()).await;
+    assert!(
+        matches!(r, Err(Error::CompanionUnsupported { .. })),
+        "{r:?}"
+    );
+}
+
+#[tokio::test]
+async fn api_already_installed_is_not_planned() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    // In the book (from a profile).
+    let dir = env.fx.paths.instance(&env.id);
+    let mut b = Book::default();
+    b.entries.push(BookEntry {
+        provider: Provider::Modrinth,
+        project_id: "P7dR8mSH".into(),
+        version_id: "OLDAPI01".into(),
+        title: "Fabric API".into(),
+        file_name: "fabric-api-old.jar".into(),
+        sha1: None,
+        sha512: None,
+        enabled: true,
+        explicit: false,
+        installed_at: 1,
+        requires: vec![],
+        published: None,
+    });
+    book::write(&dir, &env.id, &b).unwrap();
+    assert!(env.plan(&m).await.unwrap().api.is_none());
+    // As a file of the same name, added by hand (also switched off).
+    book::write(&dir, &env.id, &Book::default()).unwrap();
+    std::fs::create_dir_all(env.mods()).unwrap();
+    std::fs::write(env.mods().join("fabric-api.jar.disabled"), b"PK").unwrap();
+    assert!(env.plan(&m).await.unwrap().api.is_none());
+}
+
+#[tokio::test]
+async fn install_goes_through_staging_and_hash_check() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", Some("0".repeat(128))).await;
+    let p = env.plan(&m).await.unwrap();
+    let bin = Bin::new(&env.fx);
+    let r = env.install(&p, &bin).await;
+    assert!(r.is_err(), "{r:?}");
+    let jar = env.mods().join(file_name("0.9.0", "1.21.11"));
+    assert!(!jar.exists());
+    assert!(env.companion_entries().is_empty());
+    // Nothing left in staging either.
+    let tmp = env.fx.paths.tmp();
+    let left: Vec<_> = std::fs::read_dir(&tmp)
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .filter(|e| e.path().is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn install_refused_while_the_game_runs() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    let p = env.plan(&m).await.unwrap();
+    let _lock = crate::runlock::RunLock::acquire(
+        &crate::runlock::run_lock_path(&env.fx.paths, &env.id).unwrap(),
+    )
+    .unwrap()
+    .expect("run lock free");
+    let bin = Bin::new(&env.fx);
+    let r = env.install(&p, &bin).await;
+    assert!(matches!(r, Err(Error::InstanceRunning { .. })), "{r:?}");
+    assert!(!env.mods().join(file_name("0.9.0", "1.21.11")).exists());
+}
+
+#[tokio::test]
+async fn manual_copy_blocks_the_plan() {
+    let env = Env::new().await;
+    let m = env.release("0.9.0", None).await;
+    std::fs::create_dir_all(env.mods()).unwrap();
+    for name in [
+        "hengst-mod-0.8.0+1.21.11.jar",
+        "Hengst-Mod-0.9.0+1.21.11.jar.disabled",
+        "hengst-mod-0.9.0+1.21.11.jar",
+    ] {
+        std::fs::write(env.mods().join(name), b"PK").unwrap();
+        let r = env.plan(&m).await;
+        match r {
+            Err(Error::CompanionManualCopy { file }) => {
+                assert!(file.to_lowercase().starts_with("hengst-mod-"), "{file}")
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        std::fs::remove_file(env.mods().join(name)).unwrap();
+    }
+    // Nothing else of that kind there: planned.
+    env.plan(&m).await.unwrap();
+}
+
+#[tokio::test]
+async fn address_is_checked_again_before_planning() {
+    let env = Env::new().await;
+    let good = env.release("0.9.0", None).await;
+    let mut forged = good.clone();
+    forged.entries[0].url = "https://evil.example/hengst-mod-0.9.0+1.21.11.jar".into();
+    let r = env.plan(&forged).await;
+    assert!(matches!(r, Err(Error::CompanionData(_))), "{r:?}");
+    let mut forged = good.clone();
+    forged.entries[0].file = "../hengst-mod-0.9.0+1.21.11.jar".into();
+    assert!(env.plan(&forged).await.is_err());
+    assert!(env.server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn update_replaces_the_old_jar_to_the_trash() {
+    let env = Env::new().await;
+    let bin = Bin::new(&env.fx);
+    let old = env.release("0.8.0", None).await;
+    env.install(&env.plan(&old).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    let new = env.release("0.9.0", None).await;
+    assert_eq!(
+        status(&env.fx.paths, &env.id, &new).unwrap(),
+        Status::UpdateAvailable {
+            from: "0.8.0".into(),
+            to: "0.9.0".into()
+        }
+    );
+    let p = env.plan(&new).await.unwrap();
+    assert!(p.api.is_none(), "the API mod is there already");
+    env.install(&p, &bin).await.unwrap();
+    assert!(env.mods().join(file_name("0.9.0", "1.21.11")).is_file());
+    assert!(!env.mods().join(file_name("0.8.0", "1.21.11")).exists());
+    assert_eq!(bin.names(), [file_name("0.8.0", "1.21.11")]);
+    let entries = env.companion_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].version_id, "0.9.0");
+}
+
+#[tokio::test]
+async fn disabled_jar_stays_disabled_after_update() {
+    let env = Env::new().await;
+    let bin = Bin::new(&env.fx);
+    let old = env.release("0.8.0", None).await;
+    env.install(&env.plan(&old).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    crate::content::install::set_enabled(
+        &env.fx.paths,
+        &env.id,
+        &file_name("0.8.0", "1.21.11"),
+        false,
+    )
+    .unwrap();
+    let new = env.release("0.9.0", None).await;
+    let added = env
+        .install(&env.plan(&new).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    let name = file_name("0.9.0", "1.21.11");
+    assert!(!env.mods().join(&name).exists());
+    assert!(env.mods().join(format!("{name}.disabled")).is_file());
+    assert!(added.iter().all(|e| !e.enabled));
+    assert_eq!(
+        status(&env.fx.paths, &env.id, &new).unwrap(),
+        Status::Installed {
+            version: "0.9.0".into(),
+            enabled: false
+        }
+    );
+}
+
+#[tokio::test]
+async fn remove_uses_the_recycle_bin_callback() {
+    let env = Env::new().await;
+    let bin = Bin::new(&env.fx);
+    let m = env.release("0.9.0", None).await;
+    env.install(&env.plan(&m).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    remove(&env.fx.paths, &env.id, &|p: &Path| bin.trash(p)).unwrap();
+    let name = file_name("0.9.0", "1.21.11");
+    assert_eq!(bin.calls.lock().unwrap().len(), 1);
+    assert_eq!(bin.names(), std::slice::from_ref(&name));
+    assert!(!env.mods().join(&name).exists());
+    assert!(env.companion_entries().is_empty());
+    // The API mod stays (other mods may need it).
+    assert!(env.mods().join("fabric-api.jar").is_file());
+    assert_eq!(
+        status(&env.fx.paths, &env.id, &m).unwrap(),
+        Status::Available
+    );
+    // Nothing to remove: an error, nothing moved.
+    assert!(matches!(
+        remove(&env.fx.paths, &env.id, &|p: &Path| bin.trash(p)),
+        Err(Error::ContentNotFound { .. })
+    ));
+}
+
+#[tokio::test]
+async fn update_check_offers_the_manifest_version() {
+    let env = Env::new().await;
+    let bin = Bin::new(&env.fx);
+    let old = env.release("0.8.0", None).await;
+    env.install(&env.plan(&old).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    let new = env.release("0.9.0", None).await;
+    let found = update_candidates(&env.fx.paths, &env.id, &new).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].file_name, file_name("0.8.0", "1.21.11"));
+    assert_eq!(found[0].from_version, "0.8.0");
+    assert_eq!(found[0].to.provider, Provider::Companion);
+    assert_eq!(found[0].to.id, "0.9.0");
+    // The same version: nothing.
+    assert!(update_candidates(&env.fx.paths, &env.id, &old)
+        .unwrap()
+        .is_empty());
+}
+
+/// `update::apply` plans a companion candidate from the shipped manifest, never from the
+/// candidate's own address: a forged one downloads nothing.
+#[tokio::test]
+async fn forged_update_candidate_is_refused() {
+    let env = Env::new().await;
+    let bin = Bin::new(&env.fx);
+    let old = env.release("0.8.0", None).await;
+    env.install(&env.plan(&old).await.unwrap(), &bin)
+        .await
+        .unwrap();
+    let before = env.server.received_requests().await.unwrap().len();
+    let mut to = jar_of(
+        &env.plan(&env.release("0.9.0", None).await)
+            .await
+            .unwrap()
+            .jar,
+    )
+    .version
+    .clone();
+    to.file.url = Some(format!("{}/files/evil.jar", env.server.uri()));
+    let candidate = crate::content::update::UpdateCandidate {
+        file_name: file_name("0.8.0", "1.21.11"),
+        from_version: "0.8.0".into(),
+        to,
+    };
+    let after_plan = env.server.received_requests().await.unwrap().len();
+    let results = crate::content::update::apply(
+        &env.fx.paths,
+        &env.id,
+        &[candidate],
+        &env.modrinth(),
+        &crate::content::curseforge::CurseForge::new(env.server.uri(), None),
+        &http_client(),
+        &|p: &Path| bin.trash(p),
+        Arc::new(|_| {}),
+        &CancelFlag::new(),
+        9,
+    )
+    .await
+    .unwrap();
+    assert!(results[0].outcome.is_err(), "{:?}", results[0].outcome);
+    assert!(before <= after_plan);
+    assert_eq!(
+        env.server.received_requests().await.unwrap().len(),
+        after_plan,
+        "no download"
+    );
+    assert_eq!(env.companion_entries()[0].version_id, "0.8.0");
+}
