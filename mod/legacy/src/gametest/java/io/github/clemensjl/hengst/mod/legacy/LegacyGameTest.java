@@ -2213,39 +2213,61 @@ public final class LegacyGameTest implements ClientModInitializer {
         pass("crosshair: red cross_dot (" + redMiddle + " px), vanilla when off");
 
         // 38 overlays: fire with fire resistance (effect 12), pumpkin.
-        int[] lowerHalf = {0, h / 2, w, h - 40};
+        // Fire-orange pixels in the strip below the horizon and above the hotbar, left of the hand: smoke and flame
+        // particles make a baseline comparison unreliable, the overlay's orange is not found elsewhere in the view.
+        int[] fireArea = {w / 8, h / 2, w * 5 / 8, h - 40};
         command("/effect @p 12 1000000 0");
         settle();
-        BufferedImage noFire = shot("hengst-m2-fire-none");
+        check(firePixels("hengst-m2-fire-none", fireArea) == 0, "no fire-orange pixels before the fire");
         setEnabled(core, "overlays", true);
         setOption(core, "overlays", "fire_offset", 0.0);
         command("/setblock ~ ~ ~ fire");
         waitUntil(() -> MinecraftClient.getInstance().player.isOnFire(), 3_000, "player burning");
         settle();
-        int fireTop = diffBox(shot("hengst-m2-fire"), noFire, lowerHalf, "fire overlay")[1];
-        setOption(core, "overlays", "fire_offset", 0.5);
-        settle();
-        int fireTopLow = diffBox(shot("hengst-m2-fire-low"), noFire, lowerHalf, "lowered fire overlay")[1];
-        check(fireTopLow > fireTop, "fire_offset 0.5 lowers the fire: top " + fireTopLow + " vs " + fireTop);
+        int fire = firePixels("hengst-m2-fire", fireArea);
+        check(fire > 0, "fire drawn with fire_offset 0");
+        // Fire pixels in the strip per offset step over the option's range 0.05 to 0.2.
+        int[] lowered = new int[4];
+        for (int i = 0; i < lowered.length; i++) {
+            setOption(core, "overlays", "fire_offset", (i + 1) * 0.05);
+            command("/setblock ~ ~ ~ fire");
+            settle();
+            check(onClient(() -> MinecraftClient.getInstance().player.isOnFire()), "still burning for the lowered fire");
+            lowered[i] = firePixels("hengst-m2-fire-" + (i + 1) * 5, fireArea);
+        }
+        LOGGER.info("[hengst-gametest] INFO fire pixels in the strip above the hotbar (mean of 3 frames): offset 0 {},"
+                + " 0.05 to 0.2 {}, FOV {}", fire, Arrays.toString(lowered),
+                onClient(() -> MinecraftClient.getInstance().options.fov));
+        check(lowered[1] > 0 && lowered[1] < fire, "fire_offset 0.1 (default) lowers the fire and keeps it visible: "
+                + lowered[1] + " vs " + fire + " fire pixels");
+        check(lowered[3] > 0, "fire_offset 0.2 (maximum) keeps some fire visible: " + lowered[3] + " fire pixels");
+        setOption(core, "overlays", "fire_offset", 0.0);
         setOption(core, "overlays", "fire_hidden", true);
+        command("/setblock ~ ~ ~ fire");
         settle();
         check(onClient(() -> MinecraftClient.getInstance().player.isOnFire()), "still burning for the hidden check");
-        checkSame(shot("hengst-m2-fire-hidden"), noFire, lowerHalf, "fire hidden with fire resistance");
+        int hidden = firePixels("hengst-m2-fire-hidden", fireArea);
+        check(hidden == 0, "fire hidden with fire resistance: fire pixels " + hidden);
         setOption(core, "overlays", "fire_hidden", false);
-        setOption(core, "overlays", "fire_offset", 0.3);
+        setOption(core, "overlays", "fire_offset", 0.1);
         command("/setblock ~ ~ ~ air");
         command("/effect @p clear");
         waitUntil(() -> !MinecraftClient.getInstance().player.isOnFire(), 10_000, "fire out");
 
-        int[] edge = {0, h / 4, w / 10, h * 3 / 4};
+        // The pumpkin blur is nearly black at the screen's edge; smoke of the put-out fire may still drift there, so
+        // the check counts near-black pixels instead of comparing with a baseline.
+        int[] edge = {0, h / 4, w / 10, h / 2 + 20};
         settle();
-        BufferedImage noPumpkin = shot("hengst-m2-pumpkin-none");
+        double darkBefore = darkFraction(shot("hengst-m2-pumpkin-none"), edge);
         command("/replaceitem entity @p slot.armor.head minecraft:pumpkin");
         settle();
-        checkSame(shot("hengst-m2-pumpkin-hidden"), noPumpkin, edge, "pumpkin_hidden (default): no blur");
+        double darkHidden = darkFraction(shot("hengst-m2-pumpkin-hidden"), edge);
+        check(darkHidden < 0.05, "pumpkin_hidden (default): no blur at the edge, dark fraction " + darkHidden
+                + " (before " + darkBefore + ")");
         setOption(core, "overlays", "pumpkin_hidden", false);
         settle();
-        checkDiffers(shot("hengst-m2-pumpkin"), noPumpkin, edge, "pumpkin blur with pumpkin_hidden off");
+        double darkShown = darkFraction(shot("hengst-m2-pumpkin"), edge);
+        check(darkShown > 0.5, "pumpkin blur with pumpkin_hidden off, dark fraction " + darkShown);
         setOption(core, "overlays", "pumpkin_hidden", true);
         command("/replaceitem entity @p slot.armor.head minecraft:air");
         setEnabled(core, "overlays", false);
@@ -2336,6 +2358,48 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** The game's gold (0xFFAA00): high red, middle green, little blue. */
+    /**
+     * Fire-orange pixels inside a GUI rectangle, the mean of three screenshots a tick apart (the fire is animated);
+     * the shots are saved as {@code name-a} to {@code name-c}.
+     */
+    private static int firePixels(String name, int[] r) throws Exception {
+        int sum = 0;
+        for (char s = 'a'; s <= 'c'; s++) {
+            BufferedImage img = shot(name + "-" + s);
+            int[] p = pixels(img, r);
+            for (int y = p[1]; y < p[3]; y++) {
+                for (int x = p[0]; x < p[2]; x++) {
+                    int c = img.getRGB(x, y);
+                    int red = (c >> 16) & 255;
+                    int green = (c >> 8) & 255;
+                    // The overlay over grass measures about (170, 72, 5) on 1.21.11; grass and the hand fail red - green.
+                    if (red > 140 && red - green > 50 && (c & 255) < 60) {
+                        sum++;
+                    }
+                }
+            }
+            waitTicks(1);
+        }
+        return sum / 3;
+    }
+
+    /** Share of near-black pixels (no channel above 40) inside a GUI rectangle. */
+    private static double darkFraction(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int dark = 0;
+        int total = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                if (Math.max((c >> 16) & 255, Math.max((c >> 8) & 255, c & 255)) <= 40) {
+                    dark++;
+                }
+                total++;
+            }
+        }
+        return total == 0 ? 0 : (double) dark / total;
+    }
+
     private static int goldPixels(BufferedImage img, int[] r) {
         int[] p = pixels(img, r);
         int n = 0;

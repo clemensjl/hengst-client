@@ -89,6 +89,7 @@ import net.minecraft.client.gui.screens.options.controls.KeyBindsList;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.metadata.pack.PackFormat;
 import net.minecraft.server.packs.repository.PackRepository;
@@ -1898,6 +1899,8 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(l.icons.size() == 2, "two effect icons drawn, got " + l.icons.size());
         int[] vanilla = {l.w - 50, 1, l.w, 25};
         check(!ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "hide_vanilla: icons skipped");
+        // The armour step's advancement and recipe toasts would cover the vanilla icons' corner.
+        clearToasts(ctx);
         img = shot(ctx, "hengst-1b-potion_effects");
         base = f1Baseline(ctx, "hengst-1b-potion_effects-f1");
         checkShown(img, base, l, "potion_effects", "effects drawn");
@@ -1911,7 +1914,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         setBackground(ctx, core, "potion_effects", true);
         setOption(ctx, core, "potion_effects", "hide_vanilla", false);
         check(ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "without hide_vanilla: icons drawn");
-        ctx.waitTick();
+        clearToasts(ctx);
         checkDiffers(shot(ctx, "hengst-1b-vanilla-effects"), f1Baseline(ctx, "hengst-1b-vanilla-effects-f1"), vanilla,
                 "vanilla effect icons drawn without hide_vanilla");
         setOption(ctx, core, "potion_effects", "hide_vanilla", true);
@@ -1920,7 +1923,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         setOption(ctx, core, "potion_effects", "style", "full");
         rect = layout(ctx).rect("potion_effects");
         setEnabled(ctx, core, "potion_effects", false);
-        ctx.waitTick();
+        clearToasts(ctx);
         check(ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "module off: icons drawn");
         img = shot(ctx, "hengst-1b-potion_effects-off");
         base = f1Baseline(ctx, "hengst-1b-potion_effects-off-f1");
@@ -1977,6 +1980,13 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         command(world, "time set noon");
         command(world, "weather clear");
         face(ctx, 0f);
+        // The first-person hand lags behind the turn; let it settle so it does not show up in the pixel boxes.
+        ctx.waitTicks(20);
+        clearToasts(ctx);
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+        // Particles near the camera (smoke, effect swirls) would land in the whole-area pixel comparisons below.
+        ParticleStatus particles = ctx.computeOnClient(mc -> mc.options.particles().get());
+        ctx.runOnClient(mc -> mc.options.particles().set(ParticleStatus.MINIMAL));
 
         // 17 scoreboard: the sidebar's box against a baseline without it, smaller at scale 0.5, lower with offset_y.
         int[] right = {w * 2 / 3, 0, w, h};
@@ -2064,7 +2074,11 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(goldPixels(shot(ctx, "hengst-m2-saturation-boat"), satRect) >= MIN_TEXT_PIXELS,
                 "boat: hunger bar and saturation still shown");
         command(world, "ride @p dismount");
+        // The client steers a boat itself; give its last vehicle packets time before the boat goes and the horse
+        // comes, or the test harness's packet tracking can stall the server.
+        ctx.waitTicks(5);
         command(world, "kill @e[type=minecraft:oak_boat]");
+        ctx.waitTicks(5);
         command(world, "execute at @p run summon minecraft:horse ~ ~ ~ {NoAI:1b,Tame:1b}");
         command(world, "ride @p mount @e[type=minecraft:horse,limit=1,sort=nearest]");
         ctx.waitTicks(3);
@@ -2072,6 +2086,8 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(goldPixels(shot(ctx, "hengst-m2-saturation-horse"), satRect) == 0, "horse: no saturation");
         command(world, "ride @p dismount");
         command(world, "kill @e[type=minecraft:horse]");
+        // The horse's leather would be picked up and change the hand in the later screenshots.
+        command(world, "kill @e[type=minecraft:item]");
         command(world, "gamemode creative @p");
         ctx.waitTicks(2);
         check(ctx.computeOnClient(mc -> core.context().platform().game().foodLevel()) == -1, "creative: no hunger bar");
@@ -2101,56 +2117,98 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         pass("crosshair: red cross_dot (" + redMiddle + " px), none in third person, vanilla when off");
 
         // 38 overlays: fire with fire resistance, pumpkin, shield.
-        int[] lowerHalf = {0, h / 2, w, h - 40};
-        command(world, "effect give @p minecraft:fire_resistance infinite");
-        ctx.waitTicks(2);
-        BufferedImage noFire = shot(ctx, "hengst-m2-fire-none");
+        command(world, "effect give @p minecraft:fire_resistance infinite 0 true");
+        ctx.waitTicks(20);
+        clearToasts(ctx);
+        // The fire's top row by its orange pixels, below the horizon (flame particles fly in the sky), left of the hand.
+        int[] fireArea = {w / 8, h / 2, w * 5 / 8, h - 40};
+        check(firePixels(ctx, "hengst-m2-fire-none", fireArea) == 0, "no fire-orange pixels before the fire");
         setEnabled(ctx, core, "overlays", true);
         setOption(ctx, core, "overlays", "fire_offset", 0.0);
         command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
         waitUntil(ctx, mc -> mc.player.isOnFire(), 3_000, "player burning");
-        int fireTop = diffBox(shot(ctx, "hengst-m2-fire"), noFire, lowerHalf, "fire overlay")[1];
-        setOption(ctx, core, "overlays", "fire_offset", 0.5);
-        ctx.waitTick();
-        int fireTopLow = diffBox(shot(ctx, "hengst-m2-fire-low"), noFire, lowerHalf, "lowered fire overlay")[1];
-        check(fireTopLow > fireTop, "fire_offset 0.5 lowers the fire: top " + fireTopLow + " vs " + fireTop);
+        int fire = firePixels(ctx, "hengst-m2-fire", fireArea);
+        check(fire > 0, "fire drawn with fire_offset 0");
+        // Fire pixels in the strip per offset step over the option's range 0.05 to 0.2.
+        int[] lowered = new int[4];
+        for (int i = 0; i < lowered.length; i++) {
+            setOption(ctx, core, "overlays", "fire_offset", (i + 1) * 0.05);
+            command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
+            ctx.waitTick();
+            check(ctx.computeOnClient(mc -> mc.player.isOnFire()), "still burning for the lowered fire");
+            lowered[i] = firePixels(ctx, "hengst-m2-fire-" + (i + 1) * 5, fireArea);
+        }
+        int fov = ctx.computeOnClient(mc -> mc.options.fov().get());
+        LOGGER.info("[hengst-gametest] INFO fire pixels in the strip above the hotbar (mean of 3 frames): offset 0 {},"
+                + " 0.05 to 0.2 {}, FOV {}", fire, Arrays.toString(lowered), fov);
+        check(lowered[1] > 0 && lowered[1] < fire, "fire_offset 0.1 (default) lowers the fire and keeps it visible: "
+                + lowered[1] + " vs " + fire + " fire pixels");
+        check(lowered[3] > 0, "fire_offset 0.2 (maximum) keeps some fire visible: " + lowered[3] + " fire pixels");
+        // Hidden is checked at offset 0, where the fire is otherwise plainly in the strip.
+        setOption(ctx, core, "overlays", "fire_offset", 0.0);
         setOption(ctx, core, "overlays", "fire_hidden", true);
+        command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
         ctx.waitTick();
         check(ctx.computeOnClient(mc -> mc.player.isOnFire()), "still burning for the hidden check");
-        checkSame(shot(ctx, "hengst-m2-fire-hidden"), noFire, lowerHalf, "fire hidden with fire resistance");
+        int hidden = firePixels(ctx, "hengst-m2-fire-hidden", fireArea);
+        check(hidden == 0, "fire hidden with fire resistance: fire pixels " + hidden);
         setOption(ctx, core, "overlays", "fire_hidden", false);
-        setOption(ctx, core, "overlays", "fire_offset", 0.3);
+        setOption(ctx, core, "overlays", "fire_offset", 0.1);
         command(world, "execute at @p run setblock ~ ~ ~ minecraft:air");
         command(world, "effect clear @p");
         waitUntil(ctx, mc -> !mc.player.isOnFire(), 10_000, "fire out");
 
-        int[] edge = {0, h / 4, w / 10, h * 3 / 4};
-        BufferedImage noPumpkin = shot(ctx, "hengst-m2-pumpkin-none");
+        // The pumpkin blur is nearly black at the screen's edge; smoke of the put-out fire may still drift there, so
+        // the check counts near-black pixels instead of comparing with a baseline.
+        int[] edge = {0, h / 4, w / 10, h / 2 + 20};
+        double darkBefore = darkFraction(shot(ctx, "hengst-m2-pumpkin-none"), edge);
         command(world, "item replace entity @p armor.head with minecraft:carved_pumpkin");
         ctx.waitTicks(2);
-        checkSame(shot(ctx, "hengst-m2-pumpkin-hidden"), noPumpkin, edge, "pumpkin_hidden (default): no blur");
+        double darkHidden = darkFraction(shot(ctx, "hengst-m2-pumpkin-hidden"), edge);
+        check(darkHidden < 0.05, "pumpkin_hidden (default): no blur at the edge, dark fraction " + darkHidden
+                + " (before " + darkBefore + ")");
         setOption(ctx, core, "overlays", "pumpkin_hidden", false);
         ctx.waitTick();
-        checkDiffers(shot(ctx, "hengst-m2-pumpkin"), noPumpkin, edge, "pumpkin blur with pumpkin_hidden off");
+        double darkShown = darkFraction(shot(ctx, "hengst-m2-pumpkin"), edge);
+        check(darkShown > 0.5, "pumpkin blur with pumpkin_hidden off, dark fraction " + darkShown);
         setOption(ctx, core, "overlays", "pumpkin_hidden", true);
         command(world, "item replace entity @p armor.head with minecraft:air");
 
-        int[] leftLow = {0, h / 3, w / 2, h - 24};
+        // Below the horizon, and the shield's top as the first row where a wide run of pixels differs: smoke of the
+        // put-out fire drifts through the sky and is only a few pixels wide.
+        int[] leftLow = {0, h / 2, w / 2, h - 24};
         BufferedImage noShield = shot(ctx, "hengst-m2-shield-none");
         setOption(ctx, core, "overlays", "shield_offset", 0.0);
         command(world, "item replace entity @p weapon.offhand with minecraft:shield");
-        ctx.waitTicks(2);
-        int[] shield = diffBox(shot(ctx, "hengst-m2-shield"), noShield, leftLow, "shield");
-        setOption(ctx, core, "overlays", "shield_offset", 0.3);
+        // The off hand raises a new item over several ticks; shoot once it is up.
+        ctx.waitTicks(20);
+        int shield = diffTop(shot(ctx, "hengst-m2-shield"), noShield, leftLow, 150);
+        check(shield >= 0, "shield drawn in the off hand");
+        // The default 0.1; the maximum 0.3 moves the shield almost entirely below the hotbar.
+        setOption(ctx, core, "overlays", "shield_offset", 0.1);
         ctx.waitTick();
-        int[] shieldLow = diffBox(shot(ctx, "hengst-m2-shield-low"), noShield, leftLow, "lowered shield");
-        check(shieldLow[1] > shield[1], "shield_offset 0.3 lowers the shield: " + Arrays.toString(shieldLow) + " vs "
-                + Arrays.toString(shield));
+        int shieldLow = diffTop(shot(ctx, "hengst-m2-shield-low"), noShield, leftLow, 150);
+        check(shieldLow > shield, "shield_offset 0.1 lowers the shield: top row " + shieldLow + " vs " + shield);
+        // Visible shield area above the hotbar's top edge per 0.05 step, as a share of the area at offset 0.
+        int[] aboveHotbar = {0, h / 4, w / 2, h - 23};
+        int[] area = new int[7];
+        for (int i = 0; i < area.length; i++) {
+            setOption(ctx, core, "overlays", "shield_offset", i * 0.05);
+            ctx.waitTick();
+            area[i] = diffCount(shot(ctx, "hengst-m2-shield-" + i * 5), noShield, aboveHotbar);
+        }
+        StringBuilder shares = new StringBuilder();
+        for (int i = 0; i < area.length; i++) {
+            shares.append(String.format(java.util.Locale.ROOT, "%s%.2f %d px (%.0f %%)", i == 0 ? "" : ", ", i * 0.05,
+                    area[i], 100.0 * area[i] / Math.max(1, area[0])));
+        }
+        LOGGER.info("[hengst-gametest] INFO shield area above the hotbar per shield_offset: {}", shares);
         setOption(ctx, core, "overlays", "shield_offset", 0.1);
         command(world, "item replace entity @p weapon.offhand with minecraft:air");
         setEnabled(ctx, core, "overlays", false);
         command(world, "gamemode " + mode + " @p");
         ctx.runOnClient(HengstClientGameTest::clearChat);
+        ctx.runOnClient(mc -> mc.options.particles().set(particles));
         pass("overlays: fire lower with fire_offset and gone with fire_hidden, pumpkin blur only with pumpkin_hidden"
                 + " off, shield lower with shield_offset");
     }
@@ -2180,6 +2238,88 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         }
         check(n >= 20, what + ": differs from the baseline, pixels " + n);
         return box;
+    }
+
+    /** Pixels inside the GUI rectangle that differ from the baseline by more than the tolerance. */
+    private static int diffCount(BufferedImage img, BufferedImage base, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** First image row inside the GUI rectangle with at least {@code minRun} pixels differing from the baseline, or -1. */
+    private static int diffTop(BufferedImage img, BufferedImage base, int[] r, int minRun) {
+        int[] p = pixels(img, r);
+        for (int y = p[1]; y < p[3]; y++) {
+            int n = 0;
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                }
+            }
+            if (n >= minRun) {
+                return y;
+            }
+        }
+        return -1;
+    }
+
+    /** Share of near-black pixels (no channel above 40) inside a GUI rectangle. */
+    private static double darkFraction(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int dark = 0;
+        int total = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                if (Math.max((c >> 16) & 255, Math.max((c >> 8) & 255, c & 255)) <= 40) {
+                    dark++;
+                }
+                total++;
+            }
+        }
+        return total == 0 ? 0 : (double) dark / total;
+    }
+
+    /**
+     * Fire-orange pixels inside a GUI rectangle, the mean of three screenshots a tick apart (the fire is animated);
+     * the shots are saved as {@code name-a} to {@code name-c}.
+     */
+    private static int firePixels(ClientGameTestContext ctx, String name, int[] r) {
+        int sum = 0;
+        for (char s = 'a'; s <= 'c'; s++) {
+            BufferedImage img = shot(ctx, name + "-" + s);
+            int[] p = pixels(img, r);
+            for (int y = p[1]; y < p[3]; y++) {
+                for (int x = p[0]; x < p[2]; x++) {
+                    int c = img.getRGB(x, y);
+                    int red = (c >> 16) & 255;
+                    int green = (c >> 8) & 255;
+                    int blue = c & 255;
+                    // The overlay over grass measures about (170, 72, 5); grass and the hand fail red - green.
+                    if (red > 140 && red - green > 50 && blue < 60) {
+                        sum++;
+                    }
+                }
+            }
+            ctx.waitTick();
+        }
+        return sum / 3;
     }
 
     /** Red pixels (the score colour, 0xFF5555, and the crosshair's red) inside a GUI rectangle. */
@@ -2215,6 +2355,18 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             }
         }
         return n;
+    }
+
+    /** Removes shown and queued toasts (advancements, recipes); they cover the top right of the screen. */
+    private static void clearToasts(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            //? if >=26.1 {
+            mc.gui.toastManager().clear();
+            //?} else {
+            /*mc.getToastManager().clear();
+            *///?}
+        });
+        ctx.waitTick();
     }
 
     private static void setBackground(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
@@ -2254,6 +2406,11 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             throw new UncheckedIOException(e);
         }
         String id = "file/" + TEST_PACK;
+        // Pause the integrated server first: the reload blocks the render thread for seconds, and the test harness
+        // stops the server when a packet it sent waits more than 10 s for the client.
+        ctx.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        ctx.waitForScreen(PauseScreen.class);
+        ctx.waitTicks(5);
         CompletableFuture<Void> reload = ctx.computeOnClient(mc -> {
             PackRepository repo = mc.getResourcePackRepository();
             repo.reload();
@@ -2271,6 +2428,8 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 ClientGameTestContext.NO_TIMEOUT);
         check(reload.isDone() && !reload.isCompletedExceptionally(), "resource reload with the test pack "
                 + (on ? "selected" : "deselected") + " within 60 s");
+        ctx.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        ctx.waitForScreen(null);
         check(ctx.computeOnClient(mc -> mc.getResourcePackRepository().getSelectedIds().contains(id)) == on,
                 "test pack " + (on ? "selected" : "deselected") + " after the reload");
     }
