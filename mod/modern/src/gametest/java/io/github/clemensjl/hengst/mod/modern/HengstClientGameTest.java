@@ -20,6 +20,8 @@ import io.github.clemensjl.hengst.mod.common.json.Json;
 import io.github.clemensjl.hengst.mod.common.json.JsonException;
 import io.github.clemensjl.hengst.mod.common.json.JsonObjects;
 import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ArmorModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
 import io.github.clemensjl.hengst.mod.common.layout.Anchor;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameKey;
@@ -63,6 +65,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.KeyMapping;
@@ -85,6 +88,9 @@ import net.minecraft.client.gui.screens.options.controls.KeyBindsList;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.metadata.pack.PackFormat;
+import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
@@ -339,11 +345,17 @@ public final class HengstClientGameTest implements FabricClientGameTest {
 
         keyRegistration(ctx, core);
         infoModules(ctx, core);
+        itemModules(ctx, world, core);
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
         dispatchAllocation(ctx);
-        costMeasurement(ctx, core);
+        itemScene(ctx, world, true);
+        try {
+            costMeasurement(ctx, core);
+        } finally {
+            itemScene(ctx, world, false);
+        }
         check(core.renderer().activeCount() == 4, "four active modules after the M1a steps, got "
                 + core.renderer().activeCount());
         pass("after the M1a steps only the four M0 modules are active");
@@ -1027,17 +1039,29 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     // Frames drawn through the counting canvas before the allocation window counts: a new canvas class reaching the
     // compiled frame path makes the JIT deoptimise it once (seen on 1.8.9 as 896 bytes in one frame).
     private static final int ALLOC_SETTLE = 100;
-    private static final int MAX_MODULES = 11;
+    private static final int MAX_MODULES = 14;
     private static final String[] M0_IDS = {"fps", "cps", "keystrokes", "coordinates"};
     private static final String[] NEW_IDS = {"direction", "ping", "clock", "server_address", "memory", "speed",
         "stopwatch"};
+    // M1b: drawn with the scene of itemScene (two armour pieces, three effects, the test pack).
+    private static final String[] M1B_IDS = {"armor", "potion_effects", "resource_pack"};
+    private static final long[] M1B_BUDGETS = {30_000, 30_000, 10_000};
+    private static final String[] ALL_IDS = allIds();
+
+    private static String[] allIds() {
+        List<String> ids = new ArrayList<>(Arrays.asList(M0_IDS));
+        ids.addAll(Arrays.asList(NEW_IDS));
+        ids.addAll(Arrays.asList(M1B_IDS));
+        return ids.toArray(new String[0]);
+    }
     // Budgets of the measured quantity (spec 8.8), median per version, in ns. The strict judgement (four M0 modules on
     // the median of at least three runs, each M1a module's marginal cost at 10 us) is made by the reader of the runs;
     // the suite fails only where noise on a loaded machine cannot reach: all eleven above the budget, a marginal cost
     // above twice its budget, the four M0 modules above twice theirs. Each strict miss is logged as a WARN line.
     private static final long M0_BUDGET = 50_000;
     private static final long MODULE_BUDGET = 10_000;
-    private static final long ALL_BUDGET = 120_000;
+    // All fourteen: the eleven M1a modules' 120 us plus the three M1b budgets.
+    private static final long ALL_BUDGET = 190_000;
 
     // Written by the HUD probe on the client thread, read there (computeOnClient) after the window closed.
     private static final long[] COST_TIMES = new long[MAX_MODULES];
@@ -1126,13 +1150,13 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      */
     private static void costMeasurement(ClientGameTestContext ctx, HengstCore core) {
         long[] res = new long[1];
-        String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
+        String[] all = ALL_IDS;
         long m0;
         long allMedian;
         long[] alone = new long[NEW_IDS.length];
         long[] marginal = new long[NEW_IDS.length];
+        long[] aloneB = new long[M1B_IDS.length];
+        long[] marginalB = new long[M1B_IDS.length];
         // The game limits the frame rate while nobody touches the input ("afk": 30, later 10 frames per second), which
         // a test that does not move would hit; a player at the keyboard does not. Off for the measurement, restored.
         InactivityFpsLimit inactivity = ctx.computeOnClient(mc -> mc.options.inactivityFpsLimit().get());
@@ -1155,15 +1179,29 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                         + " drawn after them; case total {} ns minus the m0 case {} ns = {} ns)", NEW_IDS[i], r[1], r[0],
                         m0, r[0] - m0);
             }
+            for (int i = 0; i < M1B_IDS.length; i++) {
+                aloneB[i] = costCase(ctx, core, M1B_IDS[i], new String[] {M1B_IDS[i]}, new String[] {M1B_IDS[i]}, null,
+                        res)[0];
+                String[] on = Arrays.copyOf(M0_IDS, M0_IDS.length + 1);
+                on[M0_IDS.length] = M1B_IDS[i];
+                long[] r = costCase(ctx, core, "m0+" + M1B_IDS[i], on, on, M1B_IDS[i], res);
+                marginalB[i] = r[1];
+                LOGGER.info("[hengst-gametest] COST marginal {} median {} ns (its own time with the four M0 modules on;"
+                        + " case total {} ns minus the m0 case {} ns = {} ns)", M1B_IDS[i], r[1], r[0], m0, r[0] - m0);
+            }
             allMedian = costCase(ctx, core, "all", all, all, null, res)[0];
             costCase(ctx, core, "off", new String[0], new String[0], null, res);
             profileCase(ctx, core, "direction", new String[] {"direction"});
+            profileCase(ctx, core, "armor", new String[] {"armor"});
             profileCase(ctx, core, "all", all);
             allocationWindow(ctx, core, all);
             ctx.runOnClient(mc -> core.renderer().setRenderTimes(null));
             for (int i : cheapestAndDearest(marginal)) {
                 pairedCheck(ctx, core, all, NEW_IDS[i], marginal[i]);
             }
+            int[] m1bRange = cheapestAndDearest(marginalB);
+            int dearest = m1bRange[m1bRange.length - 1];
+            pairedCheck(ctx, core, all, M1B_IDS[dearest], marginalB[dearest]);
         } finally {
             ctx.runOnClient(mc -> {
                 mc.options.inactivityFpsLimit().set(inactivity);
@@ -1196,10 +1234,21 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 failures.add("marginal " + NEW_IDS[i] + " median " + marginal[i] + " ns > " + 2 * MODULE_BUDGET + " ns");
             }
         }
+        for (int i = 0; i < M1B_IDS.length; i++) {
+            verdict.append(", ").append(M1B_IDS[i]).append(' ').append(marginalB[i]).append(" (alone ")
+                    .append(aloneB[i]).append(", budget ").append(M1B_BUDGETS[i]).append(')');
+            if (marginalB[i] > M1B_BUDGETS[i]) {
+                LOGGER.warn("[hengst-gametest] WARN COST marginal {} median {} ns above the {} ns budget", M1B_IDS[i], marginalB[i], M1B_BUDGETS[i]);
+            }
+            if (marginalB[i] > 2 * M1B_BUDGETS[i]) {
+                failures.add("marginal " + M1B_IDS[i] + " median " + marginalB[i] + " ns > " + 2 * M1B_BUDGETS[i] + " ns");
+            }
+        }
         LOGGER.info("[hengst-gametest] COST verdict: m0 {} ns (budget {}), all {} ns (budget {}), marginal per module ns: {}", m0, M0_BUDGET, allMedian, ALL_BUDGET, verdict);
         check(failures.isEmpty(), "cost thresholds missed: " + failures);
-        pass("cost per module per frame (submit time): all eleven within " + ALL_BUDGET + " ns, each marginal cost"
-                + " within twice " + MODULE_BUDGET + " ns, the four M0 modules within twice " + M0_BUDGET
+        pass("cost per module per frame (submit time): all fourteen within " + ALL_BUDGET + " ns, each M1a marginal"
+                + " cost within twice " + MODULE_BUDGET + " ns, armour and effects within twice 30000 ns, the pack"
+                + " within twice 10000 ns, the four M0 modules within twice " + M0_BUDGET
                 + " ns (strict comparison in the COST verdict and WARN lines)");
     }
 
@@ -1225,9 +1274,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      */
     private static long[] costCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on,
             String[] summed, String marginal, long[] res) {
-        String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
+        String[] all = ALL_IDS;
         String[] order = enableOnly(ctx, core, all, on);
         check(order.length == on.length, name + ": active " + Arrays.toString(order));
         int start = ctx.computeOnClient(mc -> hudCalls);
@@ -1403,7 +1450,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     private static final int PROFILE_FRAMES = 1000;
     private static final int PROFILE_CALLS = 64;
     private static final String[] CALL_NAMES = {"width", "height", "fontHeight", "textWidth", "fill", "text",
-        "pushTransform", "popTransform"};
+        "pushTransform", "popTransform", "item", "effectIcon"};
     private static final long[] PROFILE_NANOS = new long[PROFILE_FRAMES * PROFILE_CALLS];
     private static final int[] PROFILE_KINDS = new int[PROFILE_FRAMES * PROFILE_CALLS];
     private static final int[] PROFILE_COUNT = new int[PROFILE_FRAMES];
@@ -1416,10 +1463,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * call and its median and 95th percentile over 1000 frames. Shows which of the game's calls carry the time.
      */
     private static void profileCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on) {
-        String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
-        enableOnly(ctx, core, all, on);
+        enableOnly(ctx, core, ALL_IDS, on);
         int start = ctx.computeOnClient(mc -> hudCalls);
         long deadline = System.nanoTime() + 120_000_000_000L;
         ctx.waitFor(mc -> hudCalls >= start + COST_WARMUP || System.nanoTime() > deadline, ClientGameTestContext.NO_TIMEOUT);
@@ -1514,8 +1558,8 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         HudModule[] active = core.renderer().activeModules();
         int changed = 0;
         for (int i = 0; i < active.length && i < MAX_MODULES; i++) {
-            if (active[i] instanceof TextHudModule) {
-                String t = ((TextHudModule) active[i]).text();
+            String t = shownText(active[i]);
+            if (t != null) {
                 if (t != LAST_TEXT[i]) {
                     if (LAST_TEXT[i] != null) {
                         TEXT_CHANGES[i]++;
@@ -1542,6 +1586,25 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                     .append(ManagementFactory.getRuntimeMXBean().getUptime()).append(" ms]");
         }
         allocLeft--;
+    }
+
+    /**
+     * The text a module shows, compared by identity to see a new text: the text of a text module, the first row of the
+     * armour module, the first time text of the effects module (it changes once a second); null for other modules.
+     */
+    private static String shownText(HudModule m) {
+        if (m instanceof TextHudModule) {
+            return ((TextHudModule) m).text();
+        }
+        if (m instanceof ArmorModule) {
+            ArmorModule a = (ArmorModule) m;
+            return a.rowCount() == 0 ? "" : a.rowText(0);
+        }
+        if (m instanceof PotionEffectsModule) {
+            PotionEffectsModule p = (PotionEffectsModule) m;
+            return p.rowCount() == 0 ? "" : p.rowTime(0);
+        }
+        return null;
     }
 
     private static final ModernCanvas ALLOC_CANVAS = new ModernCanvas();
@@ -1627,6 +1690,20 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             d.popTransform();
             add(7, a);
         }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            long a = System.nanoTime();
+            d.item(stack, x, y);
+            add(8, a);
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            long a = System.nanoTime();
+            d.effectIcon(effect, x, y);
+            add(9, a);
+        }
     }
 
     /** Delegates to the game's canvas and adds up the bytes allocated inside each delegated call. */
@@ -1701,6 +1778,20 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             d.popTransform();
             inside += now() - a;
         }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            long a = now();
+            d.item(stack, x, y);
+            inside += now() - a;
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            long a = now();
+            d.effectIcon(effect, x, y);
+            inside += now() - a;
+        }
     }
 
     /**
@@ -1738,6 +1829,214 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         }
         ctx.runOnClient(HengstClientGameTest::clearChat);         // the two command feedback lines
         pass("reduced debug info: coordinates, direction and speed empty while the gamerule is on, back when it is off");
+    }
+
+    // ---- M1b: armour, potion effects, resource pack ----
+
+    private static final int YELLOW = 0xFFFFFF55;
+    private static final String TEST_PACK = "hengst-test";
+
+    /**
+     * The three M1b modules one at a time in the real world: equipment, effects and a pack set up by command or
+     * through the game's pack repository, checked through the core's rows and on the pixels, switched off again.
+     */
+    private static void itemModules(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        // Armour: an iron helmet with 83 of 165 damage (82 left, below half: yellow, 49 %) and diamond boots (429).
+        command(world, "item replace entity @p armor.head with minecraft:iron_helmet[minecraft:damage=83]");
+        command(world, "item replace entity @p armor.feet with minecraft:diamond_boots");
+        setEnabled(ctx, core, "armor", true);
+        waitUntil(ctx, mc -> armor(core).rowCount() == 2, 3_000, "armour shows two rows");
+        check(ctx.computeOnClient(mc -> armor(core).rowText(0)).equals("82"), "helmet row text "
+                + ctx.computeOnClient(mc -> armor(core).rowText(0)));
+        check(ctx.computeOnClient(mc -> armor(core).rowText(1)).equals("429"), "boots row text "
+                + ctx.computeOnClient(mc -> armor(core).rowText(1)));
+        Layout l = layout(ctx);
+        check(l.items.size() == 2, "two items drawn, got " + l.items.size());
+        Text helmet = l.find("82", YELLOW);
+        check(helmet != null, "the helmet's text is drawn in yellow");
+        BufferedImage img = shot(ctx, "hengst-1b-armor");
+        BufferedImage base = f1Baseline(ctx, "hengst-1b-armor-f1");
+        checkShown(img, base, l, "armor", "armour drawn");
+        int yellow = yellowPixels(img, new int[] {helmet.x, helmet.y, helmet.x + helmet.w, helmet.y + helmet.h});
+        check(yellow >= MIN_TEXT_PIXELS, "yellow pixels in the helmet's text: " + yellow);
+        // Without the module's background, an item's square differs from the baseline only if the item is drawn.
+        setBackground(ctx, core, "armor", false);
+        img = shot(ctx, "hengst-1b-armor-items");
+        base = f1Baseline(ctx, "hengst-1b-armor-items-f1");
+        for (int i = 0; i < l.items.size(); i++) {
+            checkDiffers(img, base, l.items.get(i), "armour item " + i + " drawn");
+        }
+        setBackground(ctx, core, "armor", true);
+        setOption(ctx, core, "armor", "durability", "percent");
+        waitUntil(ctx, mc -> "49%".equals(armor(core).rowText(0)) && "100%".equals(armor(core).rowText(1)), 2_000,
+                "armour in percent: 49% and 100%");
+        setOption(ctx, core, "armor", "durability", "remaining");
+        int[] rect = l.rect("armor");
+        command(world, "item replace entity @p armor.head with minecraft:air");
+        command(world, "item replace entity @p armor.feet with minecraft:air");
+        waitUntil(ctx, mc -> armor(core).rowCount() == 0, 3_000, "armour without equipment shows no row");
+        check(!layout(ctx).has("armor"), "armour without equipment has no box");
+        checkHidden(shot(ctx, "hengst-1b-armor-none"), f1Baseline(ctx, "hengst-1b-armor-none-f1"), rect,
+                "armour without equipment");
+        setEnabled(ctx, core, "armor", false);
+        pass("armour: rows 82 (yellow, 49%) and 429 (100%), items and text drawn (pixels), no box without equipment");
+
+        // Potion effects: Speed II for 30 s, Night Vision without end; the vanilla icons at the top right.
+        command(world, "effect give @p minecraft:speed 30 1");
+        command(world, "effect give @p minecraft:night_vision infinite");
+        setEnabled(ctx, core, "potion_effects", true);
+        waitUntil(ctx, mc -> potions(core).rowCount() == 2, 3_000, "effects show two rows");
+        String[] rows = ctx.computeOnClient(mc -> new String[] {potions(core).rowName(0), potions(core).rowTime(0),
+            potions(core).rowName(1), potions(core).rowTime(1)});
+        check(rows[0].equals("Speed II") && rows[1].matches("0:[0-3]\\d"), "first row Speed II 0:xx, got " + rows[0]
+                + " " + rows[1]);
+        check(rows[2].equals("Night Vision") && rows[3].equals("∞"), "the effect without end last, got " + rows[2]
+                + " " + rows[3]);
+        l = layout(ctx);
+        check(l.icons.size() == 2, "two effect icons drawn, got " + l.icons.size());
+        int[] vanilla = {l.w - 50, 1, l.w, 25};
+        check(!ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "hide_vanilla: icons skipped");
+        img = shot(ctx, "hengst-1b-potion_effects");
+        base = f1Baseline(ctx, "hengst-1b-potion_effects-f1");
+        checkShown(img, base, l, "potion_effects", "effects drawn");
+        checkSame(img, base, vanilla, "vanilla effect icons hidden with hide_vanilla");
+        setBackground(ctx, core, "potion_effects", false);
+        img = shot(ctx, "hengst-1b-potion_effects-icons");
+        base = f1Baseline(ctx, "hengst-1b-potion_effects-icons-f1");
+        for (int i = 0; i < l.icons.size(); i++) {
+            checkDiffers(img, base, l.icons.get(i), "effect icon " + i + " drawn");
+        }
+        setBackground(ctx, core, "potion_effects", true);
+        setOption(ctx, core, "potion_effects", "hide_vanilla", false);
+        check(ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "without hide_vanilla: icons drawn");
+        ctx.waitTick();
+        checkDiffers(shot(ctx, "hengst-1b-vanilla-effects"), f1Baseline(ctx, "hengst-1b-vanilla-effects-f1"), vanilla,
+                "vanilla effect icons drawn without hide_vanilla");
+        setOption(ctx, core, "potion_effects", "hide_vanilla", true);
+        setOption(ctx, core, "potion_effects", "style", "compact");
+        waitUntil(ctx, mc -> potions(core).rowName(0).isEmpty(), 2_000, "compact style drops the names");
+        setOption(ctx, core, "potion_effects", "style", "full");
+        rect = layout(ctx).rect("potion_effects");
+        setEnabled(ctx, core, "potion_effects", false);
+        ctx.waitTick();
+        check(ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "module off: icons drawn");
+        img = shot(ctx, "hengst-1b-potion_effects-off");
+        base = f1Baseline(ctx, "hengst-1b-potion_effects-off-f1");
+        checkHidden(img, base, rect, "effects gone when off");
+        checkDiffers(img, base, vanilla, "vanilla effect icons back when the module is off");
+        command(world, "effect clear @p");
+        pass("potion effects: 'Speed II " + rows[1] + "', 'Night Vision ∞' last, icons drawn (pixels), vanilla icons"
+                + " hidden only with hide_vanilla while the module runs");
+
+        // Resource pack: a pack folder written by the test, selected and reloaded through the game.
+        setEnabled(ctx, core, "resource_pack", true);
+        selectTestPack(ctx, true);
+        waitText(ctx, core, "resource_pack", ("Pack: " + TEST_PACK)::equals, 3_000, "the test pack shown");
+        rect = shownByPixels(ctx, "resource_pack", "hengst-1b-resource_pack");
+        selectTestPack(ctx, false);
+        waitText(ctx, core, "resource_pack", String::isEmpty, 3_000, "no pack after deselecting it");
+        check(!layout(ctx).has("resource_pack"), "no pack: no box");
+        setEnabled(ctx, core, "resource_pack", false);
+        pass("resource pack: 'Pack: " + TEST_PACK + "' after selecting and reloading, drawn (pixels), empty without it");
+    }
+
+    /**
+     * The scene of the cost cases: both armour pieces, three effects that outlast the measurement, the test pack. On
+     * false everything is taken away again.
+     */
+    private static void itemScene(ClientGameTestContext ctx, TestSingleplayerContext world, boolean on) {
+        if (on) {
+            command(world, "item replace entity @p armor.head with minecraft:iron_helmet[minecraft:damage=83]");
+            command(world, "item replace entity @p armor.feet with minecraft:diamond_boots");
+            command(world, "effect give @p minecraft:speed 100000 1");
+            command(world, "effect give @p minecraft:haste 100000 0");
+            command(world, "effect give @p minecraft:night_vision infinite");
+        } else {
+            command(world, "item replace entity @p armor.head with minecraft:air");
+            command(world, "item replace entity @p armor.feet with minecraft:air");
+            command(world, "effect clear @p");
+        }
+        selectTestPack(ctx, on);
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+    }
+
+    private static void setBackground(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
+        ctx.runOnClient(mc -> {
+            core.activeProfile().module(id).setBackground(on);
+            core.applyConfigForTest();
+        });
+        ctx.waitTick();
+    }
+
+    private static void command(TestSingleplayerContext world, String command) {
+        world.getServer().runCommand(command);
+    }
+
+    private static ArmorModule armor(HengstCore core) {
+        return (ArmorModule) core.registry().byId("armor");
+    }
+
+    private static PotionEffectsModule potions(HengstCore core) {
+        return (PotionEffectsModule) core.registry().byId("potion_effects");
+    }
+
+    /**
+     * Writes a pack folder with only a pack.mcmeta for this game's resource pack format (read from the game), then
+     * selects or deselects it through the pack repository and reloads, as the pack screen does; waits for the reload
+     * and its overlay.
+     */
+    private static void selectTestPack(ClientGameTestContext ctx, boolean on) {
+        Path dir = ctx.computeOnClient(mc -> mc.getResourcePackDirectory()).resolve(TEST_PACK);
+        PackFormat format = SharedConstants.getCurrentVersion().packVersion(PackType.CLIENT_RESOURCES);
+        String f = "[" + format.major() + ", " + format.minor() + "]";
+        try {
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("pack.mcmeta"), "{\"pack\": {\"description\": \"Hengst in-game test\","
+                    + " \"min_format\": " + f + ", \"max_format\": " + f + "}}\n", StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        String id = "file/" + TEST_PACK;
+        CompletableFuture<Void> reload = ctx.computeOnClient(mc -> {
+            PackRepository repo = mc.getResourcePackRepository();
+            repo.reload();
+            check(repo.isAvailable(id), "test pack " + id + " found by the game");
+            List<String> ids = new ArrayList<>(repo.getSelectedIds());
+            ids.remove(id);
+            if (on) {
+                ids.add(id);
+            }
+            repo.setSelected(ids);
+            return mc.reloadResourcePacks();
+        });
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        ctx.waitFor(mc -> (reload.isDone() && noOverlay(mc)) || System.nanoTime() > deadline,
+                ClientGameTestContext.NO_TIMEOUT);
+        check(reload.isDone() && !reload.isCompletedExceptionally(), "resource reload with the test pack "
+                + (on ? "selected" : "deselected") + " within 60 s");
+        check(ctx.computeOnClient(mc -> mc.getResourcePackRepository().getSelectedIds().contains(id)) == on,
+                "test pack " + (on ? "selected" : "deselected") + " after the reload");
+    }
+
+    /** The region differs from the baseline: something was drawn there. */
+    private static void checkDiffers(BufferedImage img, BufferedImage base, int[] r, String what) {
+        double diff = diffFraction(img, base, r);
+        check(diff >= 0.2, what + ": differs from the baseline, fraction " + diff);
+    }
+
+    /** Pixels of the module's yellow (high red and green, low blue). */
+    private static int yellowPixels(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                if (((c >> 16) & 255) >= TEXT_LEVEL && ((c >> 8) & 255) >= TEXT_LEVEL && (c & 255) < 150) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     // ---- M1a helpers ----
@@ -2714,6 +3013,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         final List<int[]> boxes = new ArrayList<>();
         final List<int[]> fills = new ArrayList<>();
         final List<Text> texts = new ArrayList<>();
+        /** {x1, y1, x2, y2} of every item and effect icon drawn, in drawing order. */
+        final List<int[]> items = new ArrayList<>();
+        final List<int[]> icons = new ArrayList<>();
         String[] ids = new String[0];
         int draws;
         private float ox;
@@ -2833,6 +3135,16 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         public void text(String text, int x, int y, int argb, boolean shadow) {
             int[] r = extend(x, y, x + font.width(text), y + font.lineHeight);
             texts.add(new Text(text, r[0], r[1], r[2] - r[0], r[3] - r[1], argb));
+        }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            items.add(extend(x, y, x + ITEM_SIZE, y + ITEM_SIZE));
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            icons.add(extend(x, y, x + EFFECT_ICON_SIZE, y + EFFECT_ICON_SIZE));
         }
 
         @Override

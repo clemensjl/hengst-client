@@ -5,6 +5,7 @@ import io.github.clemensjl.hengst.mod.common.FeatureCatalog;
 import io.github.clemensjl.hengst.mod.common.HengstCore;
 import io.github.clemensjl.hengst.mod.common.bench.BenchRun;
 import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
+import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.TimeSource;
@@ -51,8 +52,10 @@ public final class HengstModernMod implements ClientModInitializer {
     static final int SITE_STOP = 2;
     static final int SITE_FRAME = 3;
     static final int SITE_MOUSE = 4;
+    static final int SITE_EFFECTS = 5;
     static final AdapterGuard GUARD = new AdapterGuard(
-            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button"}, new AdapterGuard.Log() {
+            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button", "vanilla effects"},
+            new AdapterGuard.Log() {
                 @Override
                 public void info(String message) {
                     LOGGER.info(message);
@@ -84,6 +87,21 @@ public final class HengstModernMod implements ClientModInitializer {
         // chat's render condition (not under F1), which the core applies anyway.
         boolean hooked = registerHooks(() -> {
             HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, HUD_ID, HengstModernMod::onHud);
+            // The game's effect icons at the top right (1.21.11 Gui.renderEffects, 26.3 Hud.extractEffects): skipped
+            // while the potion effects module runs with hide_vanilla, otherwise drawn as before.
+            //? if >=26.1 {
+            HudElementRegistry.replaceElement(VanillaHudElements.MOB_EFFECTS, vanilla -> (graphics, delta) -> {
+                if (drawVanillaEffects(core)) {
+                    vanilla.extractRenderState(graphics, delta);
+                }
+            });
+            //?} else {
+            /*HudElementRegistry.replaceElement(VanillaHudElements.STATUS_EFFECTS, vanilla -> (graphics, delta) -> {
+                if (drawVanillaEffects(core)) {
+                    vanilla.render(graphics, delta);
+                }
+            });
+            *///?}
             ClientTickEvents.END_CLIENT_TICK.register(HengstModernMod::onEndTick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
@@ -147,6 +165,23 @@ public final class HengstModernMod implements ClientModInitializer {
             core.onHudRender(CANVAS, delta.getGameTimeDeltaPartialTick(false));
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_HUD, e);
+        }
+    }
+
+    /**
+     * Whether the game draws its own effect icons this frame: false only while the mod runs and the core says the
+     * potion effects module hides them (feature 5 on and its option set). A failure counts as a hook failure and the
+     * icons are drawn. Allocation free.
+     */
+    static boolean drawVanillaEffects(HengstCore core) {
+        if (!ENABLED || !FeatureState.on(5) || core == null) {
+            return true;
+        }
+        try {
+            return !core.hideVanillaEffects();
+        } catch (RuntimeException | LinkageError e) {
+            onHookFailure(SITE_EFFECTS, e);
+            return true;
         }
     }
 

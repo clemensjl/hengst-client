@@ -354,6 +354,51 @@ class HengstModernModTest {
         assertTrue(allocated < 2048, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
     }
 
+    @Test
+    void vanilla_effects_drawn_when_feature_off(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        try {
+            HengstModernMod.ENABLED = true;
+            assertTrue(HengstModernMod.drawVanillaEffects(core), "module off");
+            core.activeProfile().module("potion_effects").setEnabled(true);
+            core.applyConfigForTest();
+            assertFalse(HengstModernMod.drawVanillaEffects(core), "module on, hide_vanilla on by default");
+            HengstModernMod.ENABLED = false;
+            assertTrue(HengstModernMod.drawVanillaEffects(core), "mod inactive");
+            assertTrue(HengstModernMod.drawVanillaEffects(null), "no core");
+        } finally {
+            core.activeProfile().module("potion_effects").setEnabled(false);
+            core.applyConfigForTest();
+        }
+        HengstModernMod.ENABLED = true;
+        assertTrue(HengstModernMod.drawVanillaEffects(core), "module switched off again");
+    }
+
+    @Test
+    void the_effects_hook_allocates_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        try {
+            HengstModernMod.ENABLED = true;
+            core.activeProfile().module("potion_effects").setEnabled(true);
+            core.applyConfigForTest();
+            for (int i = 0; i < 2000; i++) {
+                HengstModernMod.drawVanillaEffects(core);          // warm up
+            }
+            com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 2000; i++) {
+                HengstModernMod.drawVanillaEffects(core);
+            }
+            long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+            assertEquals(0, allocated, "allocated " + allocated + " bytes");
+        } finally {
+            core.activeProfile().module("potion_effects").setEnabled(false);
+            core.applyConfigForTest();
+        }
+    }
+
     /**
      * A point on the switch of a feature's row in the open settings screen, from the list's own placement after a
      * render (rows, offset and indicator gutter as drawn), not from literals: the list may overflow and scroll.
@@ -512,6 +557,10 @@ class HengstModernModTest {
 
     /** A platform that works: a world, an open screen is kept in {@code opened[0]}, a temporary config directory. */
     private static Platform workingPlatform(Path dir, UiScreen[] opened) {
+        return workingPlatform(dir, opened, GameVersion.V1_8_9);
+    }
+
+    private static Platform workingPlatform(Path dir, UiScreen[] opened, GameVersion version) {
         GameView view = new GameView() {
             @Override public boolean inWorld() { return true; }
             @Override public double playerX() { return 0; }
@@ -527,7 +576,7 @@ class HengstModernModTest {
             @Override public boolean reducedDebugInfo() { return false; }
         };
         return new Platform() {
-            @Override public GameVersion version() { return GameVersion.V1_8_9; }
+            @Override public GameVersion version() { return version; }
             @Override public GameView game() { return view; }
             @Override public InputView input() { return null; }
             @Override public Path configDir() { return dir; }

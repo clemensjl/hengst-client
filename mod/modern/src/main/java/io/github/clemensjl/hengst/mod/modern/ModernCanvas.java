@@ -1,13 +1,23 @@
 package io.github.clemensjl.hengst.mod.modern;
 
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.Hud;
 //?} else {
-/*import net.minecraft.client.gui.GuiGraphics;
+/*import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.GuiGraphics;
 *///?}
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.core.Holder;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix3x2fStack;
 
 /**
@@ -21,6 +31,12 @@ public final class ModernCanvas implements Canvas {
     /*private GuiGraphics g;
     *///?}
     private Font font;
+    /**
+     * The game builds an effect's sprite name anew on every call (Optional chain, new identifier): built once per
+     * effect type here and looked up by holder identity afterwards (the effect registry is built in, its holders live
+     * as long as the game). Bounded by the number of effect types.
+     */
+    private final Map<Holder<MobEffect>, Identifier> sprites = new IdentityHashMap<>();
 
     /** Binds the canvas to this frame's draw context. */
     //? if >=26.1 {
@@ -77,5 +93,35 @@ public final class ModernCanvas implements Canvas {
     @Override
     public void popTransform() {
         g.pose().popMatrix();
+    }
+
+    /** As the hotbar draws a slot, without count and durability bar. */
+    @Override
+    public void item(Object stack, int x, int y) {
+        //? if >=26.1 {
+        g.item((ItemStack) stack, x, y);
+        //?} else {
+        /*g.renderItem((ItemStack) stack, x, y);
+        *///?}
+    }
+
+    /** The sprite the game's own effect display draws (18 x 18 inside its 24 x 24 background), at full opacity. */
+    @Override
+    public void effectIcon(Object effect, int x, int y) {
+        g.blitSprite(RenderPipelines.GUI_TEXTURED, sprite(((MobEffectInstance) effect).getEffect()), x, y,
+                EFFECT_ICON_SIZE, EFFECT_ICON_SIZE);
+    }
+
+    private Identifier sprite(Holder<MobEffect> effect) {
+        Identifier id = sprites.get(effect);
+        if (id == null) {
+            //? if >=26.1 {
+            id = Hud.getMobEffectSprite(effect);
+            //?} else {
+            /*id = Gui.getMobEffectSprite(effect);
+            *///?}
+            sprites.put(effect, id);
+        }
+        return id;
     }
 }

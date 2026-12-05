@@ -4,9 +4,13 @@ import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
+import io.github.clemensjl.hengst.mod.common.platform.ItemView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -17,6 +21,8 @@ import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.language.LanguageManager;
+import net.minecraft.server.packs.repository.Pack;
+import net.minecraft.server.packs.repository.PackRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,6 +35,18 @@ public final class ModernPlatform implements Platform {
 
     private final Game game = new Game();
     private final Input input = new Input();
+    private final ModernItems items = new ModernItems(ModernPlatform::player);
+
+    /** The local player while a world exists, otherwise null. */
+    private static LocalPlayer player() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? null : mc.player;
+    }
+
+    @Override
+    public ItemView items() {
+        return items;
+    }
 
     @Override
     public GameVersion version() {
@@ -107,7 +125,62 @@ public final class ModernPlatform implements Platform {
         *///?}
     }
 
+    /**
+     * Counts resource reloads by the identity of the game's selected-pack list: {@code PackRepository} replaces that
+     * list with a new one on every selection change and at the start of every reload ({@code reload()}, called by
+     * {@code Minecraft.reloadResourcePacks}, which F3+T, the pack screen, a language change and a server pack use;
+     * verified on 1.21.11 and 26.3). A reference comparison per tick, no listener and no allocation.
+     */
+    static final class Generation {
+        private Object last;
+        private boolean seen;
+        private long generation;
+
+        long update(Object current) {
+            if (!seen || current != last) {
+                if (seen) {
+                    generation++;
+                }
+                seen = true;
+                last = current;
+            }
+            return generation;
+        }
+    }
+
     private static final class Game implements GameView {
+        private final Generation packs = new Generation();
+
+        @Override
+        public long resourcePackGeneration() {
+            Minecraft mc = Minecraft.getInstance();
+            PackRepository repository = mc.getResourcePackRepository();
+            return packs.update(repository == null ? null : repository.getSelectedPacks());
+        }
+
+        /**
+         * Topmost first: the repository lists the selected packs bottom first (the pack screen shows them reversed).
+         * Skipped are the packs the player cannot deselect that keep no fixed place, the game's default pack and the
+         * pack of the mods' own resources; a server's pack (required, fixed on top) stays. Allocates.
+         */
+        @Override
+        public List<String> resourcePackNames() {
+            PackRepository repository = Minecraft.getInstance().getResourcePackRepository();
+            if (repository == null) {
+                return Collections.emptyList();
+            }
+            List<Pack> selected = new ArrayList<>(repository.getSelectedPacks());
+            List<String> names = new ArrayList<>(selected.size());
+            for (int i = selected.size() - 1; i >= 0; i--) {
+                Pack pack = selected.get(i);
+                if (pack.isRequired() && !pack.isFixedPosition()) {
+                    continue;
+                }
+                names.add(pack.getTitle().getString());
+            }
+            return names;
+        }
+
         @Override
         public boolean inWorld() {
             Minecraft mc = Minecraft.getInstance();
