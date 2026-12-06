@@ -6,6 +6,7 @@ import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.CooldownsModule;
+import com.mojang.blaze3d.platform.InputConstants;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -163,14 +164,18 @@ final class ServerGameSteps {
     // ---- M4 hardening: /transfer from the unlisted host to the locked one; held keys let go ----
 
     private void transferToLockedHost() {
-        int freelook = featureKey("freelook.hold");
-        int zoom = featureKey("zoom.hold");
+        // The hold keys are held through the game's input (the adapter reads them each tick), the sprint toggle is a
+        // press and goes through the core as the key handler would send it.
+        net.minecraft.client.KeyMapping freelook =
+                HengstClientGameTest.bindKey(ctx, "key.hengst.freelook.hold", InputConstants.KEY_U);
+        net.minecraft.client.KeyMapping zoom =
+                HengstClientGameTest.bindKey(ctx, "key.hengst.zoom.hold", InputConstants.KEY_J);
         int sprint = featureKey("toggle_sprint.sprint");
         setEnabled("zoom", true);
         float base = ctx.computeOnClient(mc -> (float) mc.options.fov().get().intValue());
+        ctx.getInput().holdKey(freelook);
+        ctx.getInput().holdKey(zoom);
         ctx.runOnClient(mc -> {
-            core.onFeatureKey(freelook, true);
-            core.onFeatureKey(zoom, true);
             core.onFeatureKey(sprint, true);
             core.onFeatureKey(sprint, false);
         });
@@ -191,10 +196,11 @@ final class ServerGameSteps {
         float after = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
         LOGGER.info("[hengst-gametest] INFO zoom after the transfer (zoom is not lockable, key still held): FOV {} for {}",
                 after, base);
-        ctx.runOnClient(mc -> {
-            core.onFeatureKey(freelook, false);
-            core.onFeatureKey(zoom, false);
-        });
+        ctx.getInput().releaseKey(freelook);
+        ctx.getInput().releaseKey(zoom);
+        ctx.waitTicks(2);
+        HengstClientGameTest.unbindKey(ctx, freelook);
+        HengstClientGameTest.unbindKey(ctx, zoom);
         setEnabled("zoom", false);
         pass("M4 transfer from 127.0.0.1 to the locked host localhost: locks apply, freelook and sprint let go");
     }

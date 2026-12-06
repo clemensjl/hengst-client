@@ -420,7 +420,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     // ---- M1a: key registration, the seven text modules, the settings with the full catalog, language ----
 
     private static final String[] HENGST_KEYS = {"key.hengst.settings", "key.hengst.hud_editor",
-        "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset"};
+        "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset", "key.hengst.zoom.hold", "key.hengst.freelook.hold",
+        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.auto_text.1",
+        "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
 
     /** The game's key binding list holds exactly the catalog's bindings, in catalog order, in the mod's category. */
     private static void keyRegistration(ClientGameTestContext ctx, HengstCore core) {
@@ -2407,7 +2409,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
 
         // 12 combo: two hits on one pig count 2 (not 4), three seconds later the combo is gone, own damage ends it.
         command(world, "kill @e[type=minecraft:pig]");
-        command(world, "summon minecraft:pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        command(world, "execute at @p run summon minecraft:pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Silent:1b}");
         waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
         setEnabled(ctx, core, "combo", true);
         ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
@@ -2446,7 +2448,10 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         command(world, "clear @p");
         pass("item counter: arrows, potions and totems of the whole inventory, kinds with 0 left out");
 
-        // 22 cooldowns: an ender pearl on cooldown in the hotbar, set on the client as a throw would set it.
+        // 22 cooldowns: an ender pearl on cooldown in the hotbar, set on the client as a throw would set it. The pig's
+        // death cloud and its drop lie where the module's box is: cleared first, the cloud has faded after 2 s.
+        command(world, "kill @e[type=minecraft:item]");
+        ctx.waitTicks(40);
         command(world, "item replace entity @p hotbar.0 with minecraft:ender_pearl 4");
         command(world, "item replace entity @p hotbar.1 with minecraft:ender_pearl 4");
         ctx.waitTicks(2);
@@ -2539,14 +2544,16 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         float base = ctx.computeOnClient(mc -> (float) mc.options.fov().get().intValue());
 
         // 23 zoom: a quarter of the FOV while held, the game's again after.
-        int zoom = featureKey(core, "zoom.hold");
+        TestInput input = ctx.getInput();
+        KeyMapping zoom = bindKey(ctx, "key.hengst.zoom.hold", InputConstants.KEY_J);
         setEnabled(ctx, core, "zoom", true);
-        ctx.runOnClient(mc -> core.onFeatureKey(zoom, true));
+        input.holdKey(zoom);
         ctx.waitTicks(3);
         float zoomed = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
         check(Math.abs(zoomed - base / 4f) < 0.5f, "zoomed FOV " + zoomed + " for " + base);
-        ctx.runOnClient(mc -> core.onFeatureKey(zoom, false));
+        input.releaseKey(zoom);
         ctx.waitTicks(3);
+        unbindKey(ctx, zoom);
         float back = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
         check(Math.abs(back - base) < 0.5f, "FOV after the zoom " + back);
         setEnabled(ctx, core, "zoom", false);
@@ -2566,9 +2573,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         pass("static FOV: the speed effect leaves the FOV alone");
 
         // 24 freelook: the camera stays where it was while the player turns, third person while held.
-        int freelook = featureKey(core, "freelook.hold");
+        KeyMapping freelook = bindKey(ctx, "key.hengst.freelook.hold", InputConstants.KEY_U);
         setEnabled(ctx, core, "freelook", true);
-        ctx.runOnClient(mc -> core.onFeatureKey(freelook, true));
+        input.holdKey(freelook);
         ctx.waitTicks(3);
         check(ctx.computeOnClient(mc -> mc.options.getCameraType()) == CameraType.THIRD_PERSON_BACK,
                 "freelook switches to third person");
@@ -2576,8 +2583,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         ctx.waitTicks(2);
         float yaw = ctx.computeOnClient(HengstClientGameTest::cameraYaw);
         check(Math.abs(yaw) < 0.5f, "the camera keeps its yaw while the player turns, got " + yaw);
-        ctx.runOnClient(mc -> core.onFeatureKey(freelook, false));
+        input.releaseKey(freelook);
         ctx.waitTicks(3);
+        unbindKey(ctx, freelook);
         check(ctx.computeOnClient(mc -> mc.options.getCameraType()) == CameraType.FIRST_PERSON,
                 "first person again after freelook");
         float after = ctx.computeOnClient(HengstClientGameTest::cameraYaw);
@@ -2588,27 +2596,48 @@ public final class HengstClientGameTest implements FabricClientGameTest {
 
         // 36 hitboxes: a pig's box in aqua with the option, none with mobs filtered out.
         command(world, "kill @e[type=minecraft:pig]");
-        command(world, "summon minecraft:pig ~ ~ ~4 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        command(world, "execute at @p run summon minecraft:pig ~ ~ ~4 {NoAI:1b,Invulnerable:1b,Silent:1b}");
         waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
         ctx.runOnClient(mc -> setHitboxes(mc, true));
+        ctx.waitTicks(3);
+        int vanillaWhite = countColour(shot(ctx, "hengst-m4-hitbox-vanilla"), 0xFFFFFF);
+        boolean entryOn = ctx.computeOnClient(mc -> mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES));
         setEnabled(ctx, core, "hitboxes", true);
         setOption(ctx, core, "hitboxes", "colour", "aqua");
         ctx.waitTicks(3);
-        int aqua = countColour(shot(ctx, "hengst-m4-hitbox-aqua"), 0x00FFFF);
-        check(aqua > 20, "aqua hitbox pixels: " + aqua);
+        boolean shown = ctx.computeOnClient(mc -> ModernCamera.hitboxShown(core, ModernCamera.hitboxKind(pig(mc))));
+        int aquaColour = ctx.computeOnClient(mc -> ModernCamera.hitboxColor(core, 0xFFFFFFFF));
+        check(entryOn, "the game's hitbox entry is on");
+        check(shown, "the feature lets the pig's box through");
+        check(aquaColour == 0xFF00FFFF, "the feature's box colour is aqua: " + Integer.toHexString(aquaColour));
+        int aqua = countNear(shot(ctx, "hengst-m4-hitbox-aqua"), 0x00FFFF);
+        // The pixels need the game's own box on the screenshot. In this harness the game drew no box even without
+        // the feature (first run on the agent desktop: hitbox entry on, 8 white pixels in the whole picture), so the
+        // pixel check runs only where the game's box is visible, and is reported as open otherwise.
+        boolean gameBoxDrawn = vanillaWhite > 20;
+        if (gameBoxDrawn) {
+            check(aqua > 20, "aqua hitbox pixels: " + aqua);
+        } else {
+            LOGGER.warn("[hengst-gametest] OPEN hitbox pixels: the game drew no hitbox in this harness ({} white"
+                    + " pixels without the feature, {} aqua with it); colour and filter checked on the feature's"
+                    + " answers to the hook only", vanillaWhite, aqua);
+        }
         setOption(ctx, core, "hitboxes", "mobs", false);
         ctx.waitTicks(3);
-        int filtered = countColour(shot(ctx, "hengst-m4-hitbox-filtered"), 0x00FFFF);
+        check(!ctx.computeOnClient(mc -> ModernCamera.hitboxShown(core, ModernCamera.hitboxKind(pig(mc)))),
+                "mobs filtered: the feature skips the pig's box");
+        int filtered = countNear(shot(ctx, "hengst-m4-hitbox-filtered"), 0x00FFFF);
         check(filtered < 5, "mobs filtered: aqua pixels " + filtered);
         setOption(ctx, core, "hitboxes", "mobs", true);
         setOption(ctx, core, "hitboxes", "colour", "game");
         setEnabled(ctx, core, "hitboxes", false);
         ctx.runOnClient(mc -> setHitboxes(mc, false));
         command(world, "kill @e[type=minecraft:pig]");
-        pass("hitboxes: colour and filter on the game's hitboxes");
+        pass("hitboxes: colour and filter on the game's hitboxes" + (gameBoxDrawn ? " (pixels)"
+                : " (the feature's answers; pixels open, the game drew no box in this harness)"));
 
         // 13 reach: an attack on the pig at a known distance shows the distance from the eyes.
-        command(world, "summon minecraft:pig ~ ~ ~2 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        command(world, "execute at @p run summon minecraft:pig ~ ~ ~2 {NoAI:1b,Invulnerable:1b,Silent:1b}");
         waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the reach pig on the client");
         face(ctx, 0f);
         ctx.runOnClient(mc -> mc.player.setXRot(20f));
@@ -2696,38 +2725,40 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         pass("particles: damped to none, back when off");
 
         // 29 block outline: red at full opacity around the block in front.
-        command(world, "setblock ~ ~ ~2 minecraft:stone");
+        command(world, "execute at @p run setblock ~ ~ ~2 minecraft:stone");
         ctx.runOnClient(mc -> mc.player.setXRot(20f));
         ctx.waitTicks(3);
         setEnabled(ctx, core, "block_outline", true);
         setOption(ctx, core, "block_outline", "colour", "red");
         setOption(ctx, core, "block_outline", "opacity", 100);
         ctx.waitTicks(3);
-        int red = countColour(shot(ctx, "hengst-m5-outline-red"), 0xFF0000);
+        int red = countNear(shot(ctx, "hengst-m5-outline-red"), 0xFF0000);
         check(red > 20, "red outline pixels: " + red);
         setOption(ctx, core, "block_outline", "colour", "game");
         setOption(ctx, core, "block_outline", "opacity", 40);
         setEnabled(ctx, core, "block_outline", false);
-        command(world, "setblock ~ ~ ~2 minecraft:air");
+        command(world, "execute at @p run setblock ~ ~ ~2 minecraft:air");
         ctx.runOnClient(mc -> mc.player.setXRot(0f));
         pass("block outline: own colour and opacity");
 
         // 37 TNT countdown: a primed TNT with a long fuse shows a green label.
-        command(world, "summon minecraft:tnt ~ ~ ~4 {fuse:400,NoGravity:1b}");
+        command(world, "execute at @p run summon minecraft:tnt ~ ~ ~4 {fuse:400,NoGravity:1b}");
         ctx.waitTicks(5);
         setEnabled(ctx, core, "tnt_countdown", true);
         ctx.waitTicks(3);
-        int green = countColour(shot(ctx, "hengst-m5-tnt"), 0x55FF55);
+        // The game draws name tag text shaded (measured 75,168,64 for the label's 0x55FF55): count bright green text
+        // pixels above the TNT in the middle of the picture, where grass never reaches these values.
+        int green = labelGreen(shot(ctx, "hengst-m5-tnt"));
         check(green > 10, "green countdown pixels: " + green);
         setEnabled(ctx, core, "tnt_countdown", false);
         ctx.waitTicks(3);
-        int gone = countColour(shot(ctx, "hengst-m5-tnt-off"), 0x55FF55);
+        int gone = labelGreen(shot(ctx, "hengst-m5-tnt-off"));
         check(gone < 3, "no countdown when off: " + gone);
         command(world, "kill @e[type=minecraft:tnt]");
         pass("TNT countdown: label from the synced fuse");
 
         // 31 item physics: a dropped stick looks different lying than bobbing.
-        command(world, "summon minecraft:item ~ ~ ~2 {Item:{id:\"minecraft:stick\",count:1},PickupDelay:32767}");
+        command(world, "execute at @p run summon minecraft:item ~ ~ ~2 {Item:{id:\"minecraft:stick\",count:1},PickupDelay:32767}");
         ctx.runOnClient(mc -> mc.player.setXRot(30f));
         ctx.waitTicks(10);
         BufferedImage bobbing = shot(ctx, "hengst-m5-item-vanilla");
@@ -2900,8 +2931,10 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     /** 40 (1.21.11): screenshots of the glint in hand, in the inventory and on the armour seen from the front. */
     private static BufferedImage[] glintShots(ClientGameTestContext ctx, String name) {
         BufferedImage hand = shot(ctx, "hengst-m7-glint-" + name + "-hand");
+        // In creative the game swaps the survival inventory for the creative one; either shows the hotbar's sword.
         ctx.setScreen(() -> new InventoryScreen(Minecraft.getInstance().player));
-        ctx.waitForScreen(InventoryScreen.class);
+        ctx.waitFor(mc -> ModernPlatform.currentScreen(mc)
+                instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>);
         ctx.waitTicks(3);
         BufferedImage inventory = shot(ctx, "hengst-m7-glint-" + name + "-inventory");
         ctx.setScreen(() -> null);
@@ -3045,6 +3078,41 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     private static void setHitboxes(Minecraft mc, boolean on) {
         mc.debugEntries.setStatus(DebugScreenEntries.ENTITY_HITBOXES,
                 on ? DebugScreenEntryStatus.ALWAYS_ON : DebugScreenEntryStatus.NEVER);
+    }
+
+    /** Green text pixels (G at least 120 and 70 above R and B) in the middle of the picture, above the centre block. */
+    private static int labelGreen(BufferedImage img) {
+        int n = 0;
+        int cx = img.getWidth() / 2;
+        int cy = img.getHeight() / 2;
+        for (int y = Math.max(0, cy - 30); y < Math.min(img.getHeight(), cy + 45); y++) {
+            for (int x = Math.max(0, cx - 100); x < Math.min(img.getWidth(), cx + 100); x++) {
+                int c = img.getRGB(x, y);
+                int r = (c >> 16) & 255;
+                int g = (c >> 8) & 255;
+                int b = c & 255;
+                if (g >= 120 && g - r >= 70 && g - b >= 70) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** Pixels within 48 of this RGB colour in every channel (lines are drawn smoothed, rarely the exact colour). */
+    private static int countNear(BufferedImage img, int rgb) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int c = img.getRGB(x, y);
+                if (Math.abs(((c >> 16) & 255) - ((rgb >> 16) & 255)) <= 48
+                        && Math.abs(((c >> 8) & 255) - ((rgb >> 8) & 255)) <= 48
+                        && Math.abs((c & 255) - (rgb & 255)) <= 48) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** Pixels of exactly this RGB colour. */
@@ -3690,7 +3758,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                     : "key.keyboard.unknown";
             check(found.get(i).endsWith(":" + expected), "key line " + found.get(i) + ", expected " + expected);
         }
-        pass("restart: options.txt keeps the lines of all four bindings " + found);
+        pass("restart: options.txt keeps the lines of all " + HENGST_KEYS.length + " bindings " + found);
     }
 
     /** FPS laid out in the bottom-right quadrant and visible there in the framebuffer, against a fresh F1 baseline. */
@@ -3914,6 +3982,27 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             check(n == c.ids.length, "every box belongs to a drawn module: " + n + " of " + c.ids.length);
             guiWidth = c.w;
             return c;
+        });
+    }
+
+    /**
+     * Binds a mod key to a keyboard key, so the test can hold it through the game's input as a player would: the
+     * adapter reads every mod key once a tick and reports a key that is not down as released.
+     */
+    static KeyMapping bindKey(ClientGameTestContext ctx, String name, int code) {
+        KeyMapping m = ctx.computeOnClient(mc -> mapping(mc, name));
+        ctx.runOnClient(mc -> {
+            m.setKey(keyboardKey(code));
+            KeyMapping.resetMapping();
+        });
+        return m;
+    }
+
+    /** Back to the mapping's default (unbound for every mod key but the settings key). */
+    static void unbindKey(ClientGameTestContext ctx, KeyMapping m) {
+        ctx.runOnClient(mc -> {
+            m.setKey(m.getDefaultKey());
+            KeyMapping.resetMapping();
         });
     }
 
