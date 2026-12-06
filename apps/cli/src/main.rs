@@ -273,7 +273,8 @@ enum BackupCmd {
         /// Instance id (its folder name)
         instance: String,
     },
-    /// Replace an instance with one of its backups. Its current state is deleted.
+    /// Replace an instance with one of its backups. Its current state is deleted. A backup from a
+    /// foreign source contains its mods, and so foreign code: restore only backups you trust.
     Restore {
         /// Instance id (its folder name)
         instance: String,
@@ -282,6 +283,10 @@ enum BackupCmd {
         /// Restore without asking
         #[arg(long)]
         yes: bool,
+        /// Restore a backup of an earlier instance with the same id (one that was deleted and
+        /// made again); `backup list` marks these
+        #[arg(long)]
+        other_instance: bool,
     },
     /// Delete a backup
     Delete {
@@ -1108,8 +1113,13 @@ fn backup_cmd(
             } else {
                 all.iter()
                     .map(|b| {
+                        let earlier = if b.other_instance {
+                            "  (earlier instance)"
+                        } else {
+                            ""
+                        };
                         format!(
-                            "{:<24} {}  {:>9} files  {:>10}",
+                            "{:<24} {}  {:>9} files  {:>10}{earlier}",
                             b.name,
                             utc_text(b.created_at),
                             grouped(b.files as usize),
@@ -1123,12 +1133,26 @@ fn backup_cmd(
             instance,
             name,
             yes,
+            other_instance,
         } => {
+            let earlier = backup::list(paths, &instance)?
+                .iter()
+                .any(|b| b.name == name && b.other_instance);
+            if earlier && !other_instance {
+                anyhow::bail!(
+                    "backup {name} was made of an earlier instance with the id {instance}, not of the current one; to replace the current instance with it, add --other-instance"
+                );
+            }
             if !yes {
+                let warning = if earlier {
+                    " It is a backup of an earlier instance with this id."
+                } else {
+                    ""
+                };
                 eprint!(
                     "{}",
                     printable(&format!(
-                        "Replace instance {instance} with backup {name}? Its current state is deleted. [y/N] "
+                        "Replace instance {instance} with backup {name}?{warning} Its current state is deleted. [y/N] "
                     ))
                 );
                 if !confirmed(input) {
@@ -1139,10 +1163,24 @@ fn backup_cmd(
                 paths,
                 &instance,
                 &name,
+                other_instance,
                 &|old| Ok(std::fs::remove_dir_all(old)?),
                 &CancelFlag::new(),
             )?;
             let mut lines = vec![format!("Restored {instance} from {name}")];
+            for reset in &restored.reset {
+                lines.push(
+                    match reset {
+                        backup::Reset::JavaPath => {
+                            "Not restored: the Java path (the launcher picks Java again)"
+                        }
+                        backup::Reset::Memory => {
+                            "Not restored: a memory setting outside 512 to 65536 MB"
+                        }
+                    }
+                    .into(),
+                );
+            }
             if let Some(kept) = restored.previous_kept {
                 lines.push(format!(
                     "The previous state could not be deleted; it is in {}",
@@ -1920,14 +1958,34 @@ mod tests {
                         instance,
                         name,
                         yes,
+                        other_instance,
                     },
             } => {
                 assert_eq!(instance, "1.21.11");
                 assert_eq!(name, "backup-5.zip");
                 assert!(yes);
+                assert!(!other_instance);
             }
             _ => panic!("not backup restore"),
         }
+        assert!(matches!(
+            Cli::try_parse_from([
+                "hengst",
+                "backup",
+                "restore",
+                "x",
+                "backup-1.zip",
+                "--other-instance",
+            ])
+            .unwrap()
+            .cmd,
+            Cmd::Backup {
+                action: BackupCmd::Restore {
+                    other_instance: true,
+                    ..
+                }
+            }
+        ));
         for ok in [
             &["hengst", "backup", "create", "x"][..],
             &["hengst", "backup", "list", "x"],
@@ -1996,6 +2054,7 @@ mod tests {
                 instance: id.clone(),
                 name: name.clone(),
                 yes: false,
+                other_instance: false,
             },
             "n\n",
         )
@@ -2010,6 +2069,7 @@ mod tests {
                 instance: id.clone(),
                 name: name.clone(),
                 yes: false,
+                other_instance: false,
             },
             "y\n",
         )
@@ -2049,6 +2109,75 @@ mod tests {
             .unwrap(),
             [format!("No backups of {id}.")]
         );
+    }
+
+    #[test]
+    fn backup_restore_names_what_it_reset_and_asks_apart_for_an_earlier_instance() {
+        let (_d, paths, id) = temp_home();
+        let file = paths.instance(&id).join("instance.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        config["java"] = serde_json::json!("C:/java/bin/javaw.exe");
+        std::fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+        let run =
+            |action: BackupCmd, input: &str| backup_cmd(&paths, action, &mut input.as_bytes());
+        run(
+            BackupCmd::Create {
+                instance: id.clone(),
+            },
+            "",
+        )
+        .unwrap();
+        let listed = run(
+            BackupCmd::List {
+                instance: id.clone(),
+            },
+            "",
+        )
+        .unwrap();
+        assert!(!listed[0].contains("earlier instance"), "{listed:?}");
+        let name = listed[0].split_whitespace().next().unwrap().to_string();
+        let restore = |other_instance| BackupCmd::Restore {
+            instance: id.clone(),
+            name: name.clone(),
+            yes: true,
+            other_instance,
+        };
+        let lines = run(restore(false), "").unwrap();
+        assert!(lines.iter().any(|l| l.contains("Java path")), "{lines:?}");
+        assert_eq!(
+            hengst_core::instances::load(&paths, &id)
+                .unwrap()
+                .config
+                .java,
+            None
+        );
+
+        // The instance is deleted and made again under the same id.
+        hengst_core::instances::delete(&paths, &id, &|p| Ok(std::fs::remove_dir_all(p)?)).unwrap();
+        let again = hengst_core::instances::create(
+            &paths,
+            &hengst_core::instances::NewInstance {
+                name: "World".into(),
+                game: "1.21.11".into(),
+                loader: None,
+            },
+            2,
+        )
+        .unwrap();
+        assert_eq!(again.id, id);
+        let listed = run(
+            BackupCmd::List {
+                instance: id.clone(),
+            },
+            "",
+        )
+        .unwrap();
+        assert!(listed[0].contains("earlier instance"), "{listed:?}");
+        let err = run(restore(false), "").unwrap_err().to_string();
+        assert!(err.contains("--other-instance"), "{err}");
+        let done = run(restore(true), "").unwrap();
+        assert_eq!(done[0], format!("Restored {id} from {name}"));
     }
 
     #[test]

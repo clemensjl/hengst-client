@@ -155,6 +155,10 @@ pub enum Error {
     BackupTooLarge,
     #[error("there is no backup named {name} for this instance")]
     BackupNotFound { name: String },
+    #[error("backup {name} was made of an earlier instance with this id, not of the current one; restoring it needs its own confirmation")]
+    BackupOtherInstance { name: String },
+    #[error("not enough free disk space: {needed_mb} MiB needed, {free_mb} MiB free")]
+    NotEnoughSpace { needed_mb: u64, free_mb: u64 },
     /// The text is fixed and never quotes the foreign files' content.
     #[error("cannot import: {0}")]
     ImportInvalid(String),

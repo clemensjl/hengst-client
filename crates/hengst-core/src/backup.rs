@@ -9,18 +9,30 @@
 //! - The archive check (`check_archive`) runs on the zip directory before anything is unpacked:
 //!   at most `Limits::entries` entries, each file at most `Limits::entry` bytes and all together
 //!   at most `Limits::total` bytes uncompressed, and an entry of `ratio_from` bytes or more at most
-//!   `ratio` times its compressed size (zip bombs). Link entries are refused. Every name passes
-//!   `check_rel` (`paths::join_relative`: no `..`, no root or leading `/`, no drive letter, no `:`
-//!   and so no alternate data stream, no backslash and so no UNC path, no empty or `.` component, no
-//!   reserved device name, no trailing dot or space; and no character Windows refuses in names).
-//!   Two names NTFS takes for one (any case) are refused. The manifest must match the content
-//!   (file count and bytes) and `instance.json` must be there and not from a newer format.
-//! - Restoring unpacks into a fresh folder `<root>/tmp/restore-<id>-<pid>-<n>` (same volume as
-//!   `instances/`, made with `create_dir`, so never an existing folder), counting the bytes actually
-//!   read against the declared sizes and the limits; then, with the run lock checked again, the
-//!   instance folder is renamed away and the new one renamed into its place (back on failure). The
-//!   old folder goes to the `trash` callback. Any error before the swap removes the temp folder and
-//!   leaves the instance untouched. Only the instance the backup names is replaced.
+//!   `ratio` times its compressed size (zip bombs); an archive that unpacks to `ratio_from` bytes
+//!   or more at most `total_ratio` times the archive's size (bombs of many small entries); no two
+//!   entries may share bytes of the file (overlapping entries). Link entries are refused. Every
+//!   name passes `check_rel` (`paths::portable_rel`: no `..`, no root or leading `/`, no drive
+//!   letter, no `:` and so no alternate data stream, no backslash and so no UNC path, no empty or
+//!   `.` component, no reserved device name, no trailing dot or space, no character Windows refuses
+//!   in names, at most `MAX_REL_DEPTH` levels and `MAX_REL_CHARS` characters). Two names NTFS
+//!   takes for one (any case) are refused. The manifest must match the content (file count, bytes,
+//!   and the mark of the instance) and `instance.json` must be there and not from a newer format.
+//! - A backup carries the `createdAt` of the instance it was made of (manifest, or the archive's
+//!   `instance.json` for older backups). One of an earlier instance with the same id (deleted and
+//!   made again) is marked in `list` and restored only with `other_instance` set.
+//! - Restoring first checks that the drive keeps `Limits::reserve` bytes free after unpacking the
+//!   declared bytes, then unpacks into a fresh folder `<root>/tmp/restore-<id>-<pid>-<n>` (same
+//!   volume as `instances/`, made with `create_dir`, so never an existing folder), folders one level
+//!   at a time and each checked to be no link (`paths::make_dirs_below`), counting the bytes
+//!   actually read against the declared sizes and the limits. The restored `instance.json` loses
+//!   its Java path (and a memory setting out of range): `Restored::reset` names them. Then, with
+//!   the run lock checked again, the instance folder is renamed away and the new one renamed into
+//!   its place (back on failure); a journal in `tmp/` names the moved-away folder while the instance
+//!   is missing, and `recover` (run by every backup command and by `instances::list`) puts it back
+//!   when the process ended between the two renames. The old folder goes to the `trash` callback.
+//!   Any error before the swap removes the temp folder and leaves the instance untouched. Only the
+//!   instance the backup names is replaced.
 //! - Creating never follows links: entries are read with `symlink_metadata`, links and reparse
 //!   points are skipped and reported, and each file is opened without following a reparse point
 //!   and checked again on the open handle. The finished archive passes `check_archive` before it is
@@ -29,9 +41,13 @@
 
 use crate::content::install::refuse_running;
 use crate::instances::{
-    check_id, instance_dir, is_link, lock_existing, open_plain, INSTANCE_FILE, INSTANCE_FORMAT,
+    check_id, instance_dir, is_link, lock_existing, open_plain, try_lock_instance, INSTANCE_FILE,
+    INSTANCE_FORMAT,
 };
-use crate::paths::{join_relative, portable_rel, replace_file, unique_temp, Paths};
+use crate::paths::{
+    join_relative, make_dirs_below, portable_rel, replace_file, unique_temp, write_atomic_sync,
+    Paths, Replace,
+};
 use crate::process::CancelFlag;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -61,6 +77,11 @@ pub(crate) struct Limits {
     pub ratio: u64,
     /// ... for entries of at least this many bytes.
     pub ratio_from: u64,
+    /// Largest allowed ratio of all uncompressed bytes to the archive's size, for archives that
+    /// unpack to at least `ratio_from` bytes (many small entries of a bomb).
+    pub total_ratio: u64,
+    /// Free space a restore leaves on the drive of the data folder, beyond what it unpacks.
+    pub reserve: u64,
 }
 
 pub(crate) const LIMITS: Limits = Limits {
@@ -69,6 +90,8 @@ pub(crate) const LIMITS: Limits = Limits {
     total: 64 * 1024 * 1024 * 1024,
     ratio: 1000,
     ratio_from: 1024 * 1024,
+    total_ratio: 250,
+    reserve: 1024 * 1024 * 1024,
 };
 
 /// A backup as `list` shows it.
@@ -84,6 +107,18 @@ pub struct BackupInfo {
     pub bytes: u64,
     /// The size of the archive.
     pub size: u64,
+    /// Made of an earlier instance with the same id (deleted and made again since), or of one
+    /// that cannot be told: restoring it needs its own confirmation.
+    pub other_instance: bool,
+}
+
+/// Settings of a restored `instance.json` that are not taken from the backup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reset {
+    /// The Java path (a program the launcher would start): back to the automatic choice.
+    JavaPath,
+    /// A memory setting outside 512 to 65536 MiB (a start argument): back to the default.
+    Memory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +133,17 @@ pub struct Created {
 pub struct Restored {
     /// Where the previous state of the instance stayed, when `trash` failed or left it.
     pub previous_kept: Option<PathBuf>,
+    /// Settings of the backup's `instance.json` that were not restored.
+    pub reset: Vec<Reset>,
+}
+
+/// Points in a restore where tests step in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Everything is unpacked; the swap comes next.
+    Unpacked,
+    /// The instance folder was moved away, the restored one is not in place yet.
+    Swapping,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,7 +154,15 @@ struct Manifest {
     created_at: u64,
     files: u64,
     bytes: u64,
+    /// `createdAt` of the instance the backup was made of: tells a backup of an earlier instance
+    /// with the same id. Missing in backups made before it was written; then the archive's own
+    /// `instance.json` tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance_created_at: Option<u64>,
 }
+
+const MIB: u64 = 1024 * 1024;
+const MEMORY_MB: std::ops::RangeInclusive<u64> = 512..=65536;
 
 fn invalid(why: &str) -> Error {
     Error::BackupInvalid(why.to_string())
@@ -229,6 +283,37 @@ fn own(paths: &Paths, id: &str, name: &str) -> Result<(PathBuf, zip::ZipArchive<
     Ok((path, zip, manifest))
 }
 
+/// At most `MAX_INSTANCE_FILE_BYTES` of `reader`; `None` when there is more or it fails.
+fn read_instance_file(reader: impl Read) -> Option<Vec<u8>> {
+    let mut raw = Vec::new();
+    reader
+        .take(MAX_INSTANCE_FILE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    (raw.len() as u64 <= MAX_INSTANCE_FILE_BYTES).then_some(raw)
+}
+
+/// `createdAt` of an `instance.json`.
+fn created_at(raw: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<serde_json::Value>(raw)
+        .ok()?
+        .get("createdAt")?
+        .as_u64()
+}
+
+/// `createdAt` of the instance in the folder `dir`, the mark of which instance it is.
+fn created_at_of(dir: &Path) -> Option<u64> {
+    created_at(&read_instance_file(
+        open_plain(&dir.join(INSTANCE_FILE)).ok()?,
+    )?)
+}
+
+/// Whether a backup with mark `origin` is of another instance than the one whose mark is `here`
+/// (an unknown mark on either side counts as another).
+fn is_other(origin: Option<u64>, here: Option<u64>) -> bool {
+    origin.is_none() || origin != here
+}
+
 /// A relative path from a backup or for one: stays inside the folder it is joined to, and is a
 /// name Windows can create as written.
 fn check_rel(rel: &str) -> Result<()> {
@@ -247,9 +332,24 @@ struct Item {
     size: u64,
 }
 
+/// What `check_archive` found.
+struct Checked {
+    /// The entries to unpack, in archive order.
+    items: Vec<Item>,
+    /// Their uncompressed bytes, as declared.
+    bytes: u64,
+    /// `createdAt` of the archive's `instance.json`.
+    origin: Option<u64>,
+}
+
 /// Every check of an archive that needs no unpacking, plus `instance.json` (read with a limit).
-/// Returns the entries to unpack, in archive order.
-fn check_archive(zip: &mut zip::ZipArchive<File>, id: &str, limits: Limits) -> Result<Vec<Item>> {
+/// `archive_size` is the size of the zip file.
+fn check_archive(
+    zip: &mut zip::ZipArchive<File>,
+    id: &str,
+    limits: Limits,
+    archive_size: u64,
+) -> Result<Checked> {
     if zip.len() > limits.entries.saturating_add(1) {
         return Err(Error::BackupTooLarge);
     }
@@ -257,11 +357,20 @@ fn check_archive(zip: &mut zip::ZipArchive<File>, id: &str, limits: Limits) -> R
     let mut items = Vec::new();
     let (mut files, mut bytes) = (0u64, 0u64);
     let mut instance_file = None;
+    // Where each entry lies in the file: two entries sharing data unpack it twice (a bomb).
+    let mut spans = Vec::with_capacity(zip.len());
     for index in 0..zip.len() {
-        // Raw: only the directory data is read, nothing is decompressed.
+        // Raw: only the directory data and the local header are read, nothing is decompressed.
         let entry = zip
             .by_index_raw(index)
             .map_err(|_| invalid("the backup is damaged"))?;
+        let data_start = entry
+            .data_start()
+            .ok_or_else(|| invalid("the backup is damaged"))?;
+        spans.push((
+            entry.header_start(),
+            data_start.saturating_add(entry.compressed_size()),
+        ));
         if entry.is_symlink() {
             return Err(invalid("the backup contains a link"));
         }
@@ -315,6 +424,13 @@ fn check_archive(zip: &mut zip::ZipArchive<File>, id: &str, limits: Limits) -> R
             return Err(Error::BackupTooLarge);
         }
     }
+    spans.sort_unstable();
+    if spans.windows(2).any(|w| w[1].0 < w[0].1) {
+        return Err(invalid("the backup has overlapping entries"));
+    }
+    if bytes >= limits.ratio_from && bytes > archive_size.saturating_mul(limits.total_ratio) {
+        return Err(Error::BackupTooLarge);
+    }
     let manifest = read_manifest(zip)?;
     if manifest.instance != id {
         return Err(invalid("the backup belongs to another instance"));
@@ -325,22 +441,96 @@ fn check_archive(zip: &mut zip::ZipArchive<File>, id: &str, limits: Limits) -> R
     let bad_config =
         || invalid("the backup's instance.json is missing, damaged or from a newer Hengst Client");
     let index = instance_file.ok_or_else(bad_config)?;
-    let mut raw = Vec::new();
-    zip.by_index(index)
-        .map_err(|_| bad_config())?
-        .take(MAX_INSTANCE_FILE_BYTES + 1)
-        .read_to_end(&mut raw)
-        .map_err(|_| bad_config())?;
-    if raw.len() as u64 > MAX_INSTANCE_FILE_BYTES {
-        return Err(bad_config());
-    }
+    let raw = read_instance_file(zip.by_index(index).map_err(|_| bad_config())?)
+        .ok_or_else(bad_config)?;
     let format = serde_json::from_slice::<serde_json::Value>(&raw)
         .ok()
         .and_then(|v| v.get("format").and_then(serde_json::Value::as_u64));
     if !matches!(format, Some(f) if f == u64::from(INSTANCE_FORMAT)) {
         return Err(bad_config());
     }
-    Ok(items)
+    let origin = created_at(&raw);
+    if manifest
+        .instance_created_at
+        .is_some_and(|mark| Some(mark) != origin)
+    {
+        return Err(invalid("the backup's manifest does not match its content"));
+    }
+    Ok(Checked {
+        items,
+        bytes,
+        origin,
+    })
+}
+
+/// Bytes free for this user on the drive of `dir`; `None` when it cannot be told.
+#[cfg(windows)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call; `free` is a valid
+    // u64 to write to; the other two outputs are optional and passed as null.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+fn free_bytes(_: &Path) -> Option<u64> {
+    None
+}
+
+/// Refuses to unpack `bytes` into `dir` unless the drive keeps `reserve` bytes free after it.
+fn check_free_space(dir: &Path, bytes: u64, reserve: u64) -> Result<()> {
+    let needed = bytes.saturating_add(reserve);
+    match free_bytes(dir) {
+        Some(free) if free < needed => Err(Error::NotEnoughSpace {
+            needed_mb: needed.div_ceil(MIB),
+            free_mb: free / MIB,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Takes out of the restored `instance.json` at `path` what would start a program or become a
+/// start argument unchecked: the Java path always, a memory setting outside `MEMORY_MB`.
+/// Everything else stays as the backup has it.
+fn reset_instance_file(path: &Path) -> Result<Vec<Reset>> {
+    use serde_json::Value;
+    let bad =
+        || invalid("the backup's instance.json is missing, damaged or from a newer Hengst Client");
+    let raw = read_instance_file(open_plain(path)?).ok_or_else(bad)?;
+    let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&raw) else {
+        return Err(bad());
+    };
+    let mut reset = Vec::new();
+    if map.get("java").is_some_and(|v| !v.is_null()) {
+        map.remove("java");
+        reset.push(Reset::JavaPath);
+    }
+    if map
+        .get("memoryMb")
+        .is_some_and(|v| !v.is_null() && !v.as_u64().is_some_and(|m| MEMORY_MB.contains(&m)))
+    {
+        map.remove("memoryMb");
+        reset.push(Reset::Memory);
+    }
+    if !reset.is_empty() {
+        write_atomic_sync(
+            path,
+            &serde_json::to_vec_pretty(&Value::Object(map))?,
+            Replace::Always,
+        )?;
+    }
+    Ok(reset)
 }
 
 /// A temp folder of this process under `<root>/tmp`, removed when dropped unless `keep` was called.
@@ -388,20 +578,28 @@ fn extract(
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let target = join_relative(dest, &item.rel)?;
+        // Folders one level at a time, each checked to be a plain folder (no junction below the
+        // fresh root), then the file with create-new semantics.
         if item.dir {
-            std::fs::create_dir_all(&target)?;
+            make_dirs_below(dest, &item.rel)?;
             continue;
         }
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+        if let Some((parent, _)) = item.rel.rsplit_once('/') {
+            make_dirs_below(dest, parent)?;
         }
+        let target = join_relative(dest, &item.rel)?;
         let mut entry = zip
             .by_index(item.index)
             .map_err(|_| invalid("the backup is damaged"))?;
         let mut out = File::create_new(&target)?;
-        // Read errors include a failed CRC check of the entry.
-        let copied = std::io::copy(&mut (&mut entry).take(item.size + 1), &mut out)?;
+        // Read errors include a failed CRC check of the entry and data longer than declared.
+        let copied =
+            std::io::copy(&mut (&mut entry).take(item.size + 1), &mut out).map_err(|e| match e
+                .kind()
+            {
+                std::io::ErrorKind::InvalidData => invalid("the backup is damaged"),
+                _ => e.into(),
+            })?;
         if copied != item.size {
             return Err(invalid("the backup is damaged"));
         }
@@ -505,6 +703,7 @@ fn write_zip(
     tmp: &Path,
     sources: &[Source],
     id: &str,
+    origin: Option<u64>,
     now: u64,
     limits: Limits,
     cancel: &CancelFlag,
@@ -545,6 +744,7 @@ fn write_zip(
         created_at: now,
         files,
         bytes,
+        instance_created_at: origin,
     };
     zip.start_file(MANIFEST, SimpleFileOptions::default())?;
     zip.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
@@ -565,9 +765,11 @@ pub(crate) fn create_with(
     cancel: &CancelFlag,
     limits: Limits,
 ) -> Result<Created> {
+    let _ = recover(paths, id);
     let _lock = lock_existing(paths, id)?;
     refuse_running(paths, id)?;
     let src = instance_dir(paths, id)?;
+    let origin = created_at_of(&src);
     let (sources, skipped) = collect(&src, limits, cancel)?;
     let dir = backup_dir(paths, id, true)?.ok_or_else(|| invalid("no backup folder"))?;
     let missing = |p: &Path| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
@@ -580,11 +782,12 @@ pub(crate) fn create_with(
         .ok_or_else(|| invalid("too many backups in the same second"))?;
     let target = dir.join(&name);
     let tmp = unique_temp(&target);
-    let written = write_zip(&tmp, &sources, id, now, limits, cancel).and_then(|counts| {
+    let written = write_zip(&tmp, &sources, id, origin, now, limits, cancel).and_then(|counts| {
         // The same check a restore runs: what is stored can be restored.
+        let size = std::fs::metadata(&tmp)?.len();
         let mut zip = zip::ZipArchive::new(File::open(&tmp)?)
             .map_err(|_| invalid("the backup just written cannot be read"))?;
-        check_archive(&mut zip, id, limits)?;
+        check_archive(&mut zip, id, limits, size)?;
         drop(zip);
         if !missing(&target) {
             return Err(Error::Io(std::io::Error::from(
@@ -609,6 +812,7 @@ pub(crate) fn create_with(
             files,
             bytes,
             size,
+            other_instance: is_other(origin, created_at_of(&src)),
         },
         skipped,
     })
@@ -620,6 +824,8 @@ pub fn list(paths: &Paths, id: &str) -> Result<Vec<BackupInfo>> {
     let Some(dir) = backup_dir(paths, id, false)? else {
         return Ok(Vec::new());
     };
+    let _ = recover(paths, id);
+    let here = instance_dir(paths, id).ok().and_then(|d| created_at_of(&d));
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir)?.flatten() {
         let Ok(name) = entry.file_name().into_string() else {
@@ -628,18 +834,30 @@ pub fn list(paths: &Paths, id: &str) -> Result<Vec<BackupInfo>> {
         if !is_backup_name(&name) {
             continue;
         }
-        let Ok((path, _, manifest)) = own(paths, id, &name) else {
+        let Ok((path, mut zip, manifest)) = own(paths, id, &name) else {
             continue;
         };
         let Ok(meta) = std::fs::metadata(&path) else {
             continue;
         };
+        let inner = zip
+            .by_name(INSTANCE_FILE)
+            .ok()
+            .and_then(read_instance_file)
+            .and_then(|raw| created_at(&raw));
+        // A mark that does not fit the archive's own instance.json tells nothing.
+        let origin = match manifest.instance_created_at {
+            Some(mark) if Some(mark) != inner => None,
+            mark => mark.or(inner),
+        };
+        let other_instance = is_other(origin, here);
         out.push(BackupInfo {
             name,
             created_at: manifest.created_at,
             files: manifest.files,
             bytes: manifest.bytes,
             size: meta.len(),
+            other_instance,
         });
     }
     out.sort_by_key(|b| std::cmp::Reverse(order_key(&b.name, b.created_at)));
@@ -653,46 +871,96 @@ pub fn restore(
     paths: &Paths,
     id: &str,
     name: &str,
+    other_instance: bool,
     trash: &dyn Fn(&Path) -> Result<()>,
     cancel: &CancelFlag,
 ) -> Result<Restored> {
-    restore_with(paths, id, name, trash, cancel, LIMITS)
+    restore_with(paths, id, name, other_instance, trash, cancel, LIMITS)
 }
 
 pub(crate) fn restore_with(
     paths: &Paths,
     id: &str,
     name: &str,
+    other_instance: bool,
     trash: &dyn Fn(&Path) -> Result<()>,
     cancel: &CancelFlag,
     limits: Limits,
 ) -> Result<Restored> {
+    restore_seam(
+        paths,
+        id,
+        name,
+        other_instance,
+        trash,
+        cancel,
+        limits,
+        &|_| {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn restore_seam(
+    paths: &Paths,
+    id: &str,
+    name: &str,
+    other_instance: bool,
+    trash: &dyn Fn(&Path) -> Result<()>,
+    cancel: &CancelFlag,
+    limits: Limits,
+    seam: &dyn Fn(Step),
+) -> Result<Restored> {
+    let _ = recover(paths, id);
     let _lock = lock_existing(paths, id)?;
     refuse_running(paths, id)?;
     let current = instance_dir(paths, id)?;
-    let (_, mut zip, _) = own(paths, id, name)?;
-    let items = check_archive(&mut zip, id, limits)?;
+    let (path, mut zip, _) = own(paths, id, name)?;
+    let checked = check_archive(&mut zip, id, limits, std::fs::metadata(&path)?.len())?;
+    if !other_instance && is_other(checked.origin, created_at_of(&current)) {
+        return Err(Error::BackupOtherInstance {
+            name: name.to_string(),
+        });
+    }
+    std::fs::create_dir_all(paths.tmp())?;
+    check_free_space(&paths.tmp(), checked.bytes, limits.reserve)?;
     let staging = TempDir::new(paths, "restore", id)?;
-    extract(&mut zip, &items, staging.path(), limits, cancel)?;
+    extract(&mut zip, &checked.items, staging.path(), limits, cancel)?;
     drop(zip);
+    let reset = reset_instance_file(&staging.path().join(INSTANCE_FILE))?;
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
+    seam(Step::Unpacked);
     refuse_running(paths, id)?;
 
     // The swap: the current folder out, the restored one in, the current one back on failure.
+    // A journal names the moved-away folder while the instance is missing, so that `recover`
+    // can put it back if the process ends between the two renames.
     let previous = TempDir::new(paths, "restore-old", id)?.keep();
     std::fs::remove_dir(&previous)?;
-    replace_file(&current, &previous)?;
+    let journal = journal_path(paths, id);
+    let previous_name = previous
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    write_atomic_sync(&journal, previous_name.as_bytes(), Replace::Always)?;
+    if let Err(e) = replace_file(&current, &previous) {
+        let _ = std::fs::remove_file(&journal);
+        return Err(e.into());
+    }
+    seam(Step::Swapping);
     if let Err(e) = replace_file(staging.path(), &current) {
         if replace_file(&previous, &current).is_err() {
+            // The journal stays: the next access tries to put it back again.
             return Err(Error::Io(std::io::Error::other(format!(
                 "restoring instance {id} failed and its previous state could not be put back; it is in {}",
                 previous.display()
             ))));
         }
+        let _ = std::fs::remove_file(&journal);
         return Err(e.into());
     }
+    let _ = std::fs::remove_file(&journal);
     staging.keep();
     let kept = match trash(&std::path::absolute(&previous)?) {
         Ok(()) if std::fs::symlink_metadata(&previous).is_err() => None,
@@ -700,7 +968,93 @@ pub(crate) fn restore_with(
     };
     Ok(Restored {
         previous_kept: kept,
+        reset,
     })
+}
+
+const JOURNAL_PREFIX: &str = "restore-swap-";
+const JOURNAL_SUFFIX: &str = ".json";
+
+fn journal_path(paths: &Paths, id: &str) -> PathBuf {
+    paths
+        .tmp()
+        .join(format!("{JOURNAL_PREFIX}{id}{JOURNAL_SUFFIX}"))
+}
+
+/// `restore-old-<id>-<digits>-<digits>`: a folder name `restore` makes for instance `id`.
+fn is_previous_name(name: &str, id: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(&format!("restore-old-{id}-"))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(pid, n)| digits(pid) && digits(n))
+}
+
+/// Puts back the previous state of instance `id` when a restore stopped between its two renames
+/// (the process ended there): only when the journal of that restore is there, the instance folder
+/// is missing and the folder the journal names is a plain folder with an `instance.json`. A
+/// journal of a finished swap is removed. Does nothing while another process holds the instance
+/// lock (a restore that is still running). Returns whether it put something back.
+pub fn recover(paths: &Paths, id: &str) -> Result<bool> {
+    check_id(id)?;
+    let journal = journal_path(paths, id);
+    let raw = match open_plain(&journal) {
+        Ok(file) => {
+            let mut raw = Vec::new();
+            file.take(256).read_to_end(&mut raw)?;
+            raw
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let Some(_lock) = try_lock_instance(paths, id)? else {
+        return Ok(false);
+    };
+    let current = paths.instance(id);
+    match std::fs::symlink_metadata(&current) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+        Ok(_) => {
+            // The swap finished (or was undone): nothing to put back.
+            std::fs::remove_file(&journal)?;
+            return Ok(false);
+        }
+    }
+    let Some(name) = String::from_utf8(raw)
+        .ok()
+        .filter(|n| is_previous_name(n, id))
+    else {
+        return Ok(false);
+    };
+    let previous = paths.tmp().join(name);
+    let plain = |p: &Path, dir: bool| {
+        std::fs::symlink_metadata(p)
+            .is_ok_and(|m| !is_link(&m) && if dir { m.is_dir() } else { m.is_file() })
+    };
+    if !plain(&previous, true) || !plain(&previous.join(INSTANCE_FILE), false) {
+        return Ok(false);
+    }
+    replace_file(&previous, &current)?;
+    std::fs::remove_file(&journal)?;
+    Ok(true)
+}
+
+/// `recover` for every instance with a journal in `<root>/tmp`; best effort.
+pub(crate) fn recover_all(paths: &Paths) {
+    let Ok(entries) = std::fs::read_dir(paths.tmp()) else {
+        return;
+    };
+    let ids: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|n| {
+            n.strip_prefix(JOURNAL_PREFIX)?
+                .strip_suffix(JOURNAL_SUFFIX)
+                .map(str::to_string)
+        })
+        .collect();
+    for id in ids {
+        let _ = recover(paths, &id);
+    }
 }
 
 /// Deletes the own backup `name` of instance `id` (that one file, nothing else).

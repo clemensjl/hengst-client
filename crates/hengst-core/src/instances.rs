@@ -457,6 +457,8 @@ pub struct Listing {
 /// Every folder in `instances/` that holds an `instance.json`: ready, too new or unreadable.
 /// Sorted by `last_played` (newest first, never played last), then by name without regard to case.
 pub fn list(paths: &Paths) -> Result<Listing> {
+    // An instance whose restore was cut off between its two renames comes back first.
+    crate::backup::recover_all(paths);
     let (ids, mut incomplete) = folder_ids(paths)?;
     let mut items = Vec::new();
     for id in ids {
@@ -512,6 +514,20 @@ fn lock_instance(paths: &Paths, id: &str, timing: LockTiming) -> Result<std::fs:
     check_id(id)?;
     let path = paths.tmp().join(format!("instance-{id}.lock"));
     lock_file(&path, &format!("instance {id}"), timing, &|_| {})
+}
+
+/// The lock of instance `id` without waiting (the folder need not exist): `None` while someone
+/// else holds it.
+pub(crate) fn try_lock_instance(paths: &Paths, id: &str) -> Result<Option<std::fs::File>> {
+    let now = LockTiming {
+        notice_after: Duration::ZERO,
+        limit: Duration::ZERO,
+    };
+    match lock_instance(paths, id, now) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(Error::LockTimeout { .. }) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The lock of an instance that exists: checked before, so an id that names nothing never leaves a

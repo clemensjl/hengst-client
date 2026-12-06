@@ -124,12 +124,42 @@ pub(crate) fn join_relative(base: &Path, rel: &str) -> Result<PathBuf> {
 }
 
 /// A relative, `/`-separated path that `join_relative` accepts and that Windows creates exactly as
-/// written: additionally no control characters and none of `< > " | ? *`.
+/// written: additionally no control characters and none of `< > " | ? *`, at most
+/// `MAX_REL_DEPTH` levels and `MAX_REL_CHARS` characters.
 pub(crate) fn portable_rel(rel: &str) -> bool {
-    join_relative(Path::new("."), rel).is_ok()
+    rel.chars().count() <= MAX_REL_CHARS
+        && rel.split('/').count() <= MAX_REL_DEPTH
+        && join_relative(Path::new("."), rel).is_ok()
         && !rel
             .chars()
             .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+}
+
+/// Most levels of a path `portable_rel` accepts (backups and imports; far more than a game
+/// folder needs, few enough that no recursive folder walk runs out of stack).
+pub(crate) const MAX_REL_DEPTH: usize = 64;
+/// Most characters of such a path.
+pub(crate) const MAX_REL_CHARS: usize = 1024;
+
+/// Makes the folders of `rel` (a path `join_relative` accepts) below `root`, one level at a time
+/// and without recursion, and refuses when any of them is not a plain folder: a file, or a link or
+/// junction put there in the meantime. Returns the joined path.
+pub(crate) fn make_dirs_below(root: &Path, rel: &str) -> Result<PathBuf> {
+    let target = join_relative(root, rel)?;
+    let mut current = root.to_path_buf();
+    for part in rel.split('/') {
+        current.push(part);
+        match std::fs::create_dir(&current) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        let meta = std::fs::symlink_metadata(&current)?;
+        if !meta.is_dir() || crate::instances::is_link(&meta) {
+            return Err(Error::UnsafePath(rel.to_string()));
+        }
+    }
+    Ok(target)
 }
 
 /// A temp file name next to `dest`, unique to this process and call, so it cannot collide with
@@ -691,6 +721,55 @@ mod tests {
             [std::ffi::OsString::from("f.json")],
             "no temp file is left"
         );
+    }
+
+    #[test]
+    fn portable_rel_limits_depth_and_length() {
+        let deep = vec!["d"; MAX_REL_DEPTH].join("/");
+        assert!(portable_rel(&deep), "{MAX_REL_DEPTH} levels are fine");
+        assert!(!portable_rel(&format!("{deep}/x")), "one more is refused");
+        let long = format!("a/{}", "b".repeat(MAX_REL_CHARS - 2));
+        assert!(portable_rel(&long));
+        assert!(!portable_rel(&format!("{long}c")));
+        assert!(!portable_rel(&vec!["d"; 5000].join("/")));
+    }
+
+    #[test]
+    fn make_dirs_below_makes_plain_folders_one_by_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = make_dirs_below(dir.path(), "a/b/c").unwrap();
+        assert_eq!(made, dir.path().join("a").join("b").join("c"));
+        assert!(made.is_dir());
+        // Again: the folders are there already, which is fine.
+        make_dirs_below(dir.path(), "a/b").unwrap();
+        std::fs::write(dir.path().join("f"), b"x").unwrap();
+        assert!(
+            make_dirs_below(dir.path(), "f/g").is_err(),
+            "a file is no folder"
+        );
+        assert!(make_dirs_below(dir.path(), "../x").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn make_dirs_below_refuses_a_junction_on_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let out = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(root.join("a"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(matches!(
+            make_dirs_below(&root, "a/b"),
+            Err(Error::UnsafePath(_))
+        ));
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     }
 
     #[test]

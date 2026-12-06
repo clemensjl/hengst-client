@@ -152,11 +152,13 @@ fn create_then_list_then_restore_round_trip() {
         &paths,
         &inst.id,
         &created.info.name,
+        false,
         &recording_trash(&log),
         &no_cancel(),
     )
     .unwrap();
     assert_eq!(restored.previous_kept, None);
+    assert!(restored.reset.is_empty());
     assert_eq!(
         std::fs::read(inst.dir.join("options.txt")).unwrap(),
         b"fov:70"
@@ -317,7 +319,15 @@ fn a_linked_backup_folder_is_refused_and_never_written_through() {
 
 fn restore_refused(paths: &Paths, inst: &Instance, name: &str) -> Error {
     let log = RefCell::new(Vec::new());
-    let err = restore(paths, &inst.id, name, &recording_trash(&log), &no_cancel()).unwrap_err();
+    let err = restore(
+        paths,
+        &inst.id,
+        name,
+        false,
+        &recording_trash(&log),
+        &no_cancel(),
+    )
+    .unwrap_err();
     assert!(log.borrow().is_empty(), "nothing may go to the trash");
     assert_untouched(inst);
     assert!(
@@ -407,6 +417,7 @@ fn restore_refuses_archives_over_the_limits() {
             &paths,
             &inst.id,
             name,
+            false,
             &recording_trash(&log),
             &no_cancel(),
             limits,
@@ -580,6 +591,7 @@ fn a_restore_whose_trash_fails_keeps_the_previous_state_and_says_where() {
         &paths,
         &inst.id,
         &created.info.name,
+        false,
         &|_| Err(Error::Io(std::io::Error::other("bin full"))),
         &no_cancel(),
     )
@@ -660,7 +672,433 @@ fn list_of_an_instance_without_backups_is_empty() {
     assert!(list(&paths, &inst.id).unwrap().is_empty());
 }
 
+// Disk filling, bombs and odd archives
+
+#[test]
+fn restore_refuses_many_small_highly_compressed_entries() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    // Each entry stays below the per-entry ratio check (1 MiB); together they would fill a drive.
+    let zeros = vec![0u8; 128 * 1024];
+    let names: Vec<String> = (0..200).map(|i| format!("fill/{i}.bin")).collect();
+    let extra: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|n| (n.as_str(), zeros.as_slice()))
+        .collect();
+    valid_with(&paths, &inst.id, "backup-1.zip", &extra);
+    let err = restore_refused(&paths, &inst, "backup-1.zip");
+    assert!(matches!(err, Error::BackupTooLarge), "{err:?}");
+}
+
+#[test]
+fn restore_refuses_when_the_drive_has_not_enough_free_space() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let created = create(&paths, &inst.id, 1, &no_cancel()).unwrap();
+    let log = RefCell::new(Vec::new());
+    let err = restore_with(
+        &paths,
+        &inst.id,
+        &created.info.name,
+        false,
+        &recording_trash(&log),
+        &no_cancel(),
+        Limits {
+            reserve: u64::MAX / 4,
+            ..LIMITS
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::NotEnoughSpace { .. }), "{err:?}");
+    assert!(log.borrow().is_empty());
+    assert_untouched(&inst);
+    assert!(restore_folders_left(&paths).is_empty());
+}
+
+#[test]
+fn restore_refuses_very_deep_and_very_long_paths() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let deep = format!("{}/x.txt", vec!["d"; 5000].join("/"));
+    let long = format!("a/{}.txt", "b".repeat(2000));
+    for (i, bad) in [deep, long].iter().enumerate() {
+        let name = format!("backup-{}.zip", i + 1);
+        valid_with(&paths, &inst.id, &name, &[(bad.as_str(), b"x")]);
+        let err = restore_refused(&paths, &inst, &name);
+        assert!(matches!(err, Error::BackupInvalid(_)), "{i}: {err:?}");
+    }
+}
+
+#[test]
+fn create_skips_paths_that_are_too_deep() {
+    let (_d, paths) = home();
+    let inst = make(&paths);
+    let deep = vec!["d"; crate::paths::MAX_REL_DEPTH].join("/");
+    put(&inst.dir, &format!("{deep}/x.txt"), b"x");
+    let created = create(&paths, &inst.id, 1, &no_cancel()).unwrap();
+    assert!(
+        created.skipped.iter().any(|s| s.ends_with("/x.txt")),
+        "{:?}",
+        created.skipped
+    );
+}
+
+/// The offset of the central directory header of entry `name`.
+fn central_header(bytes: &[u8], name: &str) -> usize {
+    (0..bytes.len().saturating_sub(46))
+        .find(|&i| {
+            bytes[i..i + 4] == *b"PK\x01\x02" && {
+                let n = u16::from_le_bytes([bytes[i + 28], bytes[i + 29]]) as usize;
+                bytes.get(i + 46..i + 46 + n) == Some(name.as_bytes())
+            }
+        })
+        .unwrap_or_else(|| panic!("no central header for {name}"))
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+fn patch_u32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[test]
+fn restore_refuses_sizes_the_directory_declares_wrongly() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    // The central directory says 4 or 40 bytes, the local header and the data say 10.
+    for (i, declared) in [4u32, 40].into_iter().enumerate() {
+        let name = format!("backup-{}.zip", i + 1);
+        let path = crafted(
+            &paths,
+            &inst.id,
+            &name,
+            &[
+                E::File("instance.json", INSTANCE_JSON),
+                E::File("data.bin", b"0123456789"),
+                E::Manifest(manifest(
+                    &inst.id,
+                    2,
+                    INSTANCE_JSON.len() as u64 + u64::from(declared),
+                )),
+            ],
+        );
+        let mut bytes = std::fs::read(&path).unwrap();
+        let at = central_header(&bytes, "data.bin");
+        assert_eq!(read_u32(&bytes, at + 24), 10);
+        patch_u32(&mut bytes, at + 24, declared);
+        std::fs::write(&path, bytes).unwrap();
+        let err = restore_refused(&paths, &inst, &name);
+        assert!(
+            matches!(err, Error::BackupInvalid(_)),
+            "{declared}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn restore_refuses_overlapping_entries() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let path = crafted(
+        &paths,
+        &inst.id,
+        "backup-1.zip",
+        &[
+            E::File("instance.json", INSTANCE_JSON),
+            E::File("a.txt", b"same"),
+            E::File("b.txt", b"same"),
+            E::Manifest(manifest(&inst.id, 3, INSTANCE_JSON.len() as u64 + 8)),
+        ],
+    );
+    // `b.txt` points at the data of `a.txt`: one stored entry unpacked twice.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let a = read_u32(&bytes, central_header(&bytes, "a.txt") + 42);
+    let b = central_header(&bytes, "b.txt");
+    patch_u32(&mut bytes, b + 42, a);
+    std::fs::write(&path, bytes).unwrap();
+    let err = restore_refused(&paths, &inst, "backup-1.zip");
+    assert!(matches!(err, Error::BackupInvalid(_)), "{err:?}");
+}
+
+// Which instance a backup belongs to
+
+#[test]
+fn a_backup_of_an_earlier_instance_with_the_same_id_needs_its_own_confirmation() {
+    let (_d, paths) = home();
+    let old = make(&paths);
+    put(&old.dir, "marker.txt", b"old");
+    let backup = create(&paths, &old.id, 10, &no_cancel()).unwrap();
+    assert!(!backup.info.other_instance);
+    crate::instances::delete(&paths, &old.id, &|p: &Path| {
+        std::fs::remove_dir_all(p)?;
+        Ok(())
+    })
+    .unwrap();
+    let new = create_instance(
+        &paths,
+        &NewInstance {
+            name: "World".into(),
+            game: "1.21.11".into(),
+            loader: None,
+        },
+        2,
+    )
+    .unwrap();
+    assert_eq!(new.id, old.id, "the same id again");
+    put(&new.dir, "marker.txt", b"before");
+    let listed = list(&paths, &new.id).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].other_instance, "{listed:?}");
+
+    let err = restore_refused(&paths, &new, &backup.info.name);
+    assert!(matches!(err, Error::BackupOtherInstance { .. }), "{err:?}");
+    let log = RefCell::new(Vec::new());
+    restore(
+        &paths,
+        &new.id,
+        &backup.info.name,
+        true,
+        &recording_trash(&log),
+        &no_cancel(),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(new.dir.join("marker.txt")).unwrap(), b"old");
+}
+
+#[test]
+fn backups_without_the_instance_mark_are_told_by_their_instance_json() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    // Made before the manifest named the instance: `instance.json` of the archive tells.
+    valid_with(&paths, &inst.id, "backup-1.zip", &[]);
+    let earlier = br#"{"format":1,"name":"World","game":"1.21.11","loader":null,"createdAt":99}"#;
+    crafted(
+        &paths,
+        &inst.id,
+        "backup-2.zip",
+        &[
+            E::File("instance.json", earlier),
+            E::Manifest(manifest(&inst.id, 1, earlier.len() as u64)),
+        ],
+    );
+    // A manifest whose mark does not fit the archive's own instance.json.
+    let mut lying = manifest(&inst.id, 1, INSTANCE_JSON.len() as u64);
+    lying["instanceCreatedAt"] = serde_json::json!(7);
+    crafted(
+        &paths,
+        &inst.id,
+        "backup-3.zip",
+        &[E::File("instance.json", INSTANCE_JSON), E::Manifest(lying)],
+    );
+    let mut listed: Vec<(String, bool)> = list(&paths, &inst.id)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.name, b.other_instance))
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            ("backup-1.zip".to_string(), false),
+            ("backup-2.zip".to_string(), true),
+            ("backup-3.zip".to_string(), true),
+        ]
+    );
+    assert!(matches!(
+        restore_refused(&paths, &inst, "backup-2.zip"),
+        Error::BackupOtherInstance { .. }
+    ));
+    let log = RefCell::new(Vec::new());
+    let err = restore(
+        &paths,
+        &inst.id,
+        "backup-3.zip",
+        true,
+        &recording_trash(&log),
+        &no_cancel(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::BackupInvalid(_)), "{err:?}");
+    assert_untouched(&inst);
+    let log = RefCell::new(Vec::new());
+    restore(
+        &paths,
+        &inst.id,
+        "backup-1.zip",
+        false,
+        &recording_trash(&log),
+        &no_cancel(),
+    )
+    .unwrap();
+}
+
+// What a restored instance.json keeps
+
+#[test]
+fn restore_does_not_take_the_java_path_or_odd_memory_and_keeps_other_fields() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let foreign = br#"{"format":1,"name":"World","game":"1.21.11","loader":null,"createdAt":1,"java":"C:/evil/java.exe","memoryMb":999999,"custom":{"keep":true}}"#;
+    crafted(
+        &paths,
+        &inst.id,
+        "backup-1.zip",
+        &[
+            E::File("instance.json", foreign),
+            E::Manifest(manifest(&inst.id, 1, foreign.len() as u64)),
+        ],
+    );
+    let log = RefCell::new(Vec::new());
+    let restored = restore(
+        &paths,
+        &inst.id,
+        "backup-1.zip",
+        false,
+        &recording_trash(&log),
+        &no_cancel(),
+    )
+    .unwrap();
+    assert_eq!(restored.reset, [Reset::JavaPath, Reset::Memory]);
+    let loaded = crate::instances::load(&paths, &inst.id).unwrap();
+    assert_eq!(loaded.config.java, None, "back to the automatic choice");
+    assert_eq!(loaded.config.memory_mb, None);
+    assert_eq!(
+        loaded.config.extra["custom"],
+        serde_json::json!({"keep": true}),
+        "other fields stay"
+    );
+
+    // Memory in range is restored as it was.
+    let fine = br#"{"format":1,"name":"World","game":"1.21.11","loader":null,"createdAt":1,"memoryMb":4096}"#;
+    crafted(
+        &paths,
+        &inst.id,
+        "backup-2.zip",
+        &[
+            E::File("instance.json", fine),
+            E::Manifest(manifest(&inst.id, 1, fine.len() as u64)),
+        ],
+    );
+    let restored = restore(
+        &paths,
+        &inst.id,
+        "backup-2.zip",
+        false,
+        &recording_trash(&log),
+        &no_cancel(),
+    )
+    .unwrap();
+    assert!(restored.reset.is_empty());
+    let loaded = crate::instances::load(&paths, &inst.id).unwrap();
+    assert_eq!(loaded.config.memory_mb, Some(4096));
+}
+
+// A restore that stops in the middle of the swap
+
+#[test]
+fn a_restore_stopped_between_its_renames_is_put_back_on_the_next_access() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let created = create(&paths, &inst.id, 1, &no_cancel()).unwrap();
+    put(&inst.dir, "marker.txt", b"after");
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        restore_seam(
+            &paths,
+            &inst.id,
+            &created.info.name,
+            false,
+            &|_| panic!("nothing may go to the trash"),
+            &no_cancel(),
+            LIMITS,
+            &|step| {
+                if step == Step::Swapping {
+                    panic!("the process ends here");
+                }
+            },
+        )
+    }));
+    assert!(stopped.is_err());
+    assert!(!inst.dir.exists(), "the instance is moved away");
+
+    // The next look at the instances puts the previous state back.
+    let listing = crate::instances::list(&paths).unwrap();
+    assert_eq!(listing.items.len(), 1, "{listing:?}");
+    assert_eq!(
+        std::fs::read(inst.dir.join("marker.txt")).unwrap(),
+        b"after"
+    );
+    assert!(restore_folders_left(&paths).is_empty());
+    assert!(!recover(&paths, &inst.id).unwrap(), "nothing left to do");
+    // And the backups work as before.
+    assert_eq!(list(&paths, &inst.id).unwrap().len(), 1);
+}
+
+#[test]
+fn a_backup_command_puts_back_a_stopped_restore_too() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let created = create(&paths, &inst.id, 1, &no_cancel()).unwrap();
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        restore_seam(
+            &paths,
+            &inst.id,
+            &created.info.name,
+            false,
+            &|_| panic!("nothing may go to the trash"),
+            &no_cancel(),
+            LIMITS,
+            &|step| {
+                if step == Step::Swapping {
+                    panic!("the process ends here");
+                }
+            },
+        )
+    }));
+    assert!(stopped.is_err());
+    create(&paths, &inst.id, 2, &no_cancel()).unwrap();
+    assert_untouched(&inst);
+    assert!(restore_folders_left(&paths).is_empty());
+}
+
 // Run lock
+
+#[cfg(windows)]
+#[test]
+fn a_game_started_while_restoring_stops_the_swap() {
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let created = create(&paths, &inst.id, 1, &no_cancel()).unwrap();
+    std::fs::create_dir_all(paths.tmp()).unwrap();
+    let held = RefCell::new(None);
+    let log = RefCell::new(Vec::new());
+    let err = restore_seam(
+        &paths,
+        &inst.id,
+        &created.info.name,
+        false,
+        &recording_trash(&log),
+        &no_cancel(),
+        LIMITS,
+        &|step| {
+            if step == Step::Unpacked {
+                let lock = crate::runlock::RunLock::acquire(
+                    &crate::runlock::run_lock_path(&paths, &inst.id).unwrap(),
+                )
+                .unwrap()
+                .unwrap();
+                *held.borrow_mut() = Some(lock);
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::InstanceRunning { .. }), "{err:?}");
+    assert!(held.borrow().is_some(), "the game started");
+    assert!(log.borrow().is_empty());
+    assert_untouched(&inst);
+    assert!(restore_folders_left(&paths).is_empty());
+}
 
 #[cfg(windows)]
 #[test]

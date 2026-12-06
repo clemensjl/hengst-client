@@ -172,6 +172,8 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         Error::BackupInvalid(_)
         | Error::BackupTooLarge
         | Error::BackupNotFound { .. }
+        | Error::BackupOtherInstance { .. }
+        | Error::NotEnoughSpace { .. }
         | Error::ImportInvalid(_)
         | Error::ImportTooLarge
         | Error::ServerListInvalid(_)
@@ -1094,6 +1096,23 @@ mod mapping_tests {
             row(
                 Error::BackupNotFound {
                     name: "backup-1.zip".into(),
+                },
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::BackupOtherInstance {
+                    name: "backup-1.zip".into(),
+                },
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::NotEnoughSpace {
+                    needed_mb: 2048,
+                    free_mb: 10,
                 },
                 ErrorCode::Internal,
                 None,
