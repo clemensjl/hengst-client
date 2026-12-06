@@ -44,7 +44,7 @@ class HengstCoreLocksTest {
     /** The M3 and M4 features a list can lock, as one list for every server under example.net. */
     static final String LIST = "{\"schema\":1,\"servers\":[{\"hosts\":[\"example.net\"],\"deny\":["
             + "\"freelook\",\"reach\",\"hitboxes\",\"combo\",\"cooldowns\",\"hit_color\",\"old_animations\","
-            + "\"toggle_sprint\",\"auto_text\",\"fps\"],\"source\":\"https://example.net/rules\",\"checked\":\"2026-12-06\"}]}";
+            + "\"toggle_sprint\",\"auto_text\",\"fps\",\"waypoints\",\"minimap\"],\"source\":\"https://example.net/rules\",\"checked\":\"2026-12-06\"}]}";
 
     @BeforeEach void setUp() {
         platform = new FakePlatform(dir);

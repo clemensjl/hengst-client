@@ -47,6 +47,13 @@ import io.github.clemensjl.hengst.mod.common.chat.AutoTextFeature;
 import io.github.clemensjl.hengst.mod.common.chat.ChatTweak;
 import io.github.clemensjl.hengst.mod.common.chat.NametagTweak;
 import io.github.clemensjl.hengst.mod.common.chat.NickHiderTweak;
+import io.github.clemensjl.hengst.mod.common.files.IoWorker;
+import io.github.clemensjl.hengst.mod.common.map.MinimapModule;
+import io.github.clemensjl.hengst.mod.common.map.WaypointListScreen;
+import io.github.clemensjl.hengst.mod.common.map.WaypointStore;
+import io.github.clemensjl.hengst.mod.common.map.WaypointsFeature;
+import io.github.clemensjl.hengst.mod.common.shots.GalleryScreen;
+import io.github.clemensjl.hengst.mod.common.shots.ScreenshotsFeature;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
@@ -213,6 +220,12 @@ public final class HengstCore {
     private final AutoTextFeature autoText;
     private final NametagTweak nametags;
     private final NickHiderTweak nickHider;
+    // M8: screenshots, waypoints, minimap, and the one file thread they read and write on.
+    private final ScreenshotsFeature screenshots;
+    private final WaypointsFeature waypoints;
+    private final MinimapModule minimap;
+    private final Clock clock;
+    private IoWorker io = new IoWorker();
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -246,6 +259,15 @@ public final class HengstCore {
         // The only way out for chat messages; the feature decides what and when (its rules: AutoTextFeature).
         autoText.setOutput(platform::sendChat);
         autoText.setTriggers(AutoGgTriggers.loadShipped(platform::logWarning));
+        this.clock = clock;
+        screenshots = (ScreenshotsFeature) registry.byId("screenshots");
+        waypoints = (WaypointsFeature) registry.byId("waypoints");
+        minimap = (MinimapModule) registry.byId("minimap");
+        screenshots.setOpener(this::openGallery);
+        waypoints.setStore(new WaypointStore(platform.configDir(), io, clock));
+        waypoints.setWarnings(platform::logWarning);
+        waypoints.setListOpener(this::openWaypointList);
+        minimap.setWaypoints(waypoints);
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -550,6 +572,18 @@ public final class HengstCore {
             ok(SITE_RENDER);
         } catch (RuntimeException e) {
             failure(SITE_RENDER, "HUD render", e);
+        }
+        if (bench == null && current == null && waypoints.active()) {
+            // M8: waypoint markers, under the same rules as the HUD (not under F1, not over the mod's screens).
+            try {
+                GameView game = platform.game();
+                if (!game.hudHidden()) {
+                    waypoints.renderMarkers(canvas, game);
+                }
+                ok(SITE_TWEAK_RENDER);
+            } catch (RuntimeException e) {
+                failure(SITE_TWEAK_RENDER, "the waypoint markers", e);
+            }
         }
     }
 
@@ -1036,6 +1070,11 @@ public final class HengstCore {
         return chat;
     }
 
+    /** 44: the waypoints (its markers are drawn by {@link #onHudRender}). */
+    public WaypointsFeature waypoints() {
+        return waypoints;
+    }
+
     /** 46; the adapters pass server lines through {@link #onServerChat}. */
     public AutoTextFeature autoText() {
         return autoText;
@@ -1172,6 +1211,12 @@ public final class HengstCore {
         if (dirty || settingsDirty) {
             trySave();
         }
+        try {
+            waypoints.flush();
+        } catch (RuntimeException e) {
+            platform.logWarning("Hengst: saving the waypoints failed: " + e);
+        }
+        io.shutdown(2000);
     }
 
     /**
@@ -1262,6 +1307,13 @@ public final class HengstCore {
         applyConfig();
     }
 
+    /** Test access only, not for adapters or features: file work runs at once on the caller instead of the file thread. */
+    public void useDirectIoForTest() {
+        io.shutdown(0);
+        io = IoWorker.direct();
+        waypoints.setStore(new WaypointStore(platform.configDir(), io, clock));
+    }
+
     /** Test access only, not for adapters or features: registers an extra feature after start and applies the config. */
     public void registerForTest(Feature feature) {
         registry.unseal();
@@ -1321,6 +1373,24 @@ public final class HengstCore {
             }
             throw e;
         }
+    }
+
+    /** M8: the screenshot gallery; closing it (or the game dropping it) releases its textures. */
+    private void openGallery() {
+        Session session = new Session(null);
+        final GalleryScreen screen = new GalleryScreen(platform, io, ctx.i18n()::get, session);
+        session.delegate = () -> {
+            screen.release();
+            platform.closeScreen();
+        };
+        show(session, screen);
+    }
+
+    /** M8: the waypoint list; its changes are saved by the feature. */
+    private void openWaypointList() {
+        Session session = new Session(null);
+        session.delegate = platform::closeScreen;
+        show(session, new WaypointListScreen(waypoints, ctx.i18n()::get, session));
     }
 
     private void show(Session session, UiScreen screen) {

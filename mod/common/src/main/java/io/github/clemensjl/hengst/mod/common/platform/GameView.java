@@ -125,4 +125,54 @@ public interface GameView {
     default int playerHurtTime() {
         return 0;
     }
+
+    // ---- M8 ----
+
+    /**
+     * The id of the current dimension ("minecraft:overworld"; 1.8.9 its name), or null. May allocate: the core asks
+     * only when the world changed. Foreign text: compared, never used in a file name.
+     */
+    default String dimensionId() {
+        return null;
+    }
+
+    /**
+     * The save folder name of the single player world being played, or null on a server. May allocate: asked only when
+     * the world changed. Foreign text: only ever hashed into a file name.
+     */
+    default String singleplayerWorld() {
+        return null;
+    }
+
+    /** True when the camera is not at the player's eyes in a way the core cannot follow (third person). */
+    default boolean cameraDetached() {
+        return false;
+    }
+
+    /** The camera position for this frame; the default is the player's eyes. Must not allocate. */
+    default double cameraX() {
+        return playerX();
+    }
+
+    default double cameraY() {
+        return playerY() + 1.62;
+    }
+
+    default double cameraZ() {
+        return playerZ();
+    }
+
+    /** The camera's yaw and pitch in degrees for this frame; the default is the player's. */
+    default float cameraYaw() {
+        return playerYaw();
+    }
+
+    default float cameraPitch() {
+        return playerPitch();
+    }
+
+    /** The vertical field of view of this frame in degrees. The default is 70. */
+    default float fovDegrees() {
+        return 70f;
+    }
 }

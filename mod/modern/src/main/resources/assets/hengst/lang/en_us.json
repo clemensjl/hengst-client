@@ -10,5 +10,8 @@
   "key.category.hengst.main": "Hengst",
   "key.hengst.auto_text.1": "Auto text 1",
   "key.hengst.auto_text.2": "Auto text 2",
-  "key.hengst.auto_text.3": "Auto text 3"
+  "key.hengst.auto_text.3": "Auto text 3",
+  "key.hengst.screenshots.open": "Open screenshots",
+  "key.hengst.waypoints.add": "Set waypoint",
+  "key.hengst.waypoints.list": "Waypoint list"
 }

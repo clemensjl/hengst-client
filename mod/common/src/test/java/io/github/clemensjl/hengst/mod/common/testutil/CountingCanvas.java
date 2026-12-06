@@ -60,4 +60,12 @@ public final class CountingCanvas implements Canvas {
     public void effectIcon(Object effect, int x, int y) {
         effectIcons++;
     }
+
+    // M8
+    public int images;
+
+    @Override
+    public void image(io.github.clemensjl.hengst.mod.common.platform.DynamicImage image, int x, int y, int w, int h) {
+        images++;
+    }
 }
