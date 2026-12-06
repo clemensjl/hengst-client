@@ -167,6 +167,11 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         // The shipped manifest is checked by a test; a plan that is not the manifest's jar is
         // refused with it too (no command makes one).
         Error::CompanionData(_) => (ErrorCode::Internal, None),
+        // Phase 8: the app has no view for these yet (the CLI has); codes of their own come with
+        // the views.
+        Error::BackupInvalid(_) | Error::BackupTooLarge | Error::BackupNotFound { .. } => {
+            (ErrorCode::Internal, None)
+        }
         Error::CompanionUnsupported { game, loader } => {
             loader_params(&mut put, loader, game);
             (ErrorCode::CompanionUnsupported, None)
@@ -1065,6 +1070,21 @@ mod mapping_tests {
             // The shipped manifest is checked by a test.
             row(
                 Error::CompanionData("unsupported schema".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(
+                Error::BackupInvalid("the backup contains a link".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(Error::BackupTooLarge, ErrorCode::Internal, None, &[]),
+            row(
+                Error::BackupNotFound {
+                    name: "backup-1.zip".into(),
+                },
                 ErrorCode::Internal,
                 None,
                 &[],

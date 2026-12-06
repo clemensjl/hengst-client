@@ -20,3 +20,6 @@ serde.workspace = true
 serde_json.workspace = true
 hengst-core = { path = "../../crates/hengst-core" }
 tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

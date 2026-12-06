@@ -148,6 +148,13 @@ pub enum Error {
     CompanionUnsupported { game: String, loader: String },
     #[error("{file} in the mods folder is a Hengst mod added by hand; remove it first so that two copies never load")]
     CompanionManualCopy { file: String },
+    /// The text is fixed and never quotes the archive's content.
+    #[error("invalid backup: {0}")]
+    BackupInvalid(String),
+    #[error("the backup is larger than the launcher accepts")]
+    BackupTooLarge,
+    #[error("there is no backup named {name} for this instance")]
+    BackupNotFound { name: String },
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]

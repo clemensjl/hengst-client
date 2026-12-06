@@ -164,6 +164,45 @@ enum Cmd {
         #[command(subcommand)]
         action: CompanionCmd,
     },
+    /// Instance backups: create, list, restore or delete them
+    Backup {
+        #[command(subcommand)]
+        action: BackupCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum BackupCmd {
+    /// Back up an instance (its whole folder; links are not followed)
+    Create {
+        /// Instance id (its folder name)
+        instance: String,
+    },
+    /// List the backups of an instance, newest first
+    List {
+        /// Instance id (its folder name)
+        instance: String,
+    },
+    /// Replace an instance with one of its backups. Its current state is deleted.
+    Restore {
+        /// Instance id (its folder name)
+        instance: String,
+        /// Backup name as `backup list` shows it
+        name: String,
+        /// Restore without asking
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Delete a backup
+    Delete {
+        /// Instance id (its folder name)
+        instance: String,
+        /// Backup name as `backup list` shows it
+        name: String,
+        /// Delete without asking
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -647,8 +686,136 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
         Cmd::Companion {
             action: CompanionCmd::Manifest { dist, version },
         } => println!("{}", release_manifest(&dist, &version)?),
+        Cmd::Backup { action } => {
+            for line in backup_cmd(&paths, action, &mut std::io::stdin().lock())? {
+                println!("{}", printable(&line));
+            }
+        }
     }
     Ok(())
+}
+
+/// `hengst backup ...`: the lines to print. Restore and delete ask on stderr and read the answer
+/// from `input` unless `--yes` is given.
+fn backup_cmd(
+    paths: &Paths,
+    action: BackupCmd,
+    input: &mut impl BufRead,
+) -> anyhow::Result<Vec<String>> {
+    use hengst_core::backup;
+    /// Skipped paths printed one by one; the rest only counted.
+    const SHOWN: usize = 20;
+    Ok(match action {
+        BackupCmd::Create { instance } => {
+            let created = backup::create(paths, &instance, unix_now(), &CancelFlag::new())?;
+            let info = &created.info;
+            let mut lines = vec![format!(
+                "Backed up {instance} as {} ({} files, {})",
+                info.name,
+                grouped(info.files as usize),
+                megabytes(info.size)
+            )];
+            for rel in created.skipped.iter().take(SHOWN) {
+                lines.push(format!(
+                    "  skipped {rel}: a link or a name that cannot be stored"
+                ));
+            }
+            if created.skipped.len() > SHOWN {
+                lines.push(format!(
+                    "  ... and {} more skipped",
+                    created.skipped.len() - SHOWN
+                ));
+            }
+            lines
+        }
+        BackupCmd::List { instance } => {
+            let all = backup::list(paths, &instance)?;
+            if all.is_empty() {
+                vec![format!("No backups of {instance}.")]
+            } else {
+                all.iter()
+                    .map(|b| {
+                        format!(
+                            "{:<24} {}  {:>9} files  {:>10}",
+                            b.name,
+                            utc_text(b.created_at),
+                            grouped(b.files as usize),
+                            megabytes(b.size)
+                        )
+                    })
+                    .collect()
+            }
+        }
+        BackupCmd::Restore {
+            instance,
+            name,
+            yes,
+        } => {
+            if !yes {
+                eprint!(
+                    "{}",
+                    printable(&format!(
+                        "Replace instance {instance} with backup {name}? Its current state is deleted. [y/N] "
+                    ))
+                );
+                if !confirmed(input) {
+                    return Ok(vec!["Nothing restored.".to_string()]);
+                }
+            }
+            let restored = backup::restore(
+                paths,
+                &instance,
+                &name,
+                &|old| Ok(std::fs::remove_dir_all(old)?),
+                &CancelFlag::new(),
+            )?;
+            let mut lines = vec![format!("Restored {instance} from {name}")];
+            if let Some(kept) = restored.previous_kept {
+                lines.push(format!(
+                    "The previous state could not be deleted; it is in {}",
+                    kept.display()
+                ));
+            }
+            lines
+        }
+        BackupCmd::Delete {
+            instance,
+            name,
+            yes,
+        } => {
+            if !yes {
+                eprint!(
+                    "{}",
+                    printable(&format!("Delete backup {name} of {instance}? [y/N] "))
+                );
+                if !confirmed(input) {
+                    return Ok(vec!["Nothing deleted.".to_string()]);
+                }
+            }
+            backup::delete(paths, &instance, &name)?;
+            vec![format!("Deleted backup {name} of {instance}")]
+        }
+    })
+}
+
+/// Unix seconds as `YYYY-MM-DD HH:MM UTC` (proleptic Gregorian calendar).
+fn utc_text(secs: u64) -> String {
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Days to civil date, after Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60
+    )
 }
 
 /// `hengst companion manifest`: the manifest of the jars in `dist` (exactly one per supported
@@ -1359,6 +1526,155 @@ mod tests {
             })
             .as_deref(),
             Some("another install of Forge for Minecraft 1.20.1 is running; waiting for it to finish")
+        );
+    }
+
+    #[test]
+    fn backup_commands_parse() {
+        let cli = Cli::try_parse_from([
+            "hengst",
+            "backup",
+            "restore",
+            "1.21.11",
+            "backup-5.zip",
+            "--yes",
+        ])
+        .unwrap();
+        match cli.cmd {
+            Cmd::Backup {
+                action:
+                    BackupCmd::Restore {
+                        instance,
+                        name,
+                        yes,
+                    },
+            } => {
+                assert_eq!(instance, "1.21.11");
+                assert_eq!(name, "backup-5.zip");
+                assert!(yes);
+            }
+            _ => panic!("not backup restore"),
+        }
+        for ok in [
+            &["hengst", "backup", "create", "x"][..],
+            &["hengst", "backup", "list", "x"],
+            &["hengst", "backup", "delete", "x", "backup-1.zip"],
+        ] {
+            assert!(Cli::try_parse_from(ok).is_ok(), "{ok:?}");
+        }
+        assert!(Cli::try_parse_from(["hengst", "backup", "restore", "x"]).is_err());
+    }
+
+    #[test]
+    fn unix_seconds_read_as_utc_dates() {
+        assert_eq!(utc_text(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc_text(951_782_400), "2000-02-29 00:00 UTC");
+        assert_eq!(utc_text(1_700_000_000), "2023-11-14 22:13 UTC");
+    }
+
+    fn temp_home() -> (tempfile::TempDir, Paths, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = hengst_core::instances::create(
+            &paths,
+            &hengst_core::instances::NewInstance {
+                name: "World".into(),
+                game: "1.21.11".into(),
+                loader: None,
+            },
+            1,
+        )
+        .unwrap();
+        (dir, paths, inst.id)
+    }
+
+    #[test]
+    fn backup_create_list_restore_and_delete_from_the_command_line() {
+        let (_d, paths, id) = temp_home();
+        std::fs::write(paths.instance(&id).join("options.txt"), "a").unwrap();
+        let run =
+            |action: BackupCmd, input: &str| backup_cmd(&paths, action, &mut input.as_bytes());
+
+        let created = run(
+            BackupCmd::Create {
+                instance: id.clone(),
+            },
+            "",
+        )
+        .unwrap();
+        assert!(
+            created[0].starts_with(&format!("Backed up {id} as backup-")),
+            "{created:?}"
+        );
+        let listed = run(
+            BackupCmd::List {
+                instance: id.clone(),
+            },
+            "",
+        )
+        .unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        let name = listed[0].split_whitespace().next().unwrap().to_string();
+
+        std::fs::write(paths.instance(&id).join("options.txt"), "b").unwrap();
+        // Without a yes nothing is restored.
+        let no = run(
+            BackupCmd::Restore {
+                instance: id.clone(),
+                name: name.clone(),
+                yes: false,
+            },
+            "n\n",
+        )
+        .unwrap();
+        assert_eq!(no, ["Nothing restored."]);
+        assert_eq!(
+            std::fs::read_to_string(paths.instance(&id).join("options.txt")).unwrap(),
+            "b"
+        );
+        let yes = run(
+            BackupCmd::Restore {
+                instance: id.clone(),
+                name: name.clone(),
+                yes: false,
+            },
+            "y\n",
+        )
+        .unwrap();
+        assert_eq!(yes, [format!("Restored {id} from {name}")]);
+        assert_eq!(
+            std::fs::read_to_string(paths.instance(&id).join("options.txt")).unwrap(),
+            "a"
+        );
+
+        let kept = run(
+            BackupCmd::Delete {
+                instance: id.clone(),
+                name: name.clone(),
+                yes: false,
+            },
+            "",
+        )
+        .unwrap();
+        assert_eq!(kept, ["Nothing deleted."]);
+        run(
+            BackupCmd::Delete {
+                instance: id.clone(),
+                name: name.clone(),
+                yes: true,
+            },
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            run(
+                BackupCmd::List {
+                    instance: id.clone()
+                },
+                ""
+            )
+            .unwrap(),
+            [format!("No backups of {id}.")]
         );
     }
 

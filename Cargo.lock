@@ -1689,6 +1689,7 @@ dependencies = [
  "hengst-core",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

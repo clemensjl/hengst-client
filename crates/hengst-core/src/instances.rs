@@ -166,7 +166,7 @@ pub fn validate_name(name: &str) -> Result<String> {
 
 /// The id grammar of instance folders: `validate_id` plus what Windows would reinterpret (a
 /// trailing dot, a device name such as `CON`).
-fn check_id(id: &str) -> Result<()> {
+pub(crate) fn check_id(id: &str) -> Result<()> {
     validate_id(id)?;
     if id.ends_with('.') || is_windows_reserved(id) {
         return Err(Error::UnsafePath(id.to_string()));
@@ -494,7 +494,7 @@ fn lock_instance(paths: &Paths, id: &str, timing: LockTiming) -> Result<std::fs:
 
 /// The lock of an instance that exists: checked before, so an id that names nothing never leaves a
 /// lock file behind, and after, because the folder may have gone while this waited.
-fn lock_existing(paths: &Paths, id: &str) -> Result<std::fs::File> {
+pub(crate) fn lock_existing(paths: &Paths, id: &str) -> Result<std::fs::File> {
     instance_dir(paths, id)?;
     let lock = lock_instance(paths, id, LOCK_TIMING)?;
     instance_dir(paths, id)?;
