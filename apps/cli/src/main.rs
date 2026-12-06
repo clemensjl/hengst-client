@@ -169,6 +169,11 @@ enum Cmd {
         #[command(subcommand)]
         action: BackupCmd,
     },
+    /// Explain why an instance crashed, from its newest crash report, log and JVM crash file
+    Crash {
+        /// Instance id (its folder name)
+        instance: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -691,8 +696,51 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 println!("{}", printable(&line));
             }
         }
+        Cmd::Crash { instance } => {
+            for line in crash_cmd(&paths, &instance)? {
+                println!("{}", printable(&line));
+            }
+        }
     }
     Ok(())
+}
+
+/// `hengst crash <instance>`: the lines to print.
+fn crash_cmd(paths: &Paths, instance: &str) -> anyhow::Result<Vec<String>> {
+    use hengst_core::crash::{analyze, Cause};
+    let report = analyze(paths, instance, &[])?;
+    if report.sources.is_empty() {
+        return Ok(vec![format!(
+            "No crash report or log found for {instance}."
+        )]);
+    }
+    let names: Vec<&str> = report.sources.iter().map(|s| s.name.as_str()).collect();
+    let mut lines = vec![format!("Read: {}", names.join(", "))];
+    if report.findings.is_empty() {
+        lines.push("No known cause found.".into());
+    }
+    for f in &report.findings {
+        let title = match &f.cause {
+            Cause::WrongJava { .. } => "Wrong Java version".to_string(),
+            Cause::MissingDependency { .. } => "Missing mod".to_string(),
+            Cause::IncompatibleMods { .. } => "Incompatible mods".to_string(),
+            Cause::DuplicateMod { .. } => "Mod installed twice".to_string(),
+            Cause::MixinConflict { .. } => "Mod conflict".to_string(),
+            Cause::OutOfMemory => "Out of memory".to_string(),
+            Cause::GraphicsDriver => "Graphics driver".to_string(),
+            Cause::JvmCrash => "Java crashed".to_string(),
+            Cause::Unknown {
+                description: Some(d),
+            } => format!("Unknown cause: {d}"),
+            Cause::Unknown { description: None } => "Unknown cause".to_string(),
+        };
+        lines.push(title);
+        lines.push(format!("  {}", f.cause.hint()));
+        if let Some(e) = &f.evidence {
+            lines.push(format!("  Seen: {e}"));
+        }
+    }
+    Ok(lines)
 }
 
 /// `hengst backup ...`: the lines to print. Restore and delete ask on stderr and read the answer
@@ -1676,6 +1724,40 @@ mod tests {
             .unwrap(),
             [format!("No backups of {id}.")]
         );
+    }
+
+    #[test]
+    fn crash_explains_causes_with_hints_and_names_the_files() {
+        assert!(matches!(
+            Cli::try_parse_from(["hengst", "crash", "world"]).unwrap().cmd,
+            Cmd::Crash { instance } if instance == "world"
+        ));
+        let (_d, paths, id) = temp_home();
+        assert_eq!(
+            crash_cmd(&paths, &id).unwrap(),
+            [format!("No crash report or log found for {id}.")]
+        );
+        let dir = paths.instance(&id);
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        std::fs::write(
+            dir.join("logs/latest.log"),
+            "[main/INFO]: hi\njava.lang.OutOfMemoryError: Java heap space --accessToken eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fw\n",
+        )
+        .unwrap();
+        let lines = crash_cmd(&paths, &id).unwrap();
+        let all = lines.join("\n");
+        assert_eq!(lines[0], "Read: latest.log", "{all}");
+        assert!(all.contains("Out of memory"), "{all}");
+        assert!(all.contains("Give the instance more memory"), "{all}");
+        assert!(all.contains("OutOfMemoryError"), "{all}");
+        assert!(!all.contains("eyJhbGci"), "{all}");
+
+        std::fs::write(dir.join("logs/latest.log"), "[main/INFO]: all fine\n").unwrap();
+        assert_eq!(
+            crash_cmd(&paths, &id).unwrap(),
+            ["Read: latest.log", "No known cause found."]
+        );
+        assert!(crash_cmd(&paths, "missing").is_err());
     }
 
     #[test]

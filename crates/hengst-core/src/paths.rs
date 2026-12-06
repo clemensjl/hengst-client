@@ -123,6 +123,15 @@ pub(crate) fn join_relative(base: &Path, rel: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// A relative, `/`-separated path that `join_relative` accepts and that Windows creates exactly as
+/// written: additionally no control characters and none of `< > " | ? *`.
+pub(crate) fn portable_rel(rel: &str) -> bool {
+    join_relative(Path::new("."), rel).is_ok()
+        && !rel
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+}
+
 /// A temp file name next to `dest`, unique to this process and call, so it cannot collide with
 /// another download or extraction of the same destination.
 pub fn unique_temp(dest: &Path) -> PathBuf {

@@ -29,9 +29,9 @@
 
 use crate::content::install::refuse_running;
 use crate::instances::{
-    check_id, instance_dir, is_link, lock_existing, INSTANCE_FILE, INSTANCE_FORMAT,
+    check_id, instance_dir, is_link, lock_existing, open_plain, INSTANCE_FILE, INSTANCE_FORMAT,
 };
-use crate::paths::{join_relative, replace_file, unique_temp, Paths};
+use crate::paths::{join_relative, portable_rel, replace_file, unique_temp, Paths};
 use crate::process::CancelFlag;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -232,15 +232,11 @@ fn own(paths: &Paths, id: &str, name: &str) -> Result<(PathBuf, zip::ZipArchive<
 /// A relative path from a backup or for one: stays inside the folder it is joined to, and is a
 /// name Windows can create as written.
 fn check_rel(rel: &str) -> Result<()> {
-    let unsafe_path = || invalid("the backup has an unsafe path");
-    join_relative(Path::new("."), rel).map_err(|_| unsafe_path())?;
-    if rel
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
-    {
-        return Err(unsafe_path());
+    if portable_rel(rel) {
+        Ok(())
+    } else {
+        Err(invalid("the backup has an unsafe path"))
     }
-    Ok(())
 }
 
 /// One entry of a checked archive.
@@ -494,25 +490,6 @@ fn collect(src: &Path, limits: Limits, cancel: &CancelFlag) -> Result<(Vec<Sourc
         }
     }
     Ok((sources, skipped))
-}
-
-/// Opens a file without following a reparse point, and refuses it when the handle is one after
-/// all (the file was replaced by a link since it was listed).
-fn open_plain(path: &Path) -> Result<File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path)?;
-    let meta = file.metadata()?;
-    if is_link(&meta) || !meta.is_file() {
-        return Err(invalid("a file of the instance changed into a link"));
-    }
-    Ok(file)
 }
 
 /// Already compressed formats are stored as they are.

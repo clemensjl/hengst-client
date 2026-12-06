@@ -195,6 +195,28 @@ pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink() || reparse
 }
 
+/// Opens a file for reading without following a reparse point, and refuses it when the handle is
+/// one after all, or no plain file (it was replaced by a link since it was listed).
+pub(crate) fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if is_link(&meta) || !meta.is_file() {
+        return Err(std::io::Error::other(format!(
+            "{} is a link or not a plain file",
+            path.display()
+        )));
+    }
+    Ok(file)
+}
+
 /// Whether `path` is a real directory (not a link); `Err` for an error other than "not there".
 fn plain_dir(path: &Path) -> std::result::Result<bool, ()> {
     match std::fs::symlink_metadata(path) {

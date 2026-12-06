@@ -10,6 +10,7 @@
 //! - [`game`] and [`gamelog`]: a started game with its parsed, redacted output.
 //! - [`instances`], [`paths`], [`runlock`]: the data folder and the instances in it.
 //! - [`backup`]: instance backups (create, list, restore, delete).
+//! - [`crash`]: local crash analysis of an instance (causes with a hint, redacted evidence).
 //! - [`content`]: mod search, versions and files of Modrinth and CurseForge.
 //! - [`perf`]: performance profiles (`profiles::Catalog`, `profiles::ProfileId`).
 //! - [`manifest`], [`loaders`]: version and loader metadata; [`loaders::forge`] only names the
@@ -30,6 +31,7 @@ pub mod auth;
 pub mod backup;
 pub mod companion;
 pub mod content;
+pub mod crash;
 pub mod download;
 pub mod error;
 pub mod game;
