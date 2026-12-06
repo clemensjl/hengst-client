@@ -930,25 +930,37 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 windows[round - 1] = r;
             }
         }
-        // The focus-loss branch, which a window that keeps its focus never takes: 100 losses to warm up, 300 measured.
+        // The focus-loss branch, which a window that keeps its focus never takes: 1000 losses to warm up, 300 measured.
+        // With 100 a single small allocation showed up once at a fixed loss inside the measured 300 in some runs (as on
+        // 1.8.9), a compiler transition of this loop, not the steady state; warm-up allocations are logged.
+        final StringBuilder warmLog = new StringBuilder(256);
         long[] flips = ctx.computeOnClient(mc -> {
             HengstCore core = HengstModernMod.core();
             KeyMapping[] mappings = ModernKeys.mappings();
-            long[] out = new long[2];
-            for (int i = 0; i < 400; i++) {
+            long[] out = new long[3];
+            out[2] = -1;
+            for (int i = 0; i < 1300; i++) {
                 long a = THREADS.getCurrentThreadAllocatedBytes();
                 ModernKeys.tick(core, mappings, false);
                 ModernKeys.tick(core, mappings, true);
                 long used = THREADS.getCurrentThreadAllocatedBytes() - a;
-                if (i >= 100) {
+                if (i >= 1000) {
                     out[0] += used;
                     out[1] += used != 0 ? 1 : 0;
+                    if (used != 0 && out[2] < 0) {
+                        out[2] = i;
+                    }
+                } else if (used != 0) {
+                    warmLog.append(' ').append(i).append(':').append(used);
                 }
             }
             ModernKeys.tick(core, mappings, mc.isWindowActive());
             return out;
         });
-        check(flips[0] == 0, "300 focus losses and returns allocated " + flips[0] + " bytes in " + flips[1] + " calls");
+        LOGGER.info("[hengst-gametest] INFO focus-loss warm-up allocations [loss:bytes]:{}",
+                warmLog.length() == 0 ? " none" : warmLog);
+        check(flips[0] == 0, "300 focus losses and returns allocated " + flips[0] + " bytes in " + flips[1] + " calls"
+                + " (first at loss " + flips[2] + ")");
         check(windows[1][3] == 0 && windows[1][0] == 0, "ModernKeys.tick allocated " + windows[1][0]
                 + " bytes in the second window of 300 ticks, in " + windows[1][3] + " calls");
         pass("the mod's per-tick key dispatch allocates nothing in the second window of 300 ticks (first window "
