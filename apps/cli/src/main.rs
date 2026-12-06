@@ -33,6 +33,7 @@ use hengst_core::perf::profiles::{Catalog, ProfileId};
 use hengst_core::process::CancelFlag;
 use hengst_core::process::SystemRunner;
 use hengst_core::progress::{Progress, Transfer};
+use hengst_core::servers::{Address as ServerAddress, PingResult};
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -100,8 +101,12 @@ enum Cmd {
         /// e.g. {"game":"1.21.11","loader":{"kind":"fabric","version":"0.17.3","stable":true}}
         /// ("loader":null without --loader). Fetches only the version manifest and the loader's
         /// version list: no downloads, no account, no Java. Exit code 0; 1 on errors, 2 on invalid arguments.
-        #[arg(long, conflicts_with_all = ["account", "offline", "java", "memory", "gc", "priority", "instance", "dry_run"])]
+        #[arg(long, conflicts_with_all = ["account", "offline", "java", "memory", "gc", "priority", "instance", "dry_run", "join"])]
         resolve_only: bool,
+        /// Join this server right after the start (host, host:port or [IPv6]:port). A favorite
+        /// is also added to the instance's server list.
+        #[arg(long, value_name = "HOST[:PORT]", value_parser = ServerAddress::from_str)]
+        join: Option<ServerAddress>,
     },
     /// List loader versions for a game version, newest first
     Loaders {
@@ -177,6 +182,49 @@ enum Cmd {
     /// Import an instance from Prism Launcher, MultiMC, the CurseForge app, the official
     /// launcher or a plain game folder. Files are copied; the source is never changed.
     Import(ImportArgs),
+    /// Server lists: the launcher's favorites, or an instance's own list (servers.dat)
+    Server {
+        #[command(subcommand)]
+        action: ServerCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServerCmd {
+    /// List the favorites, or with --instance the servers of an instance
+    List {
+        /// Instance id (its folder name); without it the launcher's favorites
+        #[arg(long)]
+        instance: Option<String>,
+    },
+    /// Add a server to the favorites, or with --instance to an instance's list
+    Add {
+        /// host, host:port or [IPv6]:port
+        #[arg(value_parser = ServerAddress::from_str)]
+        address: ServerAddress,
+        /// Name shown in the list (default: the address)
+        #[arg(long)]
+        name: Option<String>,
+        /// Instance id (its folder name); without it the launcher's favorites
+        #[arg(long)]
+        instance: Option<String>,
+    },
+    /// Remove a server from the favorites, or with --instance from an instance's list
+    Remove {
+        /// host, host:port or [IPv6]:port
+        #[arg(value_parser = ServerAddress::from_str)]
+        address: ServerAddress,
+        /// Instance id (its folder name); without it the launcher's favorites
+        #[arg(long)]
+        instance: Option<String>,
+    },
+    /// Ask a server for its status (version, players, message), with a 5 s limit each for
+    /// connecting and answering
+    Ping {
+        /// host, host:port or [IPv6]:port
+        #[arg(value_parser = ServerAddress::from_str)]
+        address: ServerAddress,
+    },
 }
 
 #[derive(clap::Args)]
@@ -497,6 +545,7 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             loader_version,
             dry_run,
             resolve_only,
+            join,
         } => {
             let request = loader.map(|kind| LoaderRequest {
                 kind,
@@ -526,6 +575,14 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
             if !dry_run {
                 ensure_launch_allowed(account.kind(), DEV_OFFLINE)?;
             }
+            // Before any download: a version that cannot join is refused right away.
+            let join_args = match &join {
+                Some(address) => Some(hengst_core::servers::join_args(
+                    &resolve_game(&paths, &version).await?,
+                    address,
+                )?),
+                None => None,
+            };
             let opts = LaunchOptions {
                 version,
                 instance,
@@ -541,7 +598,7 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                     eprintln!("{}", printable(&line));
                 }
             });
-            let prepared = prepare_with_progress(
+            let mut prepared = prepare_with_progress(
                 &paths,
                 &opts,
                 &Endpoints::default(),
@@ -560,6 +617,25 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 let cached = prepared.loader_list_from_cache;
                 for note in loader_notes(requested, resolved, cached, game.as_deref()) {
                     eprintln!("{note}");
+                }
+            }
+            if let (Some(address), Some(extra)) = (&join, join_args) {
+                prepared.args.extend(extra);
+                if !dry_run {
+                    let id = prepared.instance().to_string();
+                    match hengst_core::servers::remember_join(&paths, &id, address) {
+                        Ok(true) => eprintln!(
+                            "{}",
+                            printable(&format!("Added {address} to the server list of {id}"))
+                        ),
+                        Ok(false) => {}
+                        Err(e) => eprintln!(
+                            "{}",
+                            printable(&format!(
+                                "note: the server list of {id} was not changed: {e}"
+                            ))
+                        ),
+                    }
                 }
             }
             if dry_run {
@@ -743,8 +819,95 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 println!("{}", printable(&line));
             }
         }
+        Cmd::Server { action } => {
+            for line in server_cmd(&paths, action).await? {
+                println!("{}", printable(&line));
+            }
+        }
     }
     Ok(())
+}
+
+/// `hengst server ...`: the lines to print.
+async fn server_cmd(paths: &Paths, action: ServerCmd) -> anyhow::Result<Vec<String>> {
+    use hengst_core::servers;
+    let place = |instance: &Option<String>| match instance {
+        Some(id) => format!("the server list of {id}"),
+        None => "the favorites".to_string(),
+    };
+    Ok(match action {
+        ServerCmd::List { instance } => {
+            let all = match &instance {
+                Some(id) => servers::list(paths, id)?,
+                None => servers::favorites(paths)?,
+            };
+            if all.is_empty() {
+                return Ok(vec![match &instance {
+                    Some(id) => format!("No servers in {id}."),
+                    None => "No favorites.".to_string(),
+                }]);
+            }
+            all.iter()
+                .map(|s| {
+                    let hidden = if s.hidden { "  (hidden)" } else { "" };
+                    format!("{:<32} {}{hidden}", s.name, s.address)
+                })
+                .collect()
+        }
+        ServerCmd::Add {
+            address,
+            name,
+            instance,
+        } => {
+            let name = name.unwrap_or_else(|| address.to_string());
+            let s = match &instance {
+                Some(id) => servers::add(paths, id, &name, &address)?,
+                None => servers::add_favorite(paths, &name, &address)?,
+            };
+            vec![format!(
+                "Added {} ({}) to {}",
+                s.name,
+                s.address,
+                place(&instance)
+            )]
+        }
+        ServerCmd::Remove { address, instance } => {
+            let s = match &instance {
+                Some(id) => servers::remove(paths, id, &address)?,
+                None => servers::remove_favorite(paths, &address)?,
+            };
+            vec![format!(
+                "Removed {} ({}) from {}",
+                s.name,
+                s.address,
+                place(&instance)
+            )]
+        }
+        ServerCmd::Ping { address } => ping_lines(&address, &servers::ping(&address).await?),
+    })
+}
+
+/// What `hengst server ping` prints for an answer (already plain text from the core).
+fn ping_lines(address: &ServerAddress, r: &PingResult) -> Vec<String> {
+    let old = if r.legacy {
+        " (old protocol, 1.6 or older)"
+    } else {
+        ""
+    };
+    let mut lines = vec![format!("{address} answered in {} ms{old}", r.latency_ms)];
+    if let Some(v) = &r.version {
+        lines.push(format!("Version: {v}"));
+    }
+    if let (Some(online), Some(max)) = (r.online, r.max) {
+        let names = if r.players.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", r.players.join(", "))
+        };
+        lines.push(format!("Players: {online} of {max}{names}"));
+    }
+    lines.extend(r.motd.iter().map(|l| format!("  {l}")));
+    lines
 }
 
 /// `hengst import ...`: the lines to print. Asks on stderr and reads the answer from `input`
@@ -1920,6 +2083,154 @@ mod tests {
             ["Read: latest.log", "No known cause found."]
         );
         assert!(crash_cmd(&paths, "missing").is_err());
+    }
+
+    #[test]
+    fn server_and_join_arguments_parse_and_bad_addresses_are_refused() {
+        for ok in [
+            &["hengst", "server", "list"][..],
+            &["hengst", "server", "list", "--instance", "x"],
+            &[
+                "hengst",
+                "server",
+                "add",
+                "example.org:25570",
+                "--name",
+                "Hub",
+            ],
+            &["hengst", "server", "add", "[::1]", "--instance", "x"],
+            &["hengst", "server", "remove", "10.0.0.1"],
+            &["hengst", "server", "ping", "127.0.0.1:25565"],
+            &["hengst", "launch", "1.21.11", "--join", "example.org"],
+        ] {
+            assert!(Cli::try_parse_from(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            &["hengst", "server", "add", "user@example.org"][..],
+            &["hengst", "server", "ping", "example.org:0"],
+            &["hengst", "server", "ping"],
+            &["hengst", "launch", "1.21.11", "--join", "a b"],
+            &[
+                "hengst",
+                "launch",
+                "1.21.11",
+                "--join",
+                "example.org",
+                "--resolve-only",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn server_lists_are_managed_from_the_command_line() {
+        let (_d, paths, id) = temp_home();
+        let a = |s: &str| s.parse::<ServerAddress>().unwrap();
+        let run = |action| server_cmd(&paths, action);
+        assert_eq!(
+            run(ServerCmd::List { instance: None }).await.unwrap(),
+            ["No favorites."]
+        );
+        assert_eq!(
+            run(ServerCmd::Add {
+                address: a("Example.org:25570"),
+                name: Some("Hub".into()),
+                instance: None,
+            })
+            .await
+            .unwrap(),
+            ["Added Hub (example.org:25570) to the favorites"]
+        );
+        assert_eq!(
+            run(ServerCmd::Add {
+                address: a("192.168.0.5"),
+                name: None,
+                instance: Some(id.clone()),
+            })
+            .await
+            .unwrap(),
+            [format!(
+                "Added 192.168.0.5 (192.168.0.5) to the server list of {id}"
+            )]
+        );
+        let favs = run(ServerCmd::List { instance: None }).await.unwrap();
+        assert_eq!(favs.len(), 1);
+        assert!(
+            favs[0].starts_with("Hub") && favs[0].ends_with("example.org:25570"),
+            "{favs:?}"
+        );
+        let own = run(ServerCmd::List {
+            instance: Some(id.clone()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(own.len(), 1, "{own:?}");
+        assert_eq!(
+            run(ServerCmd::Remove {
+                address: a("example.org:25570"),
+                instance: None,
+            })
+            .await
+            .unwrap(),
+            ["Removed Hub (example.org:25570) from the favorites"]
+        );
+        assert!(run(ServerCmd::Remove {
+            address: a("example.org"),
+            instance: Some(id.clone()),
+        })
+        .await
+        .is_err());
+        assert_eq!(
+            run(ServerCmd::List {
+                instance: Some("missing".into())
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .unwrap_err(),
+            "instance missing does not exist"
+        );
+    }
+
+    #[test]
+    fn ping_lines_show_the_answer_as_plain_text() {
+        let r = PingResult {
+            version: Some("Paper 1.21.11".into()),
+            protocol: Some(774),
+            online: Some(3),
+            max: Some(20),
+            players: vec!["Steve".into(), "Alex".into()],
+            motd: vec!["Welcome".into(), "line two".into()],
+            favicon: Some(vec![1, 2, 3]),
+            latency_ms: 42,
+            legacy: false,
+        };
+        let address = "example.org".parse::<ServerAddress>().unwrap();
+        assert_eq!(
+            ping_lines(&address, &r),
+            [
+                "example.org answered in 42 ms",
+                "Version: Paper 1.21.11",
+                "Players: 3 of 20 (Steve, Alex)",
+                "  Welcome",
+                "  line two",
+            ]
+        );
+        let old = PingResult {
+            version: None,
+            protocol: None,
+            online: None,
+            max: None,
+            players: vec![],
+            motd: vec![],
+            favicon: None,
+            latency_ms: 7,
+            legacy: true,
+        };
+        assert_eq!(
+            ping_lines(&address, &old),
+            ["example.org answered in 7 ms (old protocol, 1.6 or older)"]
+        );
     }
 
     fn import_args(dir: &std::path::Path, extra: &[&str]) -> ImportArgs {

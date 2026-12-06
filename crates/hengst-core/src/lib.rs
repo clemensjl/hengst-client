@@ -12,6 +12,8 @@
 //! - [`backup`]: instance backups (create, list, restore, delete).
 //! - [`import`]: instances from other launchers (preview, then copy into a new instance).
 //! - [`crash`]: local crash analysis of an instance (causes with a hint, redacted evidence).
+//! - [`servers`]: server lists (`servers.dat` per instance, launcher favorites), status ping and
+//!   the arguments that join a server at start.
 //! - [`content`]: mod search, versions and files of Modrinth and CurseForge.
 //! - [`perf`]: performance profiles (`profiles::Catalog`, `profiles::ProfileId`).
 //! - [`manifest`], [`loaders`]: version and loader metadata; [`loaders::forge`] only names the
@@ -51,6 +53,7 @@ pub mod progress;
 mod rules;
 pub mod runlock;
 pub mod secret;
+pub mod servers;
 mod version;
 
 pub use error::{Error, Result};

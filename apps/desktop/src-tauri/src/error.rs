@@ -173,7 +173,15 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         | Error::BackupTooLarge
         | Error::BackupNotFound { .. }
         | Error::ImportInvalid(_)
-        | Error::ImportTooLarge => (ErrorCode::Internal, None),
+        | Error::ImportTooLarge
+        | Error::ServerListInvalid(_)
+        | Error::ServerAddressInvalid
+        | Error::ServerNotFound { .. }
+        | Error::ServerUnreachable
+        | Error::ServerTimeout
+        | Error::ServerAnswerInvalid(_)
+        | Error::ServerAnswerTooLarge
+        | Error::JoinUnsupported { .. } => (ErrorCode::Internal, None),
         Error::CompanionUnsupported { game, loader } => {
             loader_params(&mut put, loader, game);
             (ErrorCode::CompanionUnsupported, None)
@@ -1098,6 +1106,38 @@ mod mapping_tests {
                 &[],
             ),
             row(Error::ImportTooLarge, ErrorCode::Internal, None, &[]),
+            row(
+                Error::ServerListInvalid("too deep".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(Error::ServerAddressInvalid, ErrorCode::Internal, None, &[]),
+            row(
+                Error::ServerNotFound {
+                    address: "localhost".into(),
+                },
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(Error::ServerUnreachable, ErrorCode::Internal, None, &[]),
+            row(Error::ServerTimeout, ErrorCode::Internal, None, &[]),
+            row(
+                Error::ServerAnswerInvalid("bad length".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(Error::ServerAnswerTooLarge, ErrorCode::Internal, None, &[]),
+            row(
+                Error::JoinUnsupported {
+                    game: "24w14a".into(),
+                },
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
             row(
                 Error::CompanionUnsupported {
                     game: "1.12.2".into(),

@@ -160,6 +160,24 @@ pub enum Error {
     ImportInvalid(String),
     #[error("the folder to import is larger than the launcher accepts")]
     ImportTooLarge,
+    /// A `servers.dat` or the favorites file. The text is fixed and never quotes the file.
+    #[error("the server list is invalid: {0}")]
+    ServerListInvalid(String),
+    #[error("invalid server address; use host, host:port or [IPv6]:port")]
+    ServerAddressInvalid,
+    #[error("there is no server {address} in this list")]
+    ServerNotFound { address: String },
+    #[error("the server cannot be reached")]
+    ServerUnreachable,
+    #[error("the server did not answer in time")]
+    ServerTimeout,
+    /// The text is fixed and never quotes the server's answer.
+    #[error("the server sent an answer the launcher cannot read: {0}")]
+    ServerAnswerInvalid(String),
+    #[error("the server sent more than the launcher accepts")]
+    ServerAnswerTooLarge,
+    #[error("joining a server at start is not supported for game version {game}")]
+    JoinUnsupported { game: String },
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]
