@@ -169,9 +169,11 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         Error::CompanionData(_) => (ErrorCode::Internal, None),
         // Phase 8: the app has no view for these yet (the CLI has); codes of their own come with
         // the views.
-        Error::BackupInvalid(_) | Error::BackupTooLarge | Error::BackupNotFound { .. } => {
-            (ErrorCode::Internal, None)
-        }
+        Error::BackupInvalid(_)
+        | Error::BackupTooLarge
+        | Error::BackupNotFound { .. }
+        | Error::ImportInvalid(_)
+        | Error::ImportTooLarge => (ErrorCode::Internal, None),
         Error::CompanionUnsupported { game, loader } => {
             loader_params(&mut put, loader, game);
             (ErrorCode::CompanionUnsupported, None)
@@ -1089,6 +1091,13 @@ mod mapping_tests {
                 None,
                 &[],
             ),
+            row(
+                Error::ImportInvalid("the source changed".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(Error::ImportTooLarge, ErrorCode::Internal, None, &[]),
             row(
                 Error::CompanionUnsupported {
                     game: "1.12.2".into(),

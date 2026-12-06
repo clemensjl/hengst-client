@@ -174,6 +174,43 @@ enum Cmd {
         /// Instance id (its folder name)
         instance: String,
     },
+    /// Import an instance from Prism Launcher, MultiMC, the CurseForge app, the official
+    /// launcher or a plain game folder. Files are copied; the source is never changed.
+    Import(ImportArgs),
+}
+
+#[derive(clap::Args)]
+struct ImportArgs {
+    /// The instance folder (Prism, MultiMC, CurseForge), the official launcher's folder or a
+    /// game folder
+    dir: PathBuf,
+    /// Format of the folder (auto: by its files)
+    #[arg(long, value_enum, default_value_t = ImportFormat::Auto)]
+    format: ImportFormat,
+    /// Profile id of the official launcher; without it the profiles are listed
+    #[arg(long)]
+    profile: Option<String>,
+    /// Game version of a plain game folder
+    #[arg(long)]
+    game: Option<String>,
+    /// Mod loader of a plain game folder: fabric, quilt, legacy-fabric, neoforge or forge
+    #[arg(long, value_parser = LoaderKind::from_str)]
+    loader: Option<LoaderKind>,
+    /// Loader version of a plain game folder
+    #[arg(long, requires = "loader")]
+    loader_version: Option<String>,
+    /// Import without asking
+    #[arg(long)]
+    yes: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ImportFormat {
+    Auto,
+    Prism,
+    Curseforge,
+    Official,
+    Folder,
 }
 
 #[derive(Subcommand)]
@@ -701,8 +738,133 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 println!("{}", printable(&line));
             }
         }
+        Cmd::Import(args) => {
+            for line in import_cmd(&paths, args, &mut std::io::stdin().lock())? {
+                println!("{}", printable(&line));
+            }
+        }
     }
     Ok(())
+}
+
+/// `hengst import ...`: the lines to print. Asks on stderr and reads the answer from `input`
+/// unless `--yes` is given.
+fn import_cmd(
+    paths: &Paths,
+    args: ImportArgs,
+    input: &mut impl BufRead,
+) -> anyhow::Result<Vec<String>> {
+    use hengst_core::import::{self, Dropped, Format, SkipReason, Source};
+    /// Skipped paths printed one by one; the rest only counted.
+    const SHOWN: usize = 20;
+    let dir = args.dir;
+    let format = match args.format {
+        ImportFormat::Auto => match import::detect(&dir) {
+            Some(f) => f,
+            None if args.game.is_some() => Format::Folder,
+            None => anyhow::bail!(
+                "{} is no instance folder the launcher knows; for a plain game folder add --game <version>",
+                dir.display()
+            ),
+        },
+        ImportFormat::Prism => Format::Prism,
+        ImportFormat::Curseforge => Format::CurseForge,
+        ImportFormat::Official => Format::Official,
+        ImportFormat::Folder => Format::Folder,
+    };
+    let source = match format {
+        Format::Prism => Source::Prism(dir),
+        Format::CurseForge => Source::CurseForge(dir),
+        Format::Official => match args.profile {
+            Some(profile) => Source::Official { dir, profile },
+            None => {
+                let mut lines = vec![format!("Profiles of the launcher in {}:", dir.display())];
+                for p in import::official_profiles(&dir)? {
+                    lines.push(format!(
+                        "  {:<24} {}  {}",
+                        p.id,
+                        p.name,
+                        p.version.unwrap_or_default()
+                    ));
+                }
+                lines.push("Choose one with --profile <id>.".into());
+                return Ok(lines);
+            }
+        },
+        Format::Folder => Source::Folder {
+            dir,
+            game: args
+                .game
+                .ok_or_else(|| anyhow::anyhow!("a plain game folder needs --game <version>"))?,
+            loader: args
+                .loader
+                .map(|kind| hengst_core::instances::InstanceLoader {
+                    kind,
+                    version: args.loader_version,
+                }),
+        },
+    };
+    let preview = import::preview(&source)?;
+    let loader = preview.loader.as_ref().map_or(String::new(), |l| {
+        format!(" {} {}", l.kind, l.version.as_deref().unwrap_or(""))
+    });
+    let mut lines = vec![format!(
+        "Import {} ({}{}) from {}: {} files, {}",
+        preview.name,
+        preview.game,
+        loader.trim_end(),
+        preview.game_dir.display(),
+        grouped(preview.files as usize),
+        megabytes(preview.bytes)
+    )];
+    if let Some(mb) = preview.memory_mb {
+        lines.push(format!("Memory: {mb} MB"));
+    }
+    for d in &preview.dropped {
+        lines.push(
+            match d {
+                Dropped::JvmArgs => "Not taken over: JVM arguments",
+                Dropped::JavaPath => "Not taken over: Java path",
+                Dropped::Memory => "Not taken over: memory setting outside 512 to 65536 MB",
+            }
+            .into(),
+        );
+    }
+    for s in preview.skipped.iter().take(SHOWN) {
+        let why = match s.reason {
+            SkipReason::Link => "link",
+            SkipReason::Excluded => "launcher, account or log file",
+            SkipReason::Unsafe => "unsafe name",
+            SkipReason::Special => "not a file",
+        };
+        lines.push(format!("  skipped {} ({why})", s.path));
+    }
+    if preview.skipped.len() > SHOWN {
+        lines.push(format!(
+            "  and {} more skipped",
+            preview.skipped.len() - SHOWN
+        ));
+    }
+    if !args.yes {
+        for line in &lines {
+            eprintln!("{}", printable(line));
+        }
+        eprint!("Import? [y/N] ");
+        if !confirmed(input) {
+            lines.push("Nothing imported.".into());
+            return Ok(lines);
+        }
+    }
+    let inst = import::import(
+        paths,
+        &source,
+        &preview,
+        &|dir| Ok(std::fs::remove_dir_all(dir)?),
+        &CancelFlag::new(),
+        unix_now(),
+    )?;
+    lines.push(format!("Imported as {}", inst.id));
+    Ok(lines)
 }
 
 /// `hengst crash <instance>`: the lines to print.
@@ -1758,6 +1920,92 @@ mod tests {
             ["Read: latest.log", "No known cause found."]
         );
         assert!(crash_cmd(&paths, "missing").is_err());
+    }
+
+    fn import_args(dir: &std::path::Path, extra: &[&str]) -> ImportArgs {
+        let mut argv = vec![
+            "hengst".to_string(),
+            "import".into(),
+            dir.display().to_string(),
+        ];
+        argv.extend(extra.iter().map(|s| s.to_string()));
+        match Cli::try_parse_from(argv).unwrap().cmd {
+            Cmd::Import(args) => args,
+            _ => panic!("not an import"),
+        }
+    }
+
+    #[test]
+    fn import_previews_asks_and_copies_a_prism_instance() {
+        let (d, paths, _) = temp_home();
+        let src = d.path().join("prism");
+        std::fs::create_dir_all(src.join("minecraft/mods")).unwrap();
+        std::fs::write(
+            src.join("instance.cfg"),
+            "name=Pack\nOverrideMemory=true\nMaxMemAlloc=4096\nJvmArgs=-XX:+UseZGC\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.15.11"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(src.join("minecraft/mods/a.jar"), "jar").unwrap();
+        std::fs::write(src.join("minecraft/launcher_accounts.json"), "secret").unwrap();
+
+        let no = import_cmd(&paths, import_args(&src, &[]), &mut "n\n".as_bytes()).unwrap();
+        let all = no.join("\n");
+        assert!(all.contains("Pack"), "{all}");
+        assert!(all.contains("1.20.1"), "{all}");
+        assert!(all.contains("1 files"), "{all}");
+        assert!(all.contains("JVM arguments"), "{all}");
+        assert!(all.contains("launcher_accounts.json"), "{all}");
+        assert_eq!(no.last().unwrap(), "Nothing imported.");
+        assert_eq!(hengst_core::instances::list(&paths).unwrap().items.len(), 1);
+
+        let yes = import_cmd(
+            &paths,
+            import_args(&src, &["--format", "prism", "--yes"]),
+            &mut "".as_bytes(),
+        )
+        .unwrap();
+        let last = yes.last().unwrap();
+        assert!(last.starts_with("Imported as "), "{yes:?}");
+        let id = last.trim_start_matches("Imported as ");
+        let inst = hengst_core::instances::load(&paths, id).unwrap();
+        assert_eq!(inst.config.memory_mb, Some(4096));
+        assert!(inst.dir.join("mods/a.jar").exists());
+        assert!(!inst.dir.join("launcher_accounts.json").exists());
+    }
+
+    #[test]
+    fn import_lists_official_profiles_and_needs_a_game_for_a_plain_folder() {
+        let (d, paths, _) = temp_home();
+        let official = d.path().join("official");
+        std::fs::create_dir_all(&official).unwrap();
+        std::fs::write(
+            official.join("launcher_profiles.json"),
+            r#"{"profiles":{"p1":{"name":"Mine","type":"custom","lastVersionId":"1.21.11"}},"authenticationDatabase":{"x":{"accessToken":"SECRET-1"}}}"#,
+        )
+        .unwrap();
+        let listed = import_cmd(&paths, import_args(&official, &[]), &mut "".as_bytes()).unwrap();
+        let all = listed.join("\n");
+        assert!(
+            all.contains("p1") && all.contains("Mine") && all.contains("--profile"),
+            "{all}"
+        );
+        assert!(!all.contains("SECRET"), "{all}");
+
+        let plain = d.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert!(import_cmd(&paths, import_args(&plain, &[]), &mut "".as_bytes()).is_err());
+        let done = import_cmd(
+            &paths,
+            import_args(&plain, &["--game", "1.21.11", "--yes"]),
+            &mut "".as_bytes(),
+        )
+        .unwrap();
+        assert!(done.last().unwrap().starts_with("Imported as "), "{done:?}");
     }
 
     #[test]

@@ -155,6 +155,11 @@ pub enum Error {
     BackupTooLarge,
     #[error("there is no backup named {name} for this instance")]
     BackupNotFound { name: String },
+    /// The text is fixed and never quotes the foreign files' content.
+    #[error("cannot import: {0}")]
+    ImportInvalid(String),
+    #[error("the folder to import is larger than the launcher accepts")]
+    ImportTooLarge,
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]
