@@ -3,20 +3,23 @@
 //! local: nothing is sent anywhere.
 //!
 //! Security notes (the reviewer's checklist):
-//! - Files are chosen from directory listings only (fixed name patterns, at most `MAX_LISTED`
-//!   entries per folder), never from anything a log says. Folders and files that are links or
-//!   reparse points are not read (`symlink_metadata` before, `open_plain` on the handle).
+//! - Files are chosen from directory listings only (fixed name patterns, the `MAX_LISTED`
+//!   greatest matching names of at most `MAX_SCANNED` entries per folder), never from anything a
+//!   log says. Names with control or bidi characters or over `SOURCE_NAME_CHARS` characters are
+//!   skipped. Folders and files that are links or reparse points are not read
+//!   (`symlink_metadata` before, `open_plain` on the handle).
 //! - Bounded reads: at most `REPORT_BYTES` from the start of a crash report or JVM crash file and
 //!   the last `LOG_BYTES` of the log; invalid UTF-8 is replaced.
 //! - Text from the files is only matched, never used as a path, a command or a URL. Mod names
 //!   taken from it are reduced to a small character set, cut to `MOD_CHARS` and at most
 //!   `MAX_MODS` per cause.
-//! - Everything shown (`Finding::evidence`, `Cause::Unknown::description`) passes `sanitize`:
-//!   the caller's secrets through `game::Redactor` (as written, JSON-escaped, percent-encoded),
-//!   then values after `--accessToken`, the token in `token:<token>:<uuid>` session arguments,
-//!   JWT-shaped strings, the user profile folder (`USERPROFILE`) and any `X:\Users\<name>`,
-//!   `/home/<name>` or `/Users/<name>` are replaced; control and bidi characters are removed and
-//!   the text is cut to `EVIDENCE_CHARS` characters.
+//! - Everything shown (`Finding::evidence`, `Cause::Unknown::description`, mod names) passes
+//!   `sanitize_with`: the caller's secrets through `game::Redactor` (as written, JSON-escaped,
+//!   percent-encoded), then values after `--accessToken`, the token in `token:<token>:<uuid>`
+//!   session arguments, JWT-shaped strings, the launcher's data folder (`<data>`, wherever it
+//!   lies), the user profile folder (`USERPROFILE`), any `X:\Users\<name>`, `/home/<name>` or
+//!   `/Users/<name>`, and the account name (`USERNAME`) as a path part are replaced; control and
+//!   bidi characters are removed and the text is cut to `EVIDENCE_CHARS` characters.
 
 use crate::game::Redactor;
 use crate::instances::{instance_dir, is_link, open_plain};
@@ -31,6 +34,10 @@ use std::sync::LazyLock;
 const REPORT_BYTES: u64 = 1024 * 1024;
 const LOG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LISTED: usize = 1000;
+/// Folder entries read at most to find the newest names.
+const MAX_SCANNED: usize = 100_000;
+/// A source file name longer than this is not read or shown.
+const SOURCE_NAME_CHARS: usize = 128;
 const EVIDENCE_CHARS: usize = 300;
 const DESCRIPTION_CHARS: usize = 120;
 const MOD_CHARS: usize = 64;
@@ -259,14 +266,55 @@ static WINDOWS_USER: LazyLock<Regex> =
     LazyLock::new(|| re(r#"(?i)([A-Z]:[\\/]+Users[\\/]+)[^\\/"'<>|\r\n]+"#));
 static UNIX_USER: LazyLock<Regex> = LazyLock::new(|| re(r"(/home/|/Users/)[^/\s]+"));
 
-/// What is shown of a line from a file: secrets and user paths replaced, control and bidi
-/// characters removed, at most `EVIDENCE_CHARS` characters.
-pub(crate) fn sanitize(text: &str, secrets: &[&str]) -> String {
-    cut(&redact(text, secrets), EVIDENCE_CHARS)
+/// What is hidden in what is shown.
+pub(crate) struct Hide<'a> {
+    pub secrets: &'a [&'a str],
+    pub data_root: Option<&'a Path>,
+    pub account: Option<&'a str>,
 }
 
-fn redact(text: &str, secrets: &[&str]) -> String {
-    let mut s = Redactor::new(secrets).redact(text);
+impl<'a> Hide<'a> {
+    fn secrets(secrets: &'a [&'a str]) -> Self {
+        Hide {
+            secrets,
+            data_root: None,
+            account: None,
+        }
+    }
+}
+
+/// What is shown of a line from a file: secrets, the data folder and user paths replaced, control
+/// and bidi characters removed, at most `EVIDENCE_CHARS` characters.
+pub(crate) fn sanitize_with(text: &str, hide: &Hide) -> String {
+    cut(&redact(text, hide), EVIDENCE_CHARS)
+}
+
+/// `sanitize_with` for the caller's secrets only.
+#[cfg(test)]
+pub(crate) fn sanitize(text: &str, secrets: &[&str]) -> String {
+    sanitize_with(text, &Hide::secrets(secrets))
+}
+
+/// `root` as written, in either slash and any case, or `None` for a root without a name.
+fn path_pattern(root: &Path) -> Option<Regex> {
+    let text = root.to_string_lossy();
+    let parts: Vec<String> = text
+        .split(['\\', '/'])
+        .filter(|p| !p.is_empty())
+        .map(regex::escape)
+        .collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    Regex::new(&format!("(?i){}", parts.join(r"[\\/]+"))).ok()
+}
+
+fn redact(text: &str, hide: &Hide) -> String {
+    let mut s = Redactor::new(hide.secrets).redact(text);
+    // The data folder first: it may lie in the profile, and it may lie on another drive.
+    if let Some(re) = hide.data_root.and_then(path_pattern) {
+        s = re.replace_all(&s, "<data>").into_owned();
+    }
     if let Some(profile) = std::env::var("USERPROFILE").ok().filter(|p| p.len() >= 4) {
         if let Ok(own) = Regex::new(&format!("(?i){}", regex::escape(&profile))) {
             s = own.replace_all(&s, "%USERPROFILE%").into_owned();
@@ -280,19 +328,29 @@ fn redact(text: &str, secrets: &[&str]) -> String {
         .into_owned();
     s = JWT.replace_all(&s, REDACTED).into_owned();
     s = WINDOWS_USER.replace_all(&s, "${1}<user>").into_owned();
-    UNIX_USER.replace_all(&s, "${1}<user>").into_owned()
+    s = UNIX_USER.replace_all(&s, "${1}<user>").into_owned();
+    // The account name as a part of any path (a folder on another drive named after the user).
+    if let Some(name) = hide.account.filter(|n| n.chars().count() >= 2) {
+        if let Ok(re) = Regex::new(&format!(r"(?i)([\\/]){}([\\/]|$)", regex::escape(name))) {
+            s = re.replace_all(&s, "${1}<user>${2}").into_owned();
+        }
+    }
+    s
+}
+
+/// Control and bidi characters: never shown.
+fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
+        )
 }
 
 /// Without control and bidi characters, trimmed, at most `max` characters.
 fn cut(text: &str, max: usize) -> String {
     text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(
-                    c,
-                    '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
-                )
-        })
+        .filter(|c| !hidden_char(*c))
         .collect::<String>()
         .trim()
         .chars()
@@ -412,12 +470,19 @@ fn scan_line<'a>(s: &mut Scan<'a>, line: &'a str) {
     }
 }
 
-fn scan(text: &str, secrets: &[&str]) -> Vec<Finding> {
+fn scan(text: &str, hide: &Hide) -> Vec<Finding> {
     let mut s = Scan::default();
     for line in text.lines() {
         scan_line(&mut s, line);
     }
-    let shown = |line: &str| Some(sanitize(line, secrets));
+    let shown = |line: &str| Some(sanitize_with(line, hide));
+    // Mod names come from the file as well: hidden like any other text.
+    let named = |mods: Vec<String>| -> Vec<String> {
+        mods.iter()
+            .map(|m| cut(&redact(m, hide), MOD_CHARS))
+            .filter(|m| !m.is_empty())
+            .collect()
+    };
     let mut out = Vec::new();
     if let Some((needed, running, line)) = s.java {
         out.push(Finding {
@@ -436,7 +501,7 @@ fn scan(text: &str, secrets: &[&str]) -> Vec<Finding> {
     ] {
         if let Some((mods, line)) = slot {
             out.push(Finding {
-                cause: make(mods),
+                cause: make(named(mods)),
                 evidence: shown(line),
             });
         }
@@ -464,7 +529,7 @@ fn scan(text: &str, secrets: &[&str]) -> Vec<Finding> {
             cause: Cause::Unknown {
                 description: s
                     .description
-                    .map(|d| cut(&redact(d, secrets), DESCRIPTION_CHARS))
+                    .map(|d| cut(&redact(d, hide), DESCRIPTION_CHARS))
                     .filter(|d| !d.is_empty()),
             },
             evidence: s.exception.or(s.description).and_then(shown),
@@ -475,7 +540,7 @@ fn scan(text: &str, secrets: &[&str]) -> Vec<Finding> {
 
 /// The findings of one text (a crash report or a log), without the caller's secrets.
 pub fn analyze_text(text: &str) -> Vec<Finding> {
-    scan(text, &[])
+    scan(text, &Hide::secrets(&[]))
 }
 
 /// A plain folder (not a link) at `path`.
@@ -491,20 +556,32 @@ fn modified_secs(meta: &std::fs::Metadata) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-/// The newest plain file in the plain folder `dir` whose name `wanted` accepts.
+/// Whether a file name may be shown as it is: no control or bidi characters, at most
+/// `SOURCE_NAME_CHARS` characters. Other files are not read at all.
+fn showable_name(name: &str) -> bool {
+    name.chars().count() <= SOURCE_NAME_CHARS && !name.chars().any(hidden_char)
+}
+
+/// The newest plain file in the plain folder `dir` whose name `wanted` accepts. Of the matching
+/// names (at most `MAX_SCANNED` entries are read) the `MAX_LISTED` greatest are looked at: the
+/// names carry their date, so these are the newest even in a folder with thousands of reports.
 fn newest(dir: &Path, wanted: impl Fn(&str) -> bool) -> Option<(PathBuf, String, Option<u64>)> {
     if !plain_dir(dir) {
         return None;
     }
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .take(MAX_SCANNED)
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| wanted(n) && showable_name(n))
+        .collect();
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    names.truncate(MAX_LISTED);
     let mut best: Option<(PathBuf, String, Option<u64>)> = None;
-    for entry in std::fs::read_dir(dir).ok()?.take(MAX_LISTED).flatten() {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !wanted(&name) {
-            continue;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+    for name in names {
+        let path = dir.join(&name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
         if !meta.is_file() || is_link(&meta) {
@@ -512,7 +589,7 @@ fn newest(dir: &Path, wanted: impl Fn(&str) -> bool) -> Option<(PathBuf, String,
         }
         let modified = modified_secs(&meta);
         if best.as_ref().is_none_or(|b| modified > b.2) {
-            best = Some((entry.path(), name, modified));
+            best = Some((path, name, modified));
         }
     }
     best
@@ -584,9 +661,17 @@ pub fn analyze(paths: &Paths, id: &str, secrets: &[&str]) -> Result<Report> {
         false,
     );
 
+    // The data folder may lie outside the profile (D:\...), and the account name may name a
+    // folder anywhere: both are hidden too.
+    let account = std::env::var("USERNAME").ok();
+    let hide = Hide {
+        secrets,
+        data_root: Some(paths.root()),
+        account: account.as_deref(),
+    };
     let mut findings: Vec<Finding> = Vec::new();
     for text in &texts {
-        for f in scan(text, secrets) {
+        for f in scan(text, &hide) {
             let same =
                 |g: &Finding| std::mem::discriminant(&g.cause) == std::mem::discriminant(&f.cause);
             if !findings.iter().any(same) {

@@ -403,6 +403,112 @@ fn links_are_not_read() {
 }
 
 #[test]
+fn mod_names_are_redacted_too() {
+    let (_d, paths, id, dir) = instance();
+    put(
+        &dir,
+        "logs/latest.log",
+        "\tMod ID: 'plainsecret123', Requested by: 'x', Expected range: '[1,)'\n",
+    );
+    let report = analyze(&paths, &id, &["plainsecret123"]).unwrap();
+    let Cause::MissingDependency { mods } = &report.findings[0].cause else {
+        panic!("{:?}", report.findings);
+    };
+    assert!(!mods.iter().any(|m| m.contains("plainsecret")), "{mods:?}");
+    assert!(!mods[0].is_empty());
+}
+
+#[test]
+fn the_data_folder_and_the_account_name_are_redacted_outside_users() {
+    let hide = Hide {
+        secrets: &[],
+        data_root: Some(Path::new("D:\\Games\\Hengst Data")),
+        account: Some("alice"),
+    };
+    let shown = sanitize_with(
+        "java.lang.OutOfMemoryError in D:\\Games\\Hengst Data\\instances\\x\\mods and d:/games/hengst data/tmp and E:\\Backup\\alice\\saves and E:/alice/x",
+        &hide,
+    );
+    assert!(!shown.to_lowercase().contains("hengst data"), "{shown}");
+    assert!(!shown.contains("alice"), "{shown}");
+    assert!(shown.contains("<data>"), "{shown}");
+    assert!(shown.contains("instances"), "{shown}");
+    // The name as a word of the text, not a path part, stays.
+    let word = sanitize_with("OutOfMemoryError: alice in wonderland", &hide);
+    assert!(word.contains("alice in"), "{word}");
+
+    // In an analysis the instance's own data folder is the one hidden.
+    let (_d, paths, id, dir) = instance();
+    let root = paths.root().display().to_string();
+    put(
+        &dir,
+        "logs/latest.log",
+        &format!("java.lang.OutOfMemoryError at {root}\\instances\\{id}\\mods\\a.jar\n"),
+    );
+    let shown = analyze(&paths, &id, &[]).unwrap().findings[0]
+        .evidence
+        .clone()
+        .unwrap();
+    assert!(!shown.contains(&root), "{shown}");
+    assert!(shown.contains("<data>"), "{shown}");
+}
+
+#[test]
+fn the_newest_report_wins_among_more_than_the_listed_limit() {
+    let (_d, paths, id, dir) = instance();
+    std::fs::create_dir_all(dir.join("crash-reports")).unwrap();
+    for i in 0..MAX_LISTED + 5 {
+        put(
+            &dir,
+            &format!("crash-reports/crash-2026-01-01_00.{:04}-client.txt", i),
+            "all fine",
+        );
+    }
+    put(
+        &dir,
+        &format!(
+            "crash-reports/crash-2026-01-01_00.{:04}-client.txt",
+            MAX_LISTED + 5
+        ),
+        "Pixel format not accelerated",
+    );
+    let report = analyze(&paths, &id, &[]).unwrap();
+    assert_eq!(
+        report.sources[0].name,
+        format!("crash-2026-01-01_00.{:04}-client.txt", MAX_LISTED + 5)
+    );
+    assert_eq!(report.findings[0].cause, Cause::GraphicsDriver);
+}
+
+#[test]
+fn source_names_are_printable_and_short() {
+    let (_d, paths, id, dir) = instance();
+    put(
+        &dir,
+        "crash-reports/crash-old-client.txt",
+        "java.lang.OutOfMemoryError",
+    );
+    age(&dir.join("crash-reports/crash-old-client.txt"), 3600);
+    // Newer, but with names no view should show as they are.
+    put(
+        &dir,
+        "crash-reports/crash-\u{202e}txt.exe-client.txt",
+        "Pixel format not accelerated",
+    );
+    put(
+        &dir,
+        &format!("crash-reports/crash-{}.txt", "a".repeat(200)),
+        "Pixel format not accelerated",
+    );
+    let report = analyze(&paths, &id, &[]).unwrap();
+    assert_eq!(report.sources[0].name, "crash-old-client.txt");
+    for s in &report.sources {
+        assert!(s.name.chars().count() <= 128, "{}", s.name);
+        assert!(!s.name.chars().any(|c| c.is_control() || c == '\u{202e}'));
+    }
+}
+
+#[test]
 fn an_unknown_instance_is_refused() {
     let (_d, paths, _, _) = instance();
     assert!(analyze(&paths, "nothing", &[]).is_err());
