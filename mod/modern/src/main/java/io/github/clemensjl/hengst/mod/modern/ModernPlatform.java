@@ -126,6 +126,9 @@ public final class ModernPlatform implements Platform {
      */
     @Override
     public boolean sendChat(String message) {
+        if (message == null || message.isEmpty() || message.charAt(0) == '/') {
+            return false;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.player == null) {
             return false;

@@ -507,6 +507,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         vanillaTweaks(core);
         combatFeatures(core);
         cameraFeatures(core);
+        LegacyChatGameSteps.run(core); // M6
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);

@@ -41,7 +41,8 @@ class LegacyKeysTest {
             ids.add(k.id());
         }
         assertEquals(Arrays.asList("settings", "hud_editor", "stopwatch.toggle", "stopwatch.reset",
-                "zoom.hold", "freelook.hold", "toggle_sprint.sprint", "toggle_sprint.sneak"), ids);
+                "zoom.hold", "freelook.hold", "toggle_sprint.sprint", "toggle_sprint.sneak",
+                "auto_text.1", "auto_text.2", "auto_text.3"), ids);
     }
 
     @Test

@@ -21,7 +21,12 @@
     "ResourceReloadMixin",
     "ScoreboardMixin",
     "ScreenMixin",
-    "StatusBarsMixin"
+    "StatusBarsMixin",
+    "ChatHudMixin",
+    "ChatScreenMixin",
+    "ClientPlayNetworkHandlerMixin",
+    "LivingEntityRendererMixin",
+    "PlayerListHudNamesMixin"
   ],
   "injectors": {
     "defaultRequire": 1

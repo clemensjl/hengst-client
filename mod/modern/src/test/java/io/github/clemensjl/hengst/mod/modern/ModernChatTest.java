@@ -157,6 +157,7 @@ class ModernChatTest {
 
     @Test void sending_needs_a_connection() {
         assertFalse(new ModernPlatform().sendChat("hello"), "no game, no connection");
+        assertFalse(new ModernPlatform().sendChat("/kill"), "never a command");
     }
 
     // ---- 47 nick hider and 35 nametags ----

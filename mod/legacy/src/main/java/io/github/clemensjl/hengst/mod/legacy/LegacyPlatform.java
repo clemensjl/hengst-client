@@ -120,6 +120,25 @@ public final class LegacyPlatform implements Platform {
         }
     }
 
+    /**
+     * 46: one chat message, only what the core decided (the player's own option text, bounded). On 1.8.9 the server
+     * runs a chat message that starts with '/' as a command; the core never passes one, and this refuses it again.
+     * False without a player.
+     */
+    @Override
+    public boolean sendChat(String message) {
+        if (message == null || message.isEmpty() || message.charAt(0) == '/') {
+            return false;
+        }
+        MinecraftClient mc = MinecraftClient.getInstance();
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null) {
+            return false;
+        }
+        player.sendChatMessage(message);
+        return true;
+    }
+
     private static final class Game implements GameView {
         /**
          * {@code MinecraftClient.reloadResources} runs on every pack change in the pack screen, F3+T and for a server

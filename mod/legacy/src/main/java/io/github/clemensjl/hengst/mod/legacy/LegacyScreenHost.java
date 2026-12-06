@@ -127,6 +127,7 @@ public final class LegacyScreenHost extends Screen {
     /**
      * Presses and, while the host is open, key repeats (Screen.handleKeyboard calls this for every key-down event);
      * Escape goes to the core's screen like any other key. super is not called: it would close the screen on Escape.
+     * 1.8.9 delivers the typed character with the key: a printable one also goes to the core's text fields.
      */
     @Override
     protected void keyPressed(char id, int code) {
@@ -134,6 +135,10 @@ public final class LegacyScreenHost extends Screen {
             return;
         }
         ui.keyPressed(LegacyInput.uiKey(code), hasShiftDown(), hasControlDown());
+        char c = LegacyInput.typedChar(id);
+        if (c != 0 && !removed) {
+            ui.charTyped(c);
+        }
     }
 
     @Override
