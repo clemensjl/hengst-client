@@ -164,6 +164,9 @@ pub async fn prepare_with_progress(
             id: instance.to_string(),
         });
     }
+    // Someone holds the instance lock (an import still copying into it, a backup, a restore):
+    // wait a moment, then refuse, so that no game starts from a folder that is being written.
+    crate::instances::wait_unlocked(paths, instance)?;
 
     // A loader problem must surface before any library or jar is downloaded.
     let setup = match &opts.loader {

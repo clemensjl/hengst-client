@@ -175,3 +175,63 @@ async fn a_held_run_lock_refuses_before_any_download() {
         .collect();
     assert_eq!(fetched, ["/manifest.json", "/9.9.json"]);
 }
+
+/// The instance is locked (an import copies into it, a backup or restore runs): the preparation
+/// waits a moment, then refuses before any jar, library or asset is fetched.
+#[tokio::test]
+async fn a_held_instance_lock_refuses_before_any_download() {
+    let s = MockServer::start().await;
+    let u = s.uri();
+    let version = serde_json::to_vec(&json!({
+        "id": "9.9", "type": "release", "mainClass": "net.minecraft.client.main.Main",
+        "downloads": {"client": {"sha1": sha1_hex(b"client"), "size": 6, "url": format!("{u}/client.jar")}},
+        "libraries": []
+    }))
+    .unwrap();
+    let manifest = json!({"latest": {"release": "9.9", "snapshot": "9.9"}, "versions": [
+        {"id": "9.9", "type": "release", "url": format!("{u}/9.9.json"), "sha1": sha1_hex(&version), "releaseTime": "r"}
+    ]});
+    mount(&s, "/manifest.json", serde_json::to_vec(&manifest).unwrap()).await;
+    mount(&s, "/9.9.json", version).await;
+    mount(&s, "/client.jar", b"client".to_vec()).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    std::fs::create_dir_all(paths.tmp()).unwrap();
+    // What the instance lock is: an exclusive lock on this file.
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(paths.tmp().join("instance-9.9.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let opts = LaunchOptions {
+        version: "latest".into(),
+        instance: None,
+        account: Account::offline("Dev"),
+        java: None,
+        memory: Memory::Mb(1024),
+        loader: None,
+        gc: GcMode::Auto,
+        priority: Priority::Normal,
+    };
+    let ep = Endpoints {
+        manifest: format!("{u}/manifest.json"),
+        resources: u.clone(),
+        ..Endpoints::default()
+    };
+    let e = prepare(&paths, &opts, &ep).await.unwrap_err();
+    assert!(
+        matches!(&e, hengst_core::Error::LockTimeout { .. }),
+        "{e:?}"
+    );
+    let fetched: Vec<String> = s
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(fetched, ["/manifest.json", "/9.9.json"]);
+}

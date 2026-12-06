@@ -10,9 +10,13 @@
 //!   deserialized (of `launcher_profiles.json` only `profiles`, never the account database).
 //! - Files whose name hints at accounts or sign-in (`account`, `credential`, `token`, `msa` in any
 //!   case, at any depth) and the launcher's own top-level files and folders (`launcher_*`,
-//!   `versions`, `libraries`, `assets`, `runtime`, `natives`, `logs`, `crash-reports`, other
-//!   launchers' metadata, our `instance.json` and `hengst-content.json`) are skipped by name,
-//!   before they are even looked at, so they are never opened or copied.
+//!   `versions`, `libraries`, `assets`, `runtime`, `natives`, `logs`, `crash-reports`, any `*.log`,
+//!   the launcher's browser caches `webcache` and `webcache2`, the old launcher's `bin`, the game's
+//!   `debug` output, other launchers' metadata, our `instance.json` and `hengst-content.json`) are
+//!   skipped by name, before they are even looked at, so they are never opened or copied.
+//! - A game folder that is a drive root, the user profile or a folder above it, a program or
+//!   system folder, or the launcher's own data folder (or one above it) is refused before it is
+//!   walked.
 //! - The walk never follows links or reparse points (`symlink_metadata`, then `open_plain` on
 //!   copy), takes only names that `paths::portable_rel` accepts, and keeps limits on entries,
 //!   file size and total size. Copies go to `join_relative(new instance, rel)` with `create_new`
@@ -22,15 +26,19 @@
 //!   Nothing from a source is executed.
 //! - The game folder an official profile names must be an absolute local path on a drive letter
 //!   (no UNC, `\\?\`, device or relative path, no `..`) and a plain folder, not a link.
-//! - `import` re-checks the source and refuses when it differs from the preview; anything that
-//!   fails after the instance was made sends that instance to the caller's trash.
+//! - Copies make folders one level at a time, each checked to be no link
+//!   (`paths::make_dirs_below`).
+//! - `import` re-checks the source and refuses when it differs from the preview. The new instance
+//!   is locked until every file is copied (a start or delete waits and gives up); anything that
+//!   fails after it was made sends it to the caller's trash, and removes the folder for good when
+//!   the trash fails.
 
 use crate::instances::{
-    check_id, create, delete, is_link, load, open_plain, update, validate_name, Instance,
-    InstanceLoader, NewInstance,
+    check_id, create_locked, delete, instance_dir, is_link, load, open_plain, validate_name,
+    Instance, InstanceLoader, NewInstance,
 };
 use crate::loaders::LoaderKind;
-use crate::paths::{join_relative, portable_rel, validate_id, Paths};
+use crate::paths::{join_relative, make_dirs_below, portable_rel, validate_id, Paths};
 use crate::process::CancelFlag;
 use crate::{Error, Result};
 use regex::Regex;
@@ -135,7 +143,7 @@ pub(crate) const LIMITS: Limits = Limits {
 const MAX_SKIPS: usize = 1000;
 const MEMORY_MB: std::ops::RangeInclusive<u64> = 512..=65536;
 const NAME_HINTS: [&str; 4] = ["account", "credential", "token", "msa"];
-const TOP_EXCLUDED: [&str; 14] = [
+const TOP_EXCLUDED: [&str; 20] = [
     "versions",
     "libraries",
     "assets",
@@ -150,6 +158,17 @@ const TOP_EXCLUDED: [&str; 14] = [
     "mmc-pack.json",
     "minecraftinstance.json",
     "backups",
+    // The official launcher's embedded browser: HTTP cache, cookies, GPU cache (`webcache` in
+    // older launchers, `webcache2` since the Chromium update).
+    "webcache",
+    "webcache2",
+    // The old launcher's game jars and natives (1.5.2 and older), not game data.
+    "bin",
+    // The game's debug output (profiling, F3 + L recordings), not game data.
+    "debug",
+    // The official launcher's own logs on macOS (Windows writes them to `launcher_log.txt`).
+    "nativelog.txt",
+    "nativeupdaterlog.txt",
 ];
 
 fn invalid(why: &str) -> Error {
@@ -640,8 +659,56 @@ struct Item {
 /// Skipped by its name alone, before it is looked at.
 fn excluded(top: bool, name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
+    // Logs at the top (`output-client.log`, `hs_err_pid*.log`, ...) can hold tokens in clear.
     NAME_HINTS.iter().any(|h| lower.contains(h))
-        || (top && (TOP_EXCLUDED.contains(&lower.as_str()) || lower.starts_with("launcher_")))
+        || (top
+            && (TOP_EXCLUDED.contains(&lower.as_str())
+                || lower.starts_with("launcher_")
+                || lower.ends_with(".log")))
+}
+
+/// Whether `dir` is too broad to be a game folder: a drive root, the user profile or a folder
+/// above it, `%APPDATA%`, `%LOCALAPPDATA%`, a program or system folder (or inside Windows), or
+/// the launcher's own data folder or one above it (the copy would land in what is copied).
+fn too_broad(dir: &Path, paths: &Paths) -> bool {
+    // Compared without regard to case, as Windows does; the components drop trailing separators.
+    let norm = |p: &Path| {
+        std::path::absolute(p)
+            .ok()
+            .map(|a| PathBuf::from(a.to_string_lossy().to_lowercase()))
+    };
+    let Some(dir) = norm(dir) else {
+        return true;
+    };
+    if dir.parent().is_none() {
+        return true;
+    }
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| norm(Path::new(&v)))
+    };
+    let above = |p: Option<PathBuf>| p.is_some_and(|p| p.starts_with(&dir));
+    if above(var("USERPROFILE")) || above(norm(paths.root())) {
+        return true;
+    }
+    if [
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "PUBLIC",
+    ]
+    .iter()
+    .any(|name| var(name).as_ref() == Some(&dir))
+    {
+        return true;
+    }
+    ["SystemRoot", "windir"]
+        .iter()
+        .any(|name| var(name).is_some_and(|w| dir.starts_with(w)))
 }
 
 fn walk(root: &Path, limits: Limits) -> Result<(Vec<Item>, Vec<Skip>)> {
@@ -710,13 +777,19 @@ fn walk(root: &Path, limits: Limits) -> Result<(Vec<Item>, Vec<Skip>)> {
     Ok((items, skipped))
 }
 
-fn inspect(src: &Source, limits: Limits) -> Result<(ImportPreview, Vec<Item>)> {
+fn inspect(paths: &Paths, src: &Source, limits: Limits) -> Result<(ImportPreview, Vec<Item>)> {
     let meta = match src {
         Source::Prism(dir) => prism(dir, limits)?,
         Source::CurseForge(dir) => curseforge(dir, limits)?,
         Source::Official { dir, profile } => official(dir, profile, limits)?,
         Source::Folder { dir, game, loader } => folder(dir, game, loader)?,
     };
+    // Before anything is walked: a whole drive or profile is never an instance.
+    if too_broad(&meta.game_dir, paths) {
+        return Err(invalid(
+            "the game folder is a drive, the user folder, a system folder or the launcher's data folder; choose the instance's own game folder",
+        ));
+    }
     let (items, skipped) = walk(&meta.game_dir, limits)?;
     let preview = ImportPreview {
         format: meta.format,
@@ -733,13 +806,14 @@ fn inspect(src: &Source, limits: Limits) -> Result<(ImportPreview, Vec<Item>)> {
     Ok((preview, items))
 }
 
-/// Reads and checks a source; nothing is written.
-pub fn preview(src: &Source) -> Result<ImportPreview> {
-    preview_with(src, LIMITS)
+/// Reads and checks a source; nothing is written. `paths` is the launcher's data folder, which is
+/// never taken as a game folder.
+pub fn preview(paths: &Paths, src: &Source) -> Result<ImportPreview> {
+    preview_with(paths, src, LIMITS)
 }
 
-pub(crate) fn preview_with(src: &Source, limits: Limits) -> Result<ImportPreview> {
-    inspect(src, limits).map(|(preview, _)| preview)
+pub(crate) fn preview_with(paths: &Paths, src: &Source, limits: Limits) -> Result<ImportPreview> {
+    inspect(paths, src, limits).map(|(preview, _)| preview)
 }
 
 /// Makes a new instance from `src` and copies its files, when the source still reads as
@@ -761,10 +835,11 @@ fn copy(dir: &Path, items: &[Item], cancel: &CancelFlag) -> Result<()> {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let dest = join_relative(dir, &item.rel)?;
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
+        // Folders one level at a time, each checked to be no link, then the file create-new.
+        if let Some((parent, _)) = item.rel.rsplit_once('/') {
+            make_dirs_below(dir, parent)?;
         }
+        let dest = join_relative(dir, &item.rel)?;
         let source = open_plain(&item.abs).map_err(|_| changed())?;
         let mut out = std::fs::OpenOptions::new()
             .write(true)
@@ -790,13 +865,29 @@ pub(crate) fn import_with(
     now: u64,
     limits: Limits,
 ) -> Result<Instance> {
-    let (fresh, items) = inspect(src, limits)?;
+    import_seam(paths, src, preview, trash, cancel, now, limits, &|_| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn import_seam(
+    paths: &Paths,
+    src: &Source,
+    preview: &ImportPreview,
+    trash: &dyn Fn(&Path) -> Result<()>,
+    cancel: &CancelFlag,
+    now: u64,
+    limits: Limits,
+    seam: &dyn Fn(&Instance),
+) -> Result<Instance> {
+    let (fresh, items) = inspect(paths, src, limits)?;
     if fresh != *preview {
         return Err(invalid(
             "the folder changed since it was checked; check it again",
         ));
     }
-    let inst = create(
+    // The instance lock is held until every file is copied: a start or a delete of the new
+    // instance waits for it and then gives up (`LockTimeout`).
+    let (inst, lock) = create_locked(
         paths,
         &NewInstance {
             name: fresh.name,
@@ -804,16 +895,20 @@ pub(crate) fn import_with(
             loader: fresh.loader,
         },
         now,
+        fresh.memory_mb,
     )?;
-    let done = copy(&inst.dir, &items, cancel).and_then(|()| match fresh.memory_mb {
-        Some(mb) => update(paths, &inst.id, |c| c.memory_mb = Some(mb)).map(|_| ()),
-        None => Ok(()),
-    });
+    seam(&inst);
+    let done = copy(&inst.dir, &items, cancel);
+    drop(lock);
     match done {
         Ok(()) => load(paths, &inst.id),
         Err(e) => {
-            // The error of the import counts; a failed trash leaves the instance for the user.
+            // The error of the import counts. The new instance goes to the trash; if that fails,
+            // its folder (only copies, made by this import) is removed for good.
             let _ = delete(paths, &inst.id, trash);
+            if instance_dir(paths, &inst.id).is_ok() {
+                let _ = std::fs::remove_dir_all(&inst.dir);
+            }
             Err(e)
         }
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::instances::load;
+use crate::instances::{load, Instance};
 use crate::loaders::LoaderKind;
 use crate::Error;
 use std::collections::BTreeMap;
@@ -76,10 +76,10 @@ fn prism(src: &Path) {
 
 #[test]
 fn prism_instance_is_read_with_loader_memory_and_game_dir() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     prism(&src);
     assert_eq!(detect(&src), Some(Format::Prism));
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     assert_eq!(p.format, Format::Prism);
     assert_eq!(p.name, "My Pack");
     assert_eq!(p.game, "1.20.1");
@@ -93,7 +93,7 @@ fn prism_instance_is_read_with_loader_memory_and_game_dir() {
 
 #[test]
 fn multimc_dot_minecraft_folder_and_other_loaders_are_found() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     put(&src, "instance.cfg", b"name=Old\n");
     put(
         &src,
@@ -101,7 +101,7 @@ fn multimc_dot_minecraft_folder_and_other_loaders_are_found() {
         br#"{"components":[{"uid":"net.minecraft","version":"1.8.9"},{"uid":"net.legacyfabric.intermediary","version":"1.8.9"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.0"}]}"#,
     );
     put(&src, ".minecraft/options.txt", b"x");
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     assert_eq!(p.game_dir, src.join(".minecraft"));
     assert_eq!(p.loader, loader(LoaderKind::LegacyFabric, "0.16.0"));
     assert_eq!(p.memory_mb, None);
@@ -115,27 +115,27 @@ fn multimc_dot_minecraft_folder_and_other_loaders_are_found() {
             r#"{{"components":[{{"uid":"net.minecraft","version":"1.20.1"}},{{"uid":"{uid}","version":"1.2.3"}}]}}"#
         );
         put(&src, "mmc-pack.json", pack.as_bytes());
-        let p = preview(&Source::Prism(src.clone())).unwrap();
+        let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
         assert_eq!(p.loader, loader(kind, "1.2.3"), "{uid}");
     }
     let two = br#"{"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"net.minecraftforge","version":"1"},{"uid":"net.fabricmc.fabric-loader","version":"2"}]}"#;
     put(&src, "mmc-pack.json", two);
     assert!(matches!(
-        preview(&Source::Prism(src.clone())),
+        preview(&paths, &Source::Prism(src.clone())),
         Err(Error::ImportInvalid(_))
     ));
 }
 
 #[test]
 fn memory_out_of_range_is_dropped() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     prism(&src);
     put(
         &src,
         "instance.cfg",
         b"name=X\nOverrideMemory=true\nMaxMemAlloc=999999\n",
     );
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     assert_eq!(p.memory_mb, None);
     assert_eq!(p.dropped, [Dropped::Memory]);
 }
@@ -144,7 +144,7 @@ fn memory_out_of_range_is_dropped() {
 
 #[test]
 fn curseforge_loader_names_are_parsed() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     put(&src, "mods/a.jar", b"a");
     for (name, game, expected) in [
         (
@@ -173,7 +173,7 @@ fn curseforge_loader_names_are_parsed() {
         );
         put(&src, "minecraftinstance.json", json.as_bytes());
         assert_eq!(detect(&src), Some(Format::CurseForge));
-        let p = preview(&Source::CurseForge(src.clone())).unwrap();
+        let p = preview(&paths, &Source::CurseForge(src.clone())).unwrap();
         assert_eq!(p.loader, expected, "{name}");
         assert_eq!(p.game, game);
         assert_eq!(p.memory_mb, Some(5120));
@@ -186,7 +186,7 @@ fn curseforge_loader_names_are_parsed() {
         br#"{"name":"Pack","gameVersion":"1.20.1","baseModLoader":{"name":"optifine-hd"}}"#,
     );
     assert!(matches!(
-        preview(&Source::CurseForge(src.clone())),
+        preview(&paths, &Source::CurseForge(src.clone())),
         Err(Error::ImportInvalid(_))
     ));
 }
@@ -215,7 +215,7 @@ fn official(src: &Path, game_dir: &Path, version: &str, kind: &str) {
 
 #[test]
 fn official_profile_versions_are_parsed() {
-    let (d, _paths, src) = home();
+    let (d, paths, src) = home();
     let game_dir = d.path().join("game");
     put(&game_dir, "options.txt", b"x");
     for (version, game, expected) in [
@@ -253,10 +253,13 @@ fn official_profile_versions_are_parsed() {
     ] {
         official(&src, &game_dir, version, "custom");
         assert_eq!(detect(&src), Some(Format::Official));
-        let p = preview(&Source::Official {
-            dir: src.clone(),
-            profile: "abc".into(),
-        })
+        let p = preview(
+            &paths,
+            &Source::Official {
+                dir: src.clone(),
+                profile: "abc".into(),
+            },
+        )
         .unwrap();
         assert_eq!(p.game, game, "{version}");
         assert_eq!(p.loader, expected, "{version}");
@@ -271,7 +274,7 @@ fn official_profile_versions_are_parsed() {
 
 #[test]
 fn official_profiles_without_a_fixed_or_known_version_are_refused() {
-    let (d, _paths, src) = home();
+    let (d, paths, src) = home();
     let game_dir = d.path().join("game");
     std::fs::create_dir_all(&game_dir).unwrap();
     for (version, kind) in [
@@ -280,45 +283,57 @@ fn official_profiles_without_a_fixed_or_known_version_are_refused() {
         ("neoforge-99.1.1", "custom"),
     ] {
         official(&src, &game_dir, version, kind);
-        let err = preview(&Source::Official {
-            dir: src.clone(),
-            profile: "abc".into(),
-        })
+        let err = preview(
+            &paths,
+            &Source::Official {
+                dir: src.clone(),
+                profile: "abc".into(),
+            },
+        )
         .unwrap_err();
         assert!(matches!(err, Error::ImportInvalid(_)), "{version}: {err:?}");
     }
-    assert!(preview(&Source::Official {
-        dir: src.clone(),
-        profile: "nope".into()
-    })
+    assert!(preview(
+        &paths,
+        &Source::Official {
+            dir: src.clone(),
+            profile: "nope".into()
+        }
+    )
     .is_err());
 }
 
 #[test]
 fn official_auth_database_is_never_kept_or_shown() {
-    let (d, _paths, src) = home();
+    let (d, paths, src) = home();
     let game_dir = d.path().join("game");
     std::fs::create_dir_all(&game_dir).unwrap();
     official(&src, &game_dir, "1.21.11", "custom");
-    let p = preview(&Source::Official {
-        dir: src.clone(),
-        profile: "abc".into(),
-    })
+    let p = preview(
+        &paths,
+        &Source::Official {
+            dir: src.clone(),
+            profile: "abc".into(),
+        },
+    )
     .unwrap();
     let shown = format!("{p:?} {:?}", official_profiles(&src).unwrap());
     assert!(!shown.contains("SECRET-TOKEN"), "{shown}");
     assert!(!shown.contains("example.com"), "{shown}");
-    let err = preview(&Source::Official {
-        dir: src.clone(),
-        profile: "nope".into(),
-    })
+    let err = preview(
+        &paths,
+        &Source::Official {
+            dir: src.clone(),
+            profile: "nope".into(),
+        },
+    )
     .unwrap_err();
     assert!(!format!("{err} {err:?}").contains("SECRET"));
 }
 
 #[test]
 fn unc_relative_and_linked_game_dirs_are_refused() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     for bad in [
         "\\\\server\\share\\mc",
         "\\\\?\\C:\\mc",
@@ -326,10 +341,13 @@ fn unc_relative_and_linked_game_dirs_are_refused() {
         "C:mc",
     ] {
         official(&src, Path::new(bad), "1.21.11", "custom");
-        let err = preview(&Source::Official {
-            dir: src.clone(),
-            profile: "abc".into(),
-        })
+        let err = preview(
+            &paths,
+            &Source::Official {
+                dir: src.clone(),
+                profile: "abc".into(),
+            },
+        )
         .unwrap_err();
         assert!(matches!(err, Error::ImportInvalid(_)), "{bad}: {err:?}");
     }
@@ -349,17 +367,20 @@ fn junction(link: &Path, target: &Path) {
 #[cfg(windows)]
 #[test]
 fn a_linked_game_dir_is_refused() {
-    let (d, _paths, src) = home();
+    let (d, paths, src) = home();
     let real = d.path().join("real");
     std::fs::create_dir_all(&real).unwrap();
     let link = d.path().join("link");
     junction(&link, &real);
     official(&src, &link, "1.21.11", "custom");
     assert!(matches!(
-        preview(&Source::Official {
-            dir: src.clone(),
-            profile: "abc".into()
-        }),
+        preview(
+            &paths,
+            &Source::Official {
+                dir: src.clone(),
+                profile: "abc".into()
+            }
+        ),
         Err(Error::ImportInvalid(_))
     ));
 }
@@ -406,7 +427,7 @@ fn account_launcher_log_and_protected_files_are_never_copied() {
         hold_exclusively(&mc.join("launcher_msa_credentials.bin")),
         hold_exclusively(&mc.join("accounts.json")),
     ];
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     assert_eq!(p.files, 3, "{:?}", p.skipped);
     let inst = import(
         &paths,
@@ -433,7 +454,7 @@ fn an_import_copies_sets_memory_and_never_writes_the_source() {
     let (_d, paths, src) = home();
     prism(&src);
     let before = snapshot(&src);
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     let inst = import(
         &paths,
         &Source::Prism(src.clone()),
@@ -470,7 +491,7 @@ fn links_in_the_source_are_not_followed() {
     let outside = d.path().join("outside");
     put(&outside, "secret.txt", b"secret");
     junction(&src.join("minecraft").join("linked"), &outside);
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     assert!(p.skipped.contains(&Skip {
         path: "linked".into(),
         reason: SkipReason::Link
@@ -489,16 +510,16 @@ fn links_in_the_source_are_not_followed() {
 
 #[test]
 fn limits_are_kept() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     prism(&src);
     let few = Limits { files: 2, ..LIMITS };
     assert!(matches!(
-        preview_with(&Source::Prism(src.clone()), few),
+        preview_with(&paths, &Source::Prism(src.clone()), few),
         Err(Error::ImportTooLarge)
     ));
     let small = Limits { entry: 4, ..LIMITS };
     assert!(matches!(
-        preview_with(&Source::Prism(src.clone()), small),
+        preview_with(&paths, &Source::Prism(src.clone()), small),
         Err(Error::ImportTooLarge)
     ));
     let tight = Limits {
@@ -506,7 +527,7 @@ fn limits_are_kept() {
         ..LIMITS
     };
     assert!(matches!(
-        preview_with(&Source::Prism(src.clone()), tight),
+        preview_with(&paths, &Source::Prism(src.clone()), tight),
         Err(Error::ImportTooLarge)
     ));
     put(&src, "mmc-pack.json", &vec![b' '; 2048]);
@@ -515,7 +536,7 @@ fn limits_are_kept() {
         ..LIMITS
     };
     assert!(matches!(
-        preview_with(&Source::Prism(src.clone()), meta),
+        preview_with(&paths, &Source::Prism(src.clone()), meta),
         Err(Error::ImportTooLarge)
     ));
 }
@@ -524,7 +545,7 @@ fn limits_are_kept() {
 fn a_changed_source_is_refused_and_a_failed_import_trashes_the_new_instance() {
     let (_d, paths, src) = home();
     prism(&src);
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     put(&src, "minecraft/new.txt", b"new");
     let err = import(
         &paths,
@@ -539,7 +560,7 @@ fn a_changed_source_is_refused_and_a_failed_import_trashes_the_new_instance() {
     assert!(crate::instances::list(&paths).unwrap().items.is_empty());
 
     // A cancel after the instance was made: it goes to the trash.
-    let p = preview(&Source::Prism(src.clone())).unwrap();
+    let p = preview(&paths, &Source::Prism(src.clone())).unwrap();
     let cancel = CancelFlag::new();
     cancel.cancel();
     let trashed = std::cell::RefCell::new(Vec::new());
@@ -571,7 +592,7 @@ fn a_folder_import_takes_the_given_version() {
         game: "1.21.11".into(),
         loader: loader(LoaderKind::Fabric, "0.17.3"),
     };
-    let p = preview(&source).unwrap();
+    let p = preview(&paths, &source).unwrap();
     assert_eq!(p.name, "source");
     assert_eq!(p.files, 1);
     let inst = import(&paths, &source, &p, &no_trash, &CancelFlag::new(), 7).unwrap();
@@ -581,15 +602,201 @@ fn a_folder_import_takes_the_given_version() {
         game: "../1.21".into(),
         loader: None,
     };
-    assert!(preview(&bad).is_err());
+    assert!(preview(&paths, &bad).is_err());
+}
+
+#[test]
+fn browser_caches_launcher_logs_and_debug_output_are_not_copied() {
+    let (_d, paths, src) = home();
+    // The official launcher's folder without a gameDir: the whole folder is the game folder.
+    put(
+        &src,
+        "launcher_profiles.json",
+        br#"{"profiles":{"p":{"name":"Mine","type":"custom","lastVersionId":"1.21.11"}}}"#,
+    );
+    put(&src, "saves/w/level.dat", b"level");
+    put(&src, "options.txt", b"fov:70");
+    for rel in [
+        "webcache/Cookies",
+        "webcache/Cache/data_0",
+        "webcache2/Default/Cache/data_0",
+        "webcache2/Default/Network/Cookies",
+        "bin/minecraft.jar",
+        "debug/profiling.txt",
+        "output-client.log",
+        "output-server.log",
+        "nativelog.txt",
+        "nativeUpdaterLog.txt",
+        "launcher_log.txt",
+        "launcher_cef_log.txt",
+        "hs_err_pid4242.log",
+    ] {
+        put(&src, rel, b"secret");
+    }
+    let source = Source::Official {
+        dir: src.clone(),
+        profile: "p".into(),
+    };
+    let p = preview(&paths, &source).unwrap();
+    assert_eq!(p.files, 2, "{:?}", p.skipped);
+    let inst = import(&paths, &source, &p, &no_trash, &CancelFlag::new(), 7).unwrap();
+    for content in snapshot(&inst.dir).values() {
+        assert_ne!(content, b"secret");
+    }
+}
+
+#[test]
+fn very_deep_paths_are_skipped() {
+    let (_d, paths, src) = home();
+    let deep = vec!["d"; crate::paths::MAX_REL_DEPTH].join("/");
+    put(&src, &format!("{deep}/x.txt"), b"x");
+    put(&src, "options.txt", b"x");
+    let source = Source::Folder {
+        dir: src.clone(),
+        game: "1.21.11".into(),
+        loader: None,
+    };
+    let p = preview(&paths, &source).unwrap();
+    assert_eq!(p.files, 1);
+    assert!(
+        p.skipped
+            .iter()
+            .any(|s| s.reason == SkipReason::Unsafe && s.path.ends_with("/x.txt")),
+        "{:?}",
+        p.skipped
+    );
+}
+
+#[test]
+fn drives_user_and_system_folders_and_the_data_folder_are_refused_as_game_folders() {
+    let (d, paths, src) = home();
+    let mut broad = vec![
+        PathBuf::from("C:\\"),
+        paths.root().to_path_buf(),
+        d.path().to_path_buf(),
+    ];
+    for var in ["USERPROFILE", "SystemRoot", "ProgramData"] {
+        if let Some(v) = std::env::var_os(var) {
+            broad.push(PathBuf::from(v));
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        // A folder above the profile (C:\Users) holds it.
+        broad.push(PathBuf::from(profile).parent().unwrap().to_path_buf());
+    }
+    for dir in &broad {
+        official(&src, dir, "1.21.11", "custom");
+        let err = preview(
+            &paths,
+            &Source::Official {
+                dir: src.clone(),
+                profile: "abc".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, Error::ImportInvalid(_)),
+            "{}: {err:?}",
+            dir.display()
+        );
+        let err = preview(
+            &paths,
+            &Source::Folder {
+                dir: dir.clone(),
+                game: "1.21.11".into(),
+                loader: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, Error::ImportInvalid(_)),
+            "{}: {err:?}",
+            dir.display()
+        );
+    }
+    // An ordinary folder is fine.
+    let game = d.path().join("game");
+    put(&game, "options.txt", b"x");
+    official(&src, &game, "1.21.11", "custom");
+    preview(
+        &paths,
+        &Source::Official {
+            dir: src.clone(),
+            profile: "abc".into(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_new_instance_is_locked_while_its_files_are_copied() {
+    let (_d, paths, src) = home();
+    prism(&src);
+    let source = Source::Prism(src.clone());
+    let p = preview(&paths, &source).unwrap();
+    let seen = std::cell::Cell::new(false);
+    let inst = import_seam(
+        &paths,
+        &source,
+        &p,
+        &no_trash,
+        &CancelFlag::new(),
+        7,
+        LIMITS,
+        &|inst: &Instance| {
+            seen.set(true);
+            assert!(
+                crate::instances::try_lock_instance(&paths, &inst.id)
+                    .unwrap()
+                    .is_none(),
+                "the instance is locked"
+            );
+            // A start waits a moment for the lock, then gives up.
+            assert!(matches!(
+                crate::instances::wait_unlocked(&paths, &inst.id),
+                Err(Error::LockTimeout { .. })
+            ));
+        },
+    )
+    .unwrap();
+    assert!(seen.get());
+    assert!(crate::instances::try_lock_instance(&paths, &inst.id)
+        .unwrap()
+        .is_some());
+    assert_eq!(load(&paths, &inst.id).unwrap().config.memory_mb, Some(6144));
+}
+
+#[test]
+fn a_failed_import_leaves_no_folder_even_when_the_trash_fails() {
+    let (_d, paths, src) = home();
+    prism(&src);
+    let source = Source::Prism(src.clone());
+    let p = preview(&paths, &source).unwrap();
+    let cancel = CancelFlag::new();
+    cancel.cancel();
+    let err = import(
+        &paths,
+        &source,
+        &p,
+        &|_| Err(Error::Io(std::io::Error::other("bin full"))),
+        &cancel,
+        7,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Cancelled), "{err:?}");
+    assert!(crate::instances::list(&paths).unwrap().items.is_empty());
+    let left = std::fs::read_dir(paths.root().join("instances"))
+        .map(|rd| rd.count())
+        .unwrap_or(0);
+    assert_eq!(left, 0, "no folder is left in instances/");
 }
 
 #[test]
 fn detect_knows_nothing_of_an_empty_folder() {
-    let (_d, _paths, src) = home();
+    let (_d, paths, src) = home();
     assert_eq!(detect(&src), None);
     assert!(matches!(
-        preview(&Source::Prism(src.clone())),
+        preview(&paths, &Source::Prism(src.clone())),
         Err(Error::ImportInvalid(_))
     ));
 }

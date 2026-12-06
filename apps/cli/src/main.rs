@@ -972,7 +972,7 @@ fn import_cmd(
                 }),
         },
     };
-    let preview = import::preview(&source)?;
+    let preview = import::preview(paths, &source)?;
     let loader = preview.loader.as_ref().map_or(String::new(), |l| {
         format!(" {} {}", l.kind, l.version.as_deref().unwrap_or(""))
     });
@@ -1013,10 +1013,11 @@ fn import_cmd(
             preview.skipped.len() - SHOWN
         ));
     }
+    // The preview (path and size) is shown before anything is copied, also with --yes.
+    for line in &lines {
+        eprintln!("{}", printable(line));
+    }
     if !args.yes {
-        for line in &lines {
-            eprintln!("{}", printable(line));
-        }
         eprint!("Import? [y/N] ");
         if !confirmed(input) {
             lines.push("Nothing imported.".into());
@@ -2411,6 +2412,12 @@ mod tests {
         .unwrap();
         let last = yes.last().unwrap();
         assert!(last.starts_with("Imported as "), "{yes:?}");
+        // With --yes the preview names the folder and the size too.
+        let shown = src.join("minecraft").display().to_string();
+        assert!(
+            yes[0].contains(&shown) && yes[0].contains("1 files"),
+            "{yes:?}"
+        );
         let id = last.trim_start_matches("Imported as ");
         let inst = hengst_core::instances::load(&paths, id).unwrap();
         assert_eq!(inst.config.memory_mb, Some(4096));

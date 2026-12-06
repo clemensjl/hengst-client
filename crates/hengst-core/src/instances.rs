@@ -530,6 +530,18 @@ pub(crate) fn try_lock_instance(paths: &Paths, id: &str) -> Result<Option<std::f
     }
 }
 
+/// Waits up to three seconds until nobody holds the lock of instance `id` (an import copying
+/// into it, a backup, a restore), then lets it go: `LockTimeout` when it stays held. A start
+/// checks this, so it never runs from a folder that is still being written.
+pub(crate) fn wait_unlocked(paths: &Paths, id: &str) -> Result<()> {
+    let short = LockTiming {
+        notice_after: Duration::from_secs(1),
+        limit: Duration::from_secs(3),
+    };
+    drop(lock_instance(paths, id, short)?);
+    Ok(())
+}
+
 /// The lock of an instance that exists: checked before, so an id that names nothing never leaves a
 /// lock file behind, and after, because the folder may have gone while this waited.
 pub(crate) fn lock_existing(paths: &Paths, id: &str) -> Result<std::fs::File> {
@@ -571,6 +583,17 @@ fn config_bytes(config: &InstanceConfig, mut base: JsonMap) -> Result<Vec<u8>> {
 /// that name (in any case) is taken. An existing folder is never used. `game` must be a concrete
 /// version id; whether it exists is up to the caller.
 pub fn create(paths: &Paths, new: &NewInstance, now: u64) -> Result<Instance> {
+    create_locked(paths, new, now, None).map(|(inst, _)| inst)
+}
+
+/// `create`, with `memory_mb` set, returning the instance lock still held: nothing else changes,
+/// deletes or starts the new instance until the caller drops it (an import fills it first).
+pub(crate) fn create_locked(
+    paths: &Paths,
+    new: &NewInstance,
+    now: u64,
+    memory_mb: Option<u32>,
+) -> Result<(Instance, std::fs::File)> {
     let name = validate_name(&new.name)?;
     if matches!(
         new.game.as_str(),
@@ -595,7 +618,7 @@ pub fn create(paths: &Paths, new: &NewInstance, now: u64) -> Result<Instance> {
         name,
         game: new.game.clone(),
         loader: new.loader.clone(),
-        memory_mb: None,
+        memory_mb,
         java: None,
         created_at: now,
         last_played: None,
@@ -614,7 +637,7 @@ pub fn create(paths: &Paths, new: &NewInstance, now: u64) -> Result<Instance> {
         if taken.contains(&id.to_ascii_lowercase()) {
             continue;
         }
-        let _lock = lock_instance(paths, &id, LOCK_TIMING)?;
+        let lock = lock_instance(paths, &id, LOCK_TIMING)?;
         let dir = paths.instance(&id);
         match std::fs::create_dir(&dir) {
             Ok(()) => {}
@@ -630,7 +653,7 @@ pub fn create(paths: &Paths, new: &NewInstance, now: u64) -> Result<Instance> {
             let _ = std::fs::remove_dir(&dir);
             return Err(e);
         }
-        return Ok(Instance { id, dir, config });
+        return Ok((Instance { id, dir, config }, lock));
     }
     Err(Error::InstanceExists { id: base })
 }
