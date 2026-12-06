@@ -3169,7 +3169,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     }
 
     /** Removes shown and queued toasts (advancements, recipes); they cover the top right of the screen. */
-    private static void clearToasts(ClientGameTestContext ctx) {
+    static void clearToasts(ClientGameTestContext ctx) {
         ctx.runOnClient(mc -> {
             //? if >=26.1 {
             mc.gui.toastManager().clear();

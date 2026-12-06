@@ -82,6 +82,9 @@ loom {
             inherit clientGameTest
             runDir 'build/run/clientGameTestServer'
             property 'hengst.gametest.phase', 'server'
+            // The synchronizer keeps the client in step with an integrated server; with a real connection it stops
+            // the game ("interfacing with packets at a lower level").
+            property 'fabric.client.gametest.disableNetworkSynchronizer', 'true'
             property 'hengst.testserver.a', providers.gradleProperty('testServerA').getOrElse('')
             property 'hengst.testserver.b', providers.gradleProperty('testServerB').getOrElse('')
             property 'hengst.testserver.rcon.a', providers.gradleProperty('testRconA').getOrElse('')

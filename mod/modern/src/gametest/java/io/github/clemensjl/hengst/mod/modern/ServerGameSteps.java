@@ -136,7 +136,11 @@ final class ServerGameSteps {
         waitText("server_address", t -> t.contains("127.0.0.1"), 3_000, "server address in the HUD");
         pass("M1b server address in the HUD: " + text("server_address"));
 
-        // 19: the number in the player list (shown on a server even alone).
+        // 19: the number in the player list (shown on a server even alone). The server measures the latency with its
+        // keep-alive (every 15 s); before that it is 0 and the tweak shows "?". Over loopback it may stay 0.
+        for (int i = 0; i < 25 * 20 && ctx.computeOnClient(mc -> ownInfo(mc).getLatency()) <= 0; i += 20) {
+            ctx.waitTicks(20);
+        }
         int latency = ctx.computeOnClient(mc -> ownInfo(mc).getLatency());
         int colour = ctx.computeOnClient(mc -> core.tabPingTweak().colour(latency)) & 0xFFFFFF;
         String number = ctx.computeOnClient(mc -> core.tabPingTweak().text(latency));
@@ -332,11 +336,15 @@ final class ServerGameSteps {
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError(e);
             }
+            // The switch takes effect with the next configuration pass, as on closing the settings (LockView).
+            core.applyConfigForTest();
         });
         ctx.waitTicks(2);
     }
 
     private int tabPixels(int colour, String shot) {
+        // The "chat messages can't be verified" toast of an offline server covers the top of the player list.
+        HengstClientGameTest.clearToasts(ctx);
         ctx.getInput().holdKey(o -> o.keyPlayerList);
         ctx.waitTicks(4);
         BufferedImage img = shot(shot);
@@ -344,7 +352,11 @@ final class ServerGameSteps {
         int n = 0;
         for (int y = 0; y < img.getHeight() / 3; y++) {
             for (int x = 0; x < img.getWidth(); x++) {
-                if ((img.getRGB(x, y) & 0xFFFFFF) == colour) {
+                // The game draws the grey AAAAAA as A8A8A8: a few steps per channel are allowed.
+                int p = img.getRGB(x, y);
+                if (Math.abs(((p >> 16) & 0xFF) - ((colour >> 16) & 0xFF)) <= 4
+                        && Math.abs(((p >> 8) & 0xFF) - ((colour >> 8) & 0xFF)) <= 4
+                        && Math.abs((p & 0xFF) - (colour & 0xFF)) <= 4) {
                     n++;
                 }
             }
