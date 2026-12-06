@@ -73,6 +73,19 @@ loom {
             runDir 'build/run/clientGameTest'
             property 'hengst.gametest.phase', 'restart'
         }
+        // Checks against two local vanilla test servers on 127.0.0.1 (ServerGameSteps), started by hand; e.g.
+        // -PtestServerA=127.0.0.1:25591 -PtestServerB=localhost:25592 -PtestRconA=25593 -PtestRconB=25594
+        // -PtestRconPassword=... Run directory build/run/clientGameTestServer.
+        clientGameTestServer {
+            inherit clientGameTest
+            runDir 'build/run/clientGameTestServer'
+            property 'hengst.gametest.phase', 'server'
+            property 'hengst.testserver.a', providers.gradleProperty('testServerA').getOrElse('')
+            property 'hengst.testserver.b', providers.gradleProperty('testServerB').getOrElse('')
+            property 'hengst.testserver.rcon.a', providers.gradleProperty('testRconA').getOrElse('')
+            property 'hengst.testserver.rcon.b', providers.gradleProperty('testRconB').getOrElse('')
+            property 'hengst.testserver.rcon.password', providers.gradleProperty('testRconPassword').getOrElse('')
+        }
     }
 }
 
@@ -99,6 +112,10 @@ tasks.named('runClientGameTest') {
 tasks.named('runClientGameTestRestart') {
     dependsOn muteGameTestSound
     mustRunAfter 'runClientGameTest'
+}
+def muteServerTestSound = registerMuteTask('muteServerTestSound', file('build/run/clientGameTestServer'))
+tasks.named('runClientGameTestServer') {
+    dependsOn muteServerTestSound
 }
 tasks.register('clientGameTests') {
     group = 'verification'

@@ -140,6 +140,11 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         });
         // After the mod's own tick listener (registered at client init): the measured extra key dispatch.
         ClientTickEvents.END_CLIENT_TICK.register(HengstClientGameTest::measureDispatch);
+        if ("server".equals(System.getProperty("hengst.gametest.phase"))) {
+            // Only the checks against the local test servers (ServerGameSteps), no single-player world.
+            ServerGameSteps.run(ctx, HengstModernMod.core());
+            return;
+        }
         try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
             //? if >=26.1 {
             world.getConnection().waitForChunksRender();
