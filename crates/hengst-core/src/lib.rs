@@ -54,6 +54,7 @@ mod rules;
 pub mod runlock;
 pub mod secret;
 pub mod servers;
+mod text;
 mod version;
 
 pub use error::{Error, Result};

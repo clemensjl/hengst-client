@@ -1,6 +1,6 @@
 use super::nbt::{self, Tag};
 use super::ping::{ping_with, Limits};
-use super::srv::{pick, SrvRecord};
+use super::srv::{answers, pick, Answer, SrvRecord, Target, MAX_RECORDS, SECTION_ANSWER};
 use super::*;
 use crate::instances::{create, NewInstance};
 use crate::Error;
@@ -326,6 +326,74 @@ fn names_are_checked() {
     assert!(add_favorite(&paths, &"x".repeat(65), &addr("example.org")).is_err());
 }
 
+#[test]
+fn new_names_with_direction_or_invisible_characters_are_refused() {
+    let (_d, paths, id) = home();
+    for bad in [
+        "Evil\u{202E}gnp.exe",
+        "a\u{200B}b",
+        "a\u{2066}b\u{2069}",
+        "line\u{2028}break",
+        "\u{FEFF}bom",
+        "join\u{2060}er",
+        "mark\u{200E}",
+    ] {
+        assert!(
+            matches!(
+                add_favorite(&paths, bad, &addr("example.org")),
+                Err(Error::InvalidInstanceName(_))
+            ),
+            "{bad:?}"
+        );
+        assert!(
+            matches!(
+                add(&paths, &id, bad, &addr("example.org")),
+                Err(Error::InvalidInstanceName(_))
+            ),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(favorites(&paths).unwrap(), []);
+    assert_eq!(list(&paths, &id).unwrap(), []);
+    // Letters of any script stay allowed.
+    add_favorite(
+        &paths,
+        "Gr\u{fc}\u{df}e \u{65e5}\u{672c}",
+        &addr("example.org"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn listed_names_lose_invisible_characters() {
+    let (_d, paths, id) = home();
+    // A favorites file written by an older build or by hand.
+    std::fs::write(
+        paths.root().join(FAVORITES_FILE),
+        "{\"format\":1,\"servers\":[{\"name\":\"\u{200b}LAN\u{2060}\u{feff}\",\"address\":\"192.168.0.5\"}]}",
+    )
+    .unwrap();
+    assert_eq!(favorites(&paths).unwrap()[0].name, "LAN");
+    let root = Tag::Compound(vec![(
+        s("servers"),
+        Tag::List(
+            10,
+            vec![Tag::Compound(vec![
+                (s("name"), Tag::String(s("\u{2028}Hub\u{200D}\u{2029}"))),
+                (s("ip"), Tag::String(s("hub.example\u{200B}"))),
+            ])],
+        ),
+    )]);
+    std::fs::write(
+        paths.instance(&id).join(SERVERS_DAT),
+        nbt::write(b"", &root),
+    )
+    .unwrap();
+    let got = list(&paths, &id).unwrap();
+    assert_eq!(got[0].name, "Hub");
+    assert_eq!(got[0].address, "hub.example");
+}
+
 // --- addresses -----------------------------------------------------------------------------
 
 #[test]
@@ -392,23 +460,22 @@ fn srv_picks_the_lowest_priority_then_the_heaviest_valid_record() {
         port,
         target: target.into(),
     };
-    assert_eq!(pick(&[]), None);
+    assert_eq!(pick(&[]), Target::None);
     assert_eq!(
         pick(&[
             r(10, 5, 25570, "b.example.org"),
             r(5, 1, 25571, "a.example.org.")
         ]),
-        Some(("a.example.org".into(), 25571))
+        Target::Host("a.example.org".into(), 25571)
     );
     assert_eq!(
         pick(&[
             r(1, 1, 1000, "light.example"),
             r(1, 9, 2000, "heavy.example")
         ]),
-        Some(("heavy.example".into(), 2000))
+        Target::Host("heavy.example".into(), 2000)
     );
-    // "." means "no service"; bad targets and port 0 are skipped.
-    assert_eq!(pick(&[r(0, 0, 25565, ".")]), None);
+    // Bad targets and port 0 are skipped.
     assert_eq!(
         pick(&[
             r(0, 0, 0, "zero.example"),
@@ -416,12 +483,85 @@ fn srv_picks_the_lowest_priority_then_the_heaviest_valid_record() {
             r(0, 0, 25565, "user@x.example"),
             r(9, 0, 25599, "ok.example"),
         ]),
-        Some(("ok.example".into(), 25599))
+        Target::Host("ok.example".into(), 25599)
     );
     // Only the first 16 records count.
     let mut many: Vec<SrvRecord> = (0..16).map(|_| r(5, 0, 0, "x.example")).collect();
     many.push(r(1, 1, 25565, "late.example"));
-    assert_eq!(pick(&many), None);
+    assert_eq!(pick(&many), Target::None);
+}
+
+#[test]
+fn an_srv_target_of_a_single_dot_means_no_service_and_is_not_pinged() {
+    let r = |target: &str| SrvRecord {
+        priority: 0,
+        weight: 0,
+        port: 25565,
+        target: target.into(),
+    };
+    assert_eq!(pick(&[r(".")]), Target::NoService);
+    // Next to a real target the dot does not count (RFC 2782 allows it only alone).
+    assert_eq!(
+        pick(&[r("."), r("mc.example.org")]),
+        Target::Host("mc.example.org".into(), 25565)
+    );
+}
+
+#[test]
+fn only_srv_answers_with_the_queried_name_count() {
+    let a = |name: &str, section: u32, target: &str| Answer {
+        name: name.into(),
+        section,
+        record: SrvRecord {
+            priority: 0,
+            weight: 0,
+            port: 25565,
+            target: target.into(),
+        },
+    };
+    let got = answers(
+        "play.example.org",
+        vec![
+            // Additional and authority sections: not an answer to the question.
+            a("_minecraft._tcp.play.example.org", 3, "additional.example"),
+            a("_minecraft._tcp.play.example.org", 2, "authority.example"),
+            // Another name.
+            a(
+                "_minecraft._tcp.evil.example",
+                SECTION_ANSWER,
+                "evil.example",
+            ),
+            a(
+                "_other._tcp.play.example.org",
+                SECTION_ANSWER,
+                "other.example",
+            ),
+            // The queried name, in any case and with or without the trailing dot.
+            a(
+                "_Minecraft._TCP.Play.Example.ORG.",
+                SECTION_ANSWER,
+                "one.example",
+            ),
+            a(
+                "_minecraft._tcp.play.example.org",
+                SECTION_ANSWER,
+                "two.example",
+            ),
+        ],
+    );
+    let targets: Vec<&str> = got.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(targets, ["one.example", "two.example"]);
+    // At most 16 of them.
+    let many = (0..40)
+        .map(|i| {
+            a(
+                "_minecraft._tcp.play.example.org",
+                SECTION_ANSWER,
+                &format!("h{i}.example"),
+            )
+        })
+        .collect();
+    assert_eq!(answers("play.example.org", many).len(), MAX_RECORDS);
 }
 
 // --- join ----------------------------------------------------------------------------------
@@ -698,4 +838,161 @@ async fn old_servers_answer_the_legacy_ping() {
     assert_eq!(r.motd, ["Old times"]);
     assert_eq!((r.online, r.max), (Some(2), Some(20)));
     assert_eq!(server.await.unwrap()[1], [0xfe, 0x01]);
+}
+
+// --- ping limits ---------------------------------------------------------------------------
+
+use super::ping::{flatten, COMPONENT_CHARS, COMPONENT_DEPTH};
+
+#[test]
+fn chat_components_are_collected_up_to_the_character_limit_and_the_depth_limit() {
+    // Wide: many nodes, the text stops at exactly the limit.
+    let wide = serde_json::json!({"text": "", "extra": vec![serde_json::json!({"text": "ab\u{e4}"}); 5000]});
+    let mut out = String::new();
+    flatten(&wide, 0, &mut out);
+    assert_eq!(out.chars().count(), COMPONENT_CHARS);
+    // One long string alone is cut at the limit too.
+    let long = serde_json::Value::String("x".repeat(COMPONENT_CHARS * 3));
+    let mut out = String::new();
+    flatten(&serde_json::json!(["a", long]), 0, &mut out);
+    assert_eq!(out.chars().count(), COMPONENT_CHARS);
+    assert!(out.starts_with('a'));
+
+    // Deep: every level adds its letter, levels past the limit are left out.
+    let nest = |levels: usize| {
+        let mut v = serde_json::json!({"text": "z"});
+        for _ in 1..levels {
+            v = serde_json::json!({"text": "z", "extra": v});
+        }
+        v
+    };
+    let mut out = String::new();
+    flatten(&nest(COMPONENT_DEPTH + 1), 0, &mut out);
+    assert_eq!(out.len(), COMPONENT_DEPTH + 1);
+    let mut out = String::new();
+    flatten(&nest(COMPONENT_DEPTH + 10), 0, &mut out);
+    assert_eq!(out.len(), COMPONENT_DEPTH + 1, "deeper levels are not read");
+}
+
+#[tokio::test]
+async fn a_status_with_a_huge_component_tree_is_read_quickly_and_cut() {
+    // About 250 KiB of tiny nodes, wide and nested.
+    let node = r#"{"text":"a","extra":[{"text":"b"}]},"#;
+    let inner = node.repeat(200 * 1024 / node.len());
+    let json = format!(
+        "{{\"description\":{{\"text\":\"\",\"extra\":[{}{{\"text\":\"\u{2028}\u{200b}\u{feff}end\"}}]}}}}",
+        inner
+    );
+    assert!(json.len() < super::MAX_ANSWER_BYTES);
+    let (a, _) = serve(status_packet(&json), false).await;
+    let started = std::time::Instant::now();
+    let r = ping_with(&a, QUICK).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(r.motd.len(), 1);
+    assert_eq!(r.motd[0].chars().count(), 128);
+    assert!(r.motd[0].starts_with("abab"));
+}
+
+#[tokio::test]
+async fn invisible_characters_are_dropped_from_the_motd_and_names() {
+    let json = serde_json::json!({
+        "version": {"name": "\u{feff}Paper\u{200b}", "protocol": 1},
+        "players": {"max": 1, "online": 1, "sample": [{"name": "\u{2060}Ste\u{200d}ve", "id": "x"}]},
+        "description": "\u{200b}Hello\u{2028}World\u{2029}",
+    })
+    .to_string();
+    let (a, _) = serve(status_packet(&json), false).await;
+    let r = ping_with(&a, QUICK).await.unwrap();
+    assert_eq!(r.version.as_deref(), Some("Paper"));
+    assert_eq!(r.players, ["Steve"]);
+    assert_eq!(r.motd, ["HelloWorld"]);
+}
+
+#[tokio::test]
+async fn favicons_at_the_size_limit_pass_and_overlong_strings_are_not_decoded() {
+    use base64::Engine;
+    let at_limit = [
+        b"\x89PNG\r\n\x1a\n".as_slice(),
+        &vec![7u8; super::MAX_FAVICON_BYTES - 8],
+    ]
+    .concat();
+    let ok = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&at_limit)
+    );
+    // Valid Base64 far over the length limit (about 200 KiB of text).
+    let huge = format!("data:image/png;base64,{}", "A".repeat(200 * 1024));
+    for (favicon, want) in [(ok, Some(at_limit.len())), (huge, None)] {
+        let json = serde_json::json!({"description": "x", "favicon": favicon}).to_string();
+        let (a, _) = serve(status_packet(&json), false).await;
+        let r = ping_with(&a, QUICK).await.unwrap();
+        assert_eq!(r.favicon.map(|f| f.len()), want);
+        assert_eq!(r.motd, ["x"]);
+    }
+}
+
+#[tokio::test]
+async fn a_trickling_answer_is_stopped_by_the_overall_time_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reply = status_packet(r#"{"description":"slow"}"#);
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut got = [0u8; 512];
+        let _ = sock.read(&mut got).await;
+        // One byte every 150 ms: every single read is quick, the whole answer is not.
+        for b in reply {
+            if sock.write_all(&[b]).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    });
+    let limits = Limits {
+        connect: Duration::from_millis(500),
+        answer: Duration::from_millis(500),
+    };
+    let started = std::time::Instant::now();
+    let r = ping_with(&addr(&format!("127.0.0.1:{port}")), limits).await;
+    assert!(matches!(r, Err(Error::ServerTimeout)), "{r:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_legacy_answer_of_the_largest_length_is_read_and_cut() {
+    // 0xFFFF UTF-16 units: the 1.4 to 1.6 format with a very long MOTD.
+    let head = "\u{a7}1\u{0}78\u{0}1.6.4\u{0}";
+    let tail = "\u{0}2\u{0}20";
+    let fill = 0xFFFF - head.encode_utf16().count() - tail.encode_utf16().count();
+    let text = format!("{head}{}{tail}", "m".repeat(fill));
+    let units: Vec<u16> = text.encode_utf16().collect();
+    assert_eq!(units.len(), 0xFFFF);
+    let mut reply = vec![0xff];
+    reply.extend((units.len() as u16).to_be_bytes());
+    for u in units {
+        reply.extend(u.to_be_bytes());
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut first = [0u8; 2];
+            sock.read_exact(&mut first).await.unwrap();
+            if first == [0xfe, 0x01] {
+                sock.write_all(&reply).await.unwrap();
+            } else {
+                sock.write_all(&[0xff, 0, 1, 0, b'x']).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+    let r = ping_with(&addr(&format!("127.0.0.1:{port}")), QUICK)
+        .await
+        .unwrap();
+    assert!(r.legacy);
+    assert_eq!(r.motd[0].chars().count(), 128);
+    assert_eq!((r.online, r.max), (Some(2), Some(20)));
+    server.await.unwrap();
 }

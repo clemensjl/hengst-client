@@ -161,21 +161,20 @@ pub struct Server {
     pub hidden: bool,
 }
 
-/// Without control and bidi characters, trimmed, at most `max` characters.
+/// Without control, bidi and invisible characters, trimmed, at most `max` characters.
 fn clean(text: &str, max: usize) -> String {
-    text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(
-                    c,
-                    '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
-                )
-        })
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max)
-        .collect()
+    crate::text::plain(text, max)
+}
+
+/// A name for a new entry: `validate_name`, and no direction or invisible characters either.
+fn new_name(name: &str) -> Result<String> {
+    let name = validate_name(name)?;
+    if name.chars().any(crate::text::hidden) {
+        return Err(Error::InvalidInstanceName(
+            "the name contains direction or invisible characters".into(),
+        ));
+    }
+    Ok(name)
 }
 
 fn matches(entry: &str, address: &Address) -> bool {
@@ -348,7 +347,7 @@ fn add_to(dat: &mut Dat, name: &str, address: &Address) -> Result<(Server, bool)
 /// Adds a server to an instance's `servers.dat`. An address that is already there is left as it
 /// is and returned. Every other entry and field stays as it was.
 pub fn add(paths: &Paths, instance: &str, name: &str, address: &Address) -> Result<Server> {
-    let name = validate_name(name)?;
+    let name = new_name(name)?;
     change(paths, instance, |dat| add_to(dat, &name, address))
 }
 
@@ -414,7 +413,8 @@ fn write_favorites(paths: &Paths, servers: Vec<Favorite>) -> Result<()> {
 
 fn favorite_server(f: &Favorite) -> Server {
     Server {
-        name: f.name.clone(),
+        // Files from older builds or edited by hand may hold invisible characters.
+        name: clean(&f.name, NAME_CHARS),
         address: f.address.clone(),
         hidden: false,
     }
@@ -427,7 +427,7 @@ pub fn favorites(paths: &Paths) -> Result<Vec<Server>> {
 
 /// Adds a favorite; an address that is already a favorite is left as it is and returned.
 pub fn add_favorite(paths: &Paths, name: &str, address: &Address) -> Result<Server> {
-    let name = validate_name(name)?;
+    let name = new_name(name)?;
     let mut all = read_favorites(paths)?;
     if let Some(f) = all.iter().find(|f| matches(&f.address, address)) {
         return Ok(favorite_server(f));
@@ -510,7 +510,7 @@ pub fn remember_join(paths: &Paths, instance: &str, address: &Address) -> Result
         return Ok(false);
     };
     change(paths, instance, |dat| {
-        let (_, added) = add_to(dat, &fav.name, address)?;
+        let (_, added) = add_to(dat, &clean(&fav.name, NAME_CHARS), address)?;
         Ok((added, added))
     })
 }

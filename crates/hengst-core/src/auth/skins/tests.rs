@@ -41,7 +41,7 @@ fn profile_json() -> serde_json::Value {
         ],
         "capes": [
             {"id": CAPE, "state": "INACTIVE",
-             "url": "https://textures.minecraft.net/texture/cape", "alias": "Migrator\u{1b}[31m"},
+             "url": "https://textures.minecraft.net/texture/cape", "alias": "\u{feff}Migr\u{200b}ator\u{2028}\u{1b}[31m"},
             {"id": "../../x", "state": "ACTIVE", "url": "https://textures.minecraft.net/x", "alias": "Bad"}
         ]
     })

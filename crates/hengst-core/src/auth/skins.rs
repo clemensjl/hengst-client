@@ -125,23 +125,6 @@ impl SkinFile {
     }
 }
 
-/// Without control and bidi characters, trimmed, at most `max` characters.
-fn plain(text: &str, max: usize) -> String {
-    text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(
-                    c,
-                    '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
-                )
-        })
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max)
-        .collect()
-}
-
 /// Skin and cape ids: letters, digits and hyphens, 1 to 64 characters.
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -212,7 +195,7 @@ fn profile_from(raw: RawProfile) -> Result<SkinProfile> {
             active: c.state == "ACTIVE",
             alias: c
                 .alias
-                .map(|a| plain(&a, ALIAS_CHARS))
+                .map(|a| crate::text::plain(&a, ALIAS_CHARS))
                 .filter(|a| !a.is_empty()),
             url: texture(c.url),
             id: c.id,

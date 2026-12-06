@@ -5,6 +5,7 @@
 //! bidi characters removed, length cut) and the favicon is kept only as a checked PNG. Nothing
 //! from an answer is used as a path, a command or a format string.
 
+use super::srv::Target;
 use super::{Address, Host, DEFAULT_PORT};
 use crate::{Error, Result};
 use std::net::SocketAddr;
@@ -24,8 +25,8 @@ const VERSION_CHARS: usize = 64;
 const PLAYER_NAMES: usize = 12;
 const PLAYER_CHARS: usize = 32;
 /// Text collected from a chat component before it is cut.
-const COMPONENT_CHARS: usize = 4096;
-const COMPONENT_DEPTH: usize = 16;
+pub(super) const COMPONENT_CHARS: usize = 4096;
+pub(super) const COMPONENT_DEPTH: usize = 16;
 /// The protocol number sent in the handshake: "unknown", the server answers with its own.
 const PROTOCOL: i32 = -1;
 
@@ -104,7 +105,13 @@ async fn targets(address: &Address, limits: Limits) -> Result<(String, Vec<Socke
             .await
             .map_err(|_| Error::ServerTimeout)?
             .unwrap_or_default();
-            super::srv::pick(&records).unwrap_or((name.clone(), DEFAULT_PORT))
+            match super::srv::pick(&super::srv::answers(&name, records)) {
+                Target::Host(host, port) => (host, port),
+                Target::None => (name.clone(), DEFAULT_PORT),
+                // The domain says it offers no server (RFC 2782): no fall back to the default
+                // port, which the game does not try either (see `Target::NoService`).
+                Target::NoService => return Err(Error::ServerUnreachable),
+            }
         }
     };
     let found = tokio::time::timeout_at(deadline, tokio::net::lookup_host((target.as_str(), port)))
@@ -328,8 +335,8 @@ fn some(s: String) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Without formatting codes (the section sign and the character after it), without control and
-/// bidi characters, trimmed, at most `max` characters.
+/// Without formatting codes (the section sign and the character after it), without control, bidi
+/// and invisible characters, trimmed, at most `max` characters.
 fn plain(text: &str, max: usize) -> String {
     let mut out = String::new();
     let mut chars = text.chars();
@@ -338,15 +345,9 @@ fn plain(text: &str, max: usize) -> String {
             chars.next();
             continue;
         }
-        let bidi = matches!(
-            c,
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
-        );
-        if !c.is_control() && !bidi {
-            out.push(c);
-        }
+        out.push(c);
     }
-    out.trim().chars().take(max).collect()
+    crate::text::plain(&out, max)
 }
 
 fn motd_lines(text: &str) -> Vec<String> {
@@ -362,23 +363,39 @@ fn motd_lines(text: &str) -> Vec<String> {
 }
 
 /// The text of a chat component (a string, an object with `text` and `extra`, or a list).
-fn flatten(v: &serde_json::Value, depth: usize, out: &mut String) {
-    if depth > COMPONENT_DEPTH || out.chars().count() >= COMPONENT_CHARS {
+/// At most `COMPONENT_CHARS` characters and `COMPONENT_DEPTH` levels; the characters collected
+/// are counted along, not recounted at every node.
+pub(super) fn flatten(v: &serde_json::Value, depth: usize, out: &mut String) {
+    let mut left = COMPONENT_CHARS.saturating_sub(out.chars().count());
+    collect(v, depth, out, &mut left);
+}
+
+fn collect(v: &serde_json::Value, depth: usize, out: &mut String, left: &mut usize) {
+    if depth > COMPONENT_DEPTH || *left == 0 {
         return;
     }
+    fn take(s: &str, out: &mut String, left: &mut usize) {
+        for c in s.chars().take(*left) {
+            out.push(c);
+            *left -= 1;
+        }
+    }
     match v {
-        serde_json::Value::String(s) => out.extend(s.chars().take(COMPONENT_CHARS)),
+        serde_json::Value::String(s) => take(s, out, left),
         serde_json::Value::Array(items) => {
             for item in items {
-                flatten(item, depth + 1, out);
+                if *left == 0 {
+                    break;
+                }
+                collect(item, depth + 1, out, left);
             }
         }
         serde_json::Value::Object(o) => {
             if let Some(serde_json::Value::String(s)) = o.get("text") {
-                out.extend(s.chars().take(COMPONENT_CHARS));
+                take(s, out, left);
             }
             if let Some(extra) = o.get("extra") {
-                flatten(extra, depth + 1, out);
+                collect(extra, depth + 1, out, left);
             }
         }
         _ => {}
