@@ -105,6 +105,18 @@ Combat and movement features added in M3 (no version bump yet, the jars still sa
 
 Options and default places: specification section 7.6.
 
+Camera features and server locks added in M4 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the locks have not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Reach (HUD) | yes | yes | yes | "Reach: 3.14": distance from the eyes to the point the crosshair hit, for the client's last attack, shown for 3 s. Display only. |
+| Zoom | yes | yes | yes | While its own key (unbound by default) is held, the world's field of view is divided by 2 to 10 (default 4); the mouse turns slower in the same ratio unless `slow_mouse` is off. |
+| Freelook | yes | yes | yes | While its own key (unbound by default) is held, the mouse turns only the camera; by default it switches to third person and back. |
+| Hitboxes | yes | yes | yes | The game's own hitboxes (F3+B): colour, filter for players, mobs and other entities, eye height box and view line on or off. |
+| Static FOV | yes | yes | yes | Sprinting, speed effects, flying and the bow no longer change the field of view (the spyglass keeps its zoom). |
+
+Server locks: a shipped list (`common/src/main/resources/hengst/server-restrictions.json`, every entry with its public rules page and check date) switches features off on servers that forbid them; today Hypixel (reach, freelook, minimap) and MCC Island (freelook). Lockable are reach, freelook, hitboxes, minimap, waypoints, combo, cooldowns, hit colour, old animations and toggle sprint. A lock only switches off, never on, and ends when you leave or change the server. On any server each lockable feature also has an own "Off on this server" switch in the settings, saved per server. Single player and LAN have no locks. Details: specification sections 7.7 and 9.
+
 ## Known limitations
 
 - The game stores key bindings in its own `options.txt`. After a start with the released M0 build the game drops the lines of bindings it does not know (`key_key.hengst.stopwatch.*`), so the stopwatch keys have to be bound again.
@@ -114,8 +126,8 @@ Options and default places: specification section 7.6.
 - After a profile or settings change the speed shows 0 for one tick, and ping and server address are blank for one tick.
 - The clock reads the system time zone once, when the mod loads; a time zone change of the operating system during a session is not followed (daylight saving changes are).
 - A font change through a resource pack without a language change leaves cached text widths stale until the next text or language change (no platform signal exists).
-- Proxy networks that switch the backend server behind one address are not detected as a server change. The server address is compared as typed, case-sensitive.
-- A feature that a server restriction would switch off while it is enabled in the configuration gets no "disabled" notification yet (a running stopwatch would keep running invisibly); to be defined with the restriction rules in M4.
+- Proxy networks that switch the backend server behind one address are not detected as a server change.
+- Server locks match the address as you typed it (normalised: lower case, port and trailing dot removed). A server reached through another address (an IP, a different domain, a proxy) is not recognised.
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
 - M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
