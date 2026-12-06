@@ -144,7 +144,7 @@ public interface GameView {
         return null;
     }
 
-    /** True when the camera is not at the player's eyes in a way the core cannot follow (third person). */
+    /** True when the adapter cannot say where this frame's camera is (the camera methods would be wrong). */
     default boolean cameraDetached() {
         return false;
     }

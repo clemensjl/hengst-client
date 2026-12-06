@@ -85,9 +85,31 @@ final class LegacyMap implements MapView {
         return previous + (current - previous) * delta;
     }
 
-    /** Only the first person view (perspective 0) puts the camera at the eyes; freelook switches to third person. */
+    /**
+     * The game's three views (0 first person, 1 third person from behind, freelook too, 2 from the front) all have a
+     * camera the markers can follow; any other value has none.
+     */
     static boolean detached(int perspective) {
-        return perspective != 0;
+        return perspective < 0 || perspective > 2;
+    }
+
+    /** The front view (2) looks back at the player: the view's yaw turned by 180 degrees. */
+    static float viewYaw(float yaw, int perspective) {
+        return perspective == 2 ? yaw + 180f : yaw;
+    }
+
+    /** The front view (2) looks back at the player: the view's pitch mirrored. */
+    static float viewPitch(float pitch, int perspective) {
+        return perspective == 2 ? -pitch : pitch;
+    }
+
+    /**
+     * One coordinate of the camera: in first person the eyes ({@code feet + eye}); in third person the feet plus the
+     * offset {@code net.minecraft.client.render.Camera.update} unprojected from the frame's own model-view matrix
+     * (relative to the camera entity's interpolated feet; the game's distance, wall clipping and freelook included).
+     */
+    static double cameraCoord(double feet, double eye, double offset, int perspective) {
+        return perspective == 0 ? feet + eye : feet + offset;
     }
 
     static float fov(float lastWorldFov) {

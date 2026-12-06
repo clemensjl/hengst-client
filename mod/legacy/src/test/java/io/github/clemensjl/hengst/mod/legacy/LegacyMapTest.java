@@ -47,10 +47,30 @@ class LegacyMapTest {
     }
 
     @Test
-    void only_the_first_person_view_has_a_camera_the_markers_can_follow() {
+    void every_view_of_the_game_has_a_camera_the_markers_can_follow() {
         assertFalse(LegacyMap.detached(0));
-        assertTrue(LegacyMap.detached(1));
-        assertTrue(LegacyMap.detached(2));
+        assertFalse(LegacyMap.detached(1), "third person from behind (also freelook)");
+        assertFalse(LegacyMap.detached(2), "third person from the front");
+        assertTrue(LegacyMap.detached(3), "a view the game does not have");
+        assertTrue(LegacyMap.detached(-1));
+    }
+
+    @Test
+    void the_front_view_looks_back_at_the_player() {
+        assertEquals(30f, LegacyMap.viewYaw(30f, 0));
+        assertEquals(30f, LegacyMap.viewYaw(30f, 1));
+        assertEquals(210f, LegacyMap.viewYaw(30f, 2));
+        assertEquals(20f, LegacyMap.viewPitch(20f, 1));
+        assertEquals(-20f, LegacyMap.viewPitch(20f, 2));
+    }
+
+    @Test
+    void in_third_person_the_camera_is_where_the_game_put_it() {
+        // first person: the eyes; third person: the feet plus the offset the game's Camera.update unprojected
+        // from the frame's own view (distance, wall clipping and freelook included)
+        assertEquals(65.62, LegacyMap.cameraCoord(64.0, 1.62, 3.5, 0), 1e-9);
+        assertEquals(67.5, LegacyMap.cameraCoord(64.0, 1.62, 3.5, 1), 1e-9);
+        assertEquals(60.5, LegacyMap.cameraCoord(64.0, 1.62, -3.5, 2), 1e-9);
     }
 
     @Test

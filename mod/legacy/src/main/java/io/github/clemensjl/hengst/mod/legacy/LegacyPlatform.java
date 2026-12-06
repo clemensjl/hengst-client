@@ -29,6 +29,8 @@ import net.minecraft.client.network.PlayerListEntry;
 import net.minecraft.client.network.ServerInfo;
 import net.minecraft.client.option.GameOptions;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.render.Camera;
+import net.minecraft.util.math.Vec3d;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -356,7 +358,7 @@ public final class LegacyPlatform implements Platform {
             return server == null ? null : server.getLevelName();
         }
 
-        /** Only first person; third person (also freelook) has no camera position the core can follow. */
+        /** First person and both third person views (also freelook); see {@link LegacyMap#detached}. */
         @Override
         public boolean cameraDetached() {
             GameOptions o = MinecraftClient.getInstance().options;
@@ -367,35 +369,75 @@ public final class LegacyPlatform implements Platform {
             return MinecraftClient.getInstance().getCameraEntity();
         }
 
-        /** The camera entity between its last two ticks at the HUD frame's tick delta, at eye height. */
+        private static int perspective() {
+            GameOptions o = MinecraftClient.getInstance().options;
+            return o == null ? 0 : o.perspective;
+        }
+
+        /**
+         * The camera of this frame relative to the camera entity's interpolated feet, as the world pass left it:
+         * {@code Camera.update} (called by {@code GameRenderer.renderWorld} after {@code transformCamera}) unprojects
+         * the screen centre through the frame's model-view matrix. A static field read, no allocation.
+         */
+        private static Vec3d rendered() {
+            Vec3d v = Camera.getPosition();
+            return v == null ? NO_OFFSET : v;
+        }
+
+        private static final Vec3d NO_OFFSET = new Vec3d(0.0, 0.0, 0.0);
+
+        /**
+         * The camera entity between its last two ticks at the HUD frame's tick delta: at eye height in first person,
+         * where the game drew from in third person.
+         */
         @Override
         public double cameraX() {
             Entity e = camera();
-            return e == null ? playerX() : LegacyMap.lerp(e.prevX, e.x, LegacyMap.frameDelta());
+            int view = perspective();
+            return e == null ? playerX()
+                    : LegacyMap.cameraCoord(LegacyMap.lerp(e.prevX, e.x, LegacyMap.frameDelta()), 0.0,
+                            view == 0 ? 0.0 : rendered().x, view);
         }
 
         @Override
         public double cameraY() {
             Entity e = camera();
-            return e == null ? playerY() + 1.62 : LegacyMap.lerp(e.prevY, e.y, LegacyMap.frameDelta()) + e.getEyeHeight();
+            int view = perspective();
+            return e == null ? playerY() + 1.62
+                    : LegacyMap.cameraCoord(LegacyMap.lerp(e.prevY, e.y, LegacyMap.frameDelta()), e.getEyeHeight(),
+                            view == 0 ? 0.0 : rendered().y, view);
         }
 
         @Override
         public double cameraZ() {
             Entity e = camera();
-            return e == null ? playerZ() : LegacyMap.lerp(e.prevZ, e.z, LegacyMap.frameDelta());
+            int view = perspective();
+            return e == null ? playerZ()
+                    : LegacyMap.cameraCoord(LegacyMap.lerp(e.prevZ, e.z, LegacyMap.frameDelta()), 0.0,
+                            view == 0 ? 0.0 : rendered().z, view);
         }
 
+        /** The view's yaw: the camera entity's (freelook's while it holds the camera), turned for the front view. */
         @Override
         public float cameraYaw() {
             Entity e = camera();
-            return e == null ? playerYaw() : (float) LegacyMap.lerp(e.prevYaw, e.yaw, LegacyMap.frameDelta());
+            if (e == null) {
+                return playerYaw();
+            }
+            float yaw = (float) LegacyMap.lerp(e.prevYaw, e.yaw, LegacyMap.frameDelta());
+            yaw = LegacyCamera.cameraYaw(HengstLegacyMod.core(), e == MinecraftClient.getInstance().player, yaw);
+            return LegacyMap.viewYaw(yaw, perspective());
         }
 
         @Override
         public float cameraPitch() {
             Entity e = camera();
-            return e == null ? playerPitch() : (float) LegacyMap.lerp(e.prevPitch, e.pitch, LegacyMap.frameDelta());
+            if (e == null) {
+                return playerPitch();
+            }
+            float pitch = (float) LegacyMap.lerp(e.prevPitch, e.pitch, LegacyMap.frameDelta());
+            pitch = LegacyCamera.cameraPitch(HengstLegacyMod.core(), e == MinecraftClient.getInstance().player, pitch);
+            return LegacyMap.viewPitch(pitch, perspective());
         }
 
         /** The world FOV of the last frame as the zoom hook saw it. */
