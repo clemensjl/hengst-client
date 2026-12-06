@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * 49 chunk borders, 1.8.9. The version has no chunk border renderer (no F3+G; that came with 1.9), so the lines are
+ * 49 chunk borders, 1.8.9. The version has no chunk border renderer (no F3+G), so the lines are
  * drawn here, at the end of the world in {@code GameRenderer.renderWorld(IFJ)} before the hand (the profiler's switch
  * to "hand", verified with javap), with the world's camera transform and depth test: red lines at the corners of the
  * neighbouring chunks, yellow lines every two blocks on the walls of the camera's chunk and blue lines at the section

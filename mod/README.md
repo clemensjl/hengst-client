@@ -117,6 +117,21 @@ Camera features and server locks added in M4 (no version bump, still 0.2.0), all
 
 Server locks: a shipped list (`common/src/main/resources/hengst/server-restrictions.json`, every entry with its public rules page and check date) switches features off on servers that forbid them; today Hypixel (reach, freelook, minimap) and MCC Island (freelook). Lockable are reach, freelook, hitboxes, minimap, waypoints, combo, cooldowns, hit colour, old animations and toggle sprint. A lock only switches off, never on, and ends when you leave or change the server. On any server each lockable feature also has an own "Off on this server" switch in the settings, saved per server. Single player and LAN have no locks. Details: specification sections 7.7 and 9.
 
+World look features added in M5 (no version bump, still 0.2.0), all off at first start and none of them lockable. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the mixins have never been applied in a running game.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Fullbright | yes | yes | yes | Lights the world as night vision does, with a strength of 0 to 100 % (default 100). |
+| Block outline | yes | yes | yes | Colour and opacity (10 to 100 %, default 40 like the game) of the line around the targeted block. No fill. |
+| Item physics | yes | yes | yes | Dropped items stop bobbing and spinning; flat items lie on the ground, blocks stand. |
+| Particles | yes | yes | yes | Keeps 0 to 100 % of new particles (default 50); never adds any. The item pickup animation stays. |
+| Time | yes | yes | yes | Shows a fixed hour (default 12, noon) on the client only; the server's time is untouched. |
+| Weather | yes | yes | yes | Shows clear weather, rain or thunder on the client only. |
+| TNT countdown | yes | yes | yes | Seconds left above primed TNT, from the fuse the server already sends; green, yellow, red; never through blocks. |
+| Chunk borders | yes | yes | yes | Its own key (unbound by default) toggles the chunk borders: on 1.21.11 and 26.3 the game's own (as F3+G), on 1.8.9, which has none, own lines. Refused when the server asks for reduced debug info. |
+
+Options: specification section 7.8.
+
 ## Known limitations
 
 - The game stores key bindings in its own `options.txt`. After a start with the released M0 build the game drops the lines of bindings it does not know (`key_key.hengst.stopwatch.*`), so the stopwatch keys have to be bound again.
