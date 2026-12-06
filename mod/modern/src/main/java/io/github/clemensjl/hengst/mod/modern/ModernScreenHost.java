@@ -8,6 +8,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import net.minecraft.client.gui.GuiGraphics;
 *///?}
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -106,6 +107,13 @@ public final class ModernScreenHost extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         return ui.keyPressed(ModernInput.uiKey(event.key()), event.hasShiftDown(), event.hasControlDown());
+    }
+
+    /** Typed text for the core's text fields: printable characters of the basic plane only. */
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        char c = ModernInput.typedChar(event.codepoint());
+        return c != 0 && ui.charTyped(c);
     }
 
     @Override

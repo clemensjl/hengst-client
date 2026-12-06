@@ -203,7 +203,7 @@ class HengstCoreTest {
 
     @Test void an_exception_from_on_config_changed_is_logged_and_breaks_nothing() {
         core = start(); platform.inWorld = true;
-        core.registerForTest(new RecordingFeature("bad", 47) {
+        core.registerForTest(new RecordingFeature("bad", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("boom"); }
         });
         RecordingFeature rec = new RecordingFeature("rec", 48);
@@ -218,19 +218,19 @@ class HengstCoreTest {
         core = start(); platform.inWorld = true;
         core.activeProfile().module("bad").setEnabled(true);
         core.activeProfile().module("rec").setEnabled(true);
-        core.registerForTest(new RecordingFeature("bad", 47) {
+        core.registerForTest(new RecordingFeature("bad", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("boom"); }
         });
         RecordingFeature rec = new RecordingFeature("rec", 48);
         core.registerForTest(rec);
-        assertFalse(FeatureState.on(47));
+        assertFalse(FeatureState.on(91));
         assertTrue(FeatureState.on(48));
         assertTrue(FeatureState.on(1));
     }
 
     @Test void a_linkage_error_from_one_feature_does_not_abort_the_others() {
         core = start();
-        core.registerForTest(new RecordingFeature("bad", 47) {
+        core.registerForTest(new RecordingFeature("bad", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new NoClassDefFoundError("gone"); }
         });
         RecordingFeature rec = new RecordingFeature("rec", 48);
@@ -243,10 +243,10 @@ class HengstCoreTest {
 
     @Test void two_different_failing_features_are_each_named_once() {
         core = start();
-        core.registerForTest(new RecordingFeature("bad1", 46) {
+        core.registerForTest(new RecordingFeature("bad1", 90) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("one"); }
         });
-        core.registerForTest(new RecordingFeature("bad2", 47) {
+        core.registerForTest(new RecordingFeature("bad2", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("two"); }
         });
         core.applyConfigForTest();
@@ -331,14 +331,14 @@ class HengstCoreTest {
         });
         core.activeProfile().module("x").setEnabled(true);
         core.activeProfile().module("rec").setEnabled(true);
-        core.registerForTest(new Flipper("x", 47, armed, policyThrows, true));
+        core.registerForTest(new Flipper("x", 91, armed, policyThrows, true));
         core.registerForTest(new RecordingFeature("rec", 48));
-        assertTrue(FeatureState.on(47));
+        assertTrue(FeatureState.on(91));
         assertTrue(FeatureState.on(48));
         core.activeProfile().module("rec").setEnabled(false);   // a successful rewrite would turn rec off
         armed[0] = true;
         core.applyConfigForTest();
-        assertFalse(FeatureState.on(47));                // its fields are half updated: off
+        assertFalse(FeatureState.on(91));                // its fields are half updated: off
         assertTrue(FeatureState.on(48));                 // the previous value stays
         assertTrue(FeatureState.on(1));
     }

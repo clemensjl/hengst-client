@@ -58,6 +58,9 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public List<String> packs = new ArrayList<String>();
     /** How often {@link #resourcePackNames()} was asked. */
     public int packNameCalls;
+    /** M6: the chat messages the core sent through {@link #sendChat}, and a failure to throw instead. */
+    public List<String> sentChat = new ArrayList<String>();
+    public RuntimeException sendChatFailure;
 
     public FakePlatform(Path configDir) {
         this.configDir = configDir;
@@ -97,6 +100,15 @@ public final class FakePlatform implements Platform, GameView, InputView {
     @Override
     public Path configDir() {
         return configDir;
+    }
+
+    @Override
+    public boolean sendChat(String message) {
+        if (sendChatFailure != null) {
+            throw sendChatFailure;
+        }
+        sentChat.add(message);
+        return true;
     }
 
     @Override

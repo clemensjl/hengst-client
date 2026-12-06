@@ -1,5 +1,9 @@
 package io.github.clemensjl.hengst.mod.common;
 
+import io.github.clemensjl.hengst.mod.common.chat.AutoTextFeature;
+import io.github.clemensjl.hengst.mod.common.chat.ChatTweak;
+import io.github.clemensjl.hengst.mod.common.chat.NametagTweak;
+import io.github.clemensjl.hengst.mod.common.chat.NickHiderTweak;
 import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
@@ -87,11 +91,15 @@ public final class FeatureCatalog {
         all.add(new ParticlesTweak());
         all.add(new TimeTweak());
         all.add(new WeatherTweak());
+        all.add(new NametagTweak());
         all.add(new HitboxTweak());
         all.add(new TntCountdownTweak());
         all.add(new OverlaysTweak());
         all.add(new StaticFovTweak());
         all.add(new ToggleSprintModule());
+        all.add(new ChatTweak());
+        all.add(new AutoTextFeature());
+        all.add(new NickHiderTweak());
         all.add(new ChunkBordersTweak());
         return all;
     }

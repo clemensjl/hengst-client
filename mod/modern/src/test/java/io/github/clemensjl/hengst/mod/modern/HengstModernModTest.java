@@ -951,7 +951,10 @@ class HengstModernModTest {
                 "ItemCooldownsAccessor", "ItemEntityRendererMixin", "ItemInHandRendererMixin", "KeyMappingAccessor",
                 "LevelMixin", "LevelRendererMixin", "LightmapMixin", "MouseHandlerMixin",
                 "OverlayTextureAccessor", "ParticleEngineMixin", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin",
-                "TntRendererMixin"),
+                "TntRendererMixin",
+                // M6
+                "ChatComponentMixin", "EntityRendererMixin", "LivingEntityRendererMixin",
+                "PlayerTabOverlayNamesMixin"),
                 MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.modern.mixin");
     }
@@ -1010,7 +1013,7 @@ class HengstModernModTest {
 
         /** {@code counting}: count instead of recording, for the allocation test. */
         KeyFeature(boolean counting) {
-            super("keys", 47, FeatureGroup.HUD, EnumSet.allOf(GameVersion.class));
+            super("keys", 90, FeatureGroup.HUD, EnumSet.allOf(GameVersion.class));
             this.counting = counting;
         }
 
@@ -1037,7 +1040,7 @@ class HengstModernModTest {
     /** A feature whose constructor fails, as a broken feature in the catalog would. */
     private static final class ThrowingFeature extends Feature {
         ThrowingFeature() {
-            super("throwing", 48, FeatureGroup.HUD, EnumSet.allOf(GameVersion.class));
+            super("throwing", 91, FeatureGroup.HUD, EnumSet.allOf(GameVersion.class));
             throw new IllegalStateException("feature constructor failed");
         }
     }

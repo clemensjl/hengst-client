@@ -22,7 +22,11 @@
     "ParticleEngineMixin",
     "PlayerTabOverlayMixin",
     "ScreenEffectRendererMixin",
-    "TntRendererMixin"
+    "TntRendererMixin",
+    "ChatComponentMixin",
+    "EntityRendererMixin",
+    "LivingEntityRendererMixin",
+    "PlayerTabOverlayNamesMixin"
   ],
   "injectors": {
     "defaultRequire": 1

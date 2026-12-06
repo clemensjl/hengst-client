@@ -8,5 +8,8 @@
   "key.hengst.zoom.hold": "Zoom (halten)",
   "key.hengst.freelook.hold": "Freelook (halten)",
   "key.hengst.chunk_borders.toggle": "Chunk-Grenzen",
-  "key.category.hengst.main": "Hengst"
+  "key.category.hengst.main": "Hengst",
+  "key.hengst.auto_text.1": "Text-Taste 1",
+  "key.hengst.auto_text.2": "Text-Taste 2",
+  "key.hengst.auto_text.3": "Text-Taste 3"
 }

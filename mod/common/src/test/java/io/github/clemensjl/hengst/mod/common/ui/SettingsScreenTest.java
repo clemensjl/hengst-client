@@ -380,6 +380,7 @@ class SettingsScreenTest {
         all.addAll(screen.featureList().widgets());
         all.addAll(screen.optionList().widgets());
         all.add(screen.doneButton());
+        all.add(screen.searchField()); // M6
         return all;
     }
 

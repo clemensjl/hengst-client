@@ -113,6 +113,8 @@ public final class HengstModernMod implements ClientModInitializer {
             ModernCamera.register();
             // M5: the chunk border key, after the core's tick (ModernWorld); the rest are mixins.
             ModernWorld.register();
+            // M6: system lines for AutoGG, the chat search bar (ModernChat); the rest are mixins.
+            ModernChat.register();
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
         if (!hooked) {
