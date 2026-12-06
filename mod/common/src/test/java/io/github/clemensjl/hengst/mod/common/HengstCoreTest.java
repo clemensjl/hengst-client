@@ -177,8 +177,8 @@ class HengstCoreTest {
     @Test void an_unsupported_feature_is_off_in_the_state() {
         core = start();
         core.activeProfile().module("future").setEnabled(true);
-        core.registerForTest(new FixedSizeModule("future", 49, 10, 10, EnumSet.of(GameVersion.V26_3)));
-        assertFalse(FeatureState.on(49));
+        core.registerForTest(new FixedSizeModule("future", 50, 10, 10, EnumSet.of(GameVersion.V26_3)));
+        assertFalse(FeatureState.on(50));
     }
 
     private static class RecordingFeature extends TestFeature {
@@ -309,7 +309,7 @@ class HengstCoreTest {
             if (policyThrows[0]) { throw new IllegalStateException("rewrite"); }
             return false;
         });
-        Flipper flip = new Flipper("flip", 49, armed, policyThrows, false);
+        Flipper flip = new Flipper("flip", 50,armed, policyThrows, false);
         core.registerForTest(flip);
         int before = flip.calls;
         assertTrue(FeatureState.on(1));

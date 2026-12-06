@@ -92,6 +92,31 @@ class TweaksAllocationTest {
         }
     }
 
+    @Test void the_world_tweaks_allocate_nothing_once_the_countdown_labels_were_seen() {
+        for (String id : new String[] {"fullbright", "block_outline", "item_physics", "particles", "time", "weather",
+                "tnt_countdown", "chunk_borders"}) {
+            enable(id, null, null);
+        }
+        long sum = 0;
+        for (int i = 0; i < 3000; i++) sum += world(i);
+        long before = allocated();
+        for (int i = 0; i < N; i++) sum += world(i);
+        long bytes = allocated() - before;
+        assertEquals(0, bytes, "world tweaks allocated " + bytes + " bytes in " + N + " frames");
+        assertTrue(sum != 0);
+    }
+
+    private long world(int i) {
+        long s = core.timeTweak().dayTime(i) + core.blockOutlineTweak().color(0x66000000);
+        s += (long) (core.fullbrightTweak().nightVision(0f) + core.weatherTweak().rain(0f)
+                + core.weatherTweak().thunder(0f) + core.itemPhysicsTweak().spin(1f, 2f));
+        s += core.particlesTweak().keep() ? 1 : 0;
+        s += core.itemPhysicsTweak().layFlat(false) ? 1 : 0;
+        s += core.tntCountdownTweak().label(i % 1300).length() + core.tntCountdownTweak().colour(i % 1300);
+        s += core.chunkBordersTweak().takeToggle(false) ? 1 : 0;
+        return s;
+    }
+
     @Test void tab_ping_text_and_colour_allocate_nothing_once_the_values_were_seen() {
         enable("tab_ping", null, null);
         TabPingTweak tab = core.tabPingTweak();

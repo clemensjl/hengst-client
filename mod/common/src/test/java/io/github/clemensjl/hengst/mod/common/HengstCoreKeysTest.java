@@ -281,7 +281,7 @@ class HengstCoreKeysTest {
         core.registerForTest(other);
         assertEquals(base, core.keySpecs().size());
         assertEquals(before, ids(core.keySpecs()));
-        KeyFeature mine = new KeyFeature("mine", 49);
+        KeyFeature mine = new KeyFeature("mine", 50); // the last number: 49 is chunk_borders since M5
         core.activeProfile().module("mine").setEnabled(true);
         core.registerForTest(mine);
         assertEquals(base + 2, core.keySpecs().size());
@@ -364,7 +364,10 @@ class HengstCoreKeysTest {
         assertEquals(6, keyIndex("toggle_sprint.sprint")); // M3, feature 41: after them
         assertEquals(7, keyIndex("toggle_sprint.sneak"));
         assertEquals("key.hengst.toggle_sprint.sprint", core.keySpecs().get(6).translationKey());
-        assertEquals(8, core.keySpecs().size());
+        assertEquals(8, keyIndex("chunk_borders.toggle")); // M5, feature 49: last
+        assertEquals("key.hengst.chunk_borders.toggle", core.keySpecs().get(8).translationKey());
+        assertEquals(DefaultKey.NONE, core.keySpecs().get(8).defaultKey());
+        assertEquals(9, core.keySpecs().size());
     }
 
     @Test void one_press_through_the_core_toggles_once() {

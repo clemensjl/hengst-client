@@ -29,6 +29,14 @@ import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.StaticFovTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ZoomTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.BlockOutlineTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ChunkBordersTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.FullbrightTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ItemPhysicsTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ParticlesTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TimeTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TntCountdownTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.WeatherTweak;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
 import io.github.clemensjl.hengst.mod.common.restrict.Lockable;
 import io.github.clemensjl.hengst.mod.common.restrict.OwnServerLocks;
@@ -197,6 +205,15 @@ public final class HengstCore {
     private final FreelookTweak freelook;
     private final HitboxTweak hitboxes;
     private final StaticFovTweak staticFov;
+    // M5: the world tweaks the adapters ask.
+    private final FullbrightTweak fullbright;
+    private final BlockOutlineTweak blockOutline;
+    private final ItemPhysicsTweak itemPhysics;
+    private final ParticlesTweak particles;
+    private final TimeTweak timeTweak;
+    private final WeatherTweak weather;
+    private final TntCountdownTweak tntCountdown;
+    private final ChunkBordersTweak chunkBorders;
     // Server locks (spec 9): the shipped list as passed to start, and the player's own switches from settings.json.
     private final RestrictionPolicy listPolicy;
     private final OwnServerLocks ownLocks;
@@ -228,6 +245,14 @@ public final class HengstCore {
         freelook = (FreelookTweak) registry.byId("freelook");
         hitboxes = (HitboxTweak) registry.byId("hitboxes");
         staticFov = (StaticFovTweak) registry.byId("static_fov");
+        fullbright = (FullbrightTweak) registry.byId("fullbright");
+        blockOutline = (BlockOutlineTweak) registry.byId("block_outline");
+        itemPhysics = (ItemPhysicsTweak) registry.byId("item_physics");
+        particles = (ParticlesTweak) registry.byId("particles");
+        timeTweak = (TimeTweak) registry.byId("time");
+        weather = (WeatherTweak) registry.byId("weather");
+        tntCountdown = (TntCountdownTweak) registry.byId("tnt_countdown");
+        chunkBorders = (ChunkBordersTweak) registry.byId("chunk_borders");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -1002,6 +1027,46 @@ public final class HengstCore {
     /** 39 for the adapters' FOV modifier hook. */
     public StaticFovTweak staticFovTweak() {
         return staticFov;
+    }
+
+    /** 25 for the adapters' lightmap hook. */
+    public FullbrightTweak fullbrightTweak() {
+        return fullbright;
+    }
+
+    /** 29 for the adapters' block outline hook. */
+    public BlockOutlineTweak blockOutlineTweak() {
+        return blockOutline;
+    }
+
+    /** 31 for the adapters' item entity renderer hooks. */
+    public ItemPhysicsTweak itemPhysicsTweak() {
+        return itemPhysics;
+    }
+
+    /** 32 for the adapters' particle hook. */
+    public ParticlesTweak particlesTweak() {
+        return particles;
+    }
+
+    /** 33 for the adapters' day time hook. */
+    public TimeTweak timeTweak() {
+        return timeTweak;
+    }
+
+    /** 34 for the adapters' rain and thunder hooks. */
+    public WeatherTweak weatherTweak() {
+        return weather;
+    }
+
+    /** 37 for the adapters' TNT renderer hooks. */
+    public TntCountdownTweak tntCountdownTweak() {
+        return tntCountdown;
+    }
+
+    /** 49 for the adapters' tick: one chunk border toggle per press. */
+    public ChunkBordersTweak chunkBordersTweak() {
+        return chunkBorders;
     }
 
     /**
