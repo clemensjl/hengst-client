@@ -152,8 +152,8 @@ Waypoint files are read with limits (64 KiB, 200 points, names of at most 32 cha
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
 - M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
-- M8: waypoint markers are drawn over the HUD, so blocks do not hide them; on 1.8.9 they are not drawn in third person. The minimap shows the Nether roof in the Nether. Screenshots cannot be deleted from the gallery.
-- M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced. With the tab list open or the own nametag visible, the nick hider builds the replaced name once per frame because the game builds a new name each frame (not measured yet).
+- M8: waypoint markers are drawn over the HUD, so blocks do not hide them. In the Nether the minimap shows the level of the player (up to 32 blocks below the head), not the roof; columns without a floor in that range stay dark. Screenshots cannot be deleted from the gallery. Screenshots above 4096 x 4096 pixels show a placeholder instead of a thumbnail.
+- M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced; a name glued to other letters or digits by a formatting code ("X§cSteve") is a different name and stays. The nick hider keeps the last replaced tab list name and nametag and compares the game's new name each frame by content, so a steady frame allocates nothing extra (unit test; not measured in game after the change).
 
 ## What was verified (M1b and M2, mod 0.2.0)
 
