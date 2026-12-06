@@ -113,6 +113,8 @@ public final class HengstModernMod implements ClientModInitializer {
             ModernCamera.register();
             // M5: the chunk border key, after the core's tick (ModernWorld); the rest are mixins.
             ModernWorld.register();
+            // M7: the GUI scale resize, after the core's tick (ModernRender); the rest are mixins.
+            ModernRender.register();
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
         if (!hooked) {

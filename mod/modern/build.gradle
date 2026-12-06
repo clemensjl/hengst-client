@@ -33,8 +33,10 @@ dependencies {
 processResources {
     // Minimum Fabric API: the version this node is built against, without its "+<mc>" build metadata.
     def fabricApiMin = project.fabric_api_version.split('\\+')[0]
+    // Mixins only one node has (appended to the "client" list): 40 glint colour exists on 1.21.11 only.
+    def nodeMixins = project.minecraft_version == '1.21.11' ? ',\n    "GlintMixin"' : ''
     def props = [version: project.version, minecraft_version: project.minecraft_version, java_release: project.java_release,
-                 fabric_api_min: fabricApiMin]
+                 fabric_api_min: fabricApiMin, node_mixins: nodeMixins]
     inputs.properties props
 
     filesMatching(['fabric.mod.json', 'hengst.mixins.json']) {
