@@ -32,4 +32,28 @@ abstract class GameRendererMixin {
         }
         HengstModernMod.onFrame();
     }
+
+    //? if <26.1 {
+    /*// 23 zoom, 1.21.11: the world FOV only (useFovSetting; the hand is drawn with it false).
+    @com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getFov", at = @At("RETURN"), require = 1)
+    private float hengst$worldFov(float vanilla,
+            @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) boolean useFovSetting) {
+        if (!HengstModernMod.ENABLED || !useFovSetting) {
+            return vanilla;
+        }
+        return io.github.clemensjl.hengst.mod.modern.ModernCamera.worldFov(HengstModernMod.core(), vanilla);
+    }
+
+    // 39 static FOV, 1.21.11: the player's FOV modifier in tickFov; the spyglass keeps its zoom.
+    @com.llamalad7.mixinextras.injector.ModifyExpressionValue(method = "tickFov", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/player/AbstractClientPlayer;getFieldOfViewModifier(ZF)F"), require = 1)
+    private float hengst$fovModifier(float vanilla) {
+        if (!HengstModernMod.ENABLED) {
+            return vanilla;
+        }
+        net.minecraft.client.player.LocalPlayer player = net.minecraft.client.Minecraft.getInstance().player;
+        return io.github.clemensjl.hengst.mod.modern.ModernCamera.fovModifier(HengstModernMod.core(), vanilla,
+                player != null && player.isScoping());
+    }
+    *///?}
 }

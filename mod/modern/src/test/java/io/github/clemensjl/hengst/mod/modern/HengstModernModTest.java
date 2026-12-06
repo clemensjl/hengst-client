@@ -33,7 +33,9 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -652,9 +654,192 @@ class HengstModernModTest {
         }
     }
 
+    private static int keyOf(HengstCore core, String id) {
+        for (int i = 0; i < core.keySpecs().size(); i++) {
+            if (core.keySpecs().get(i).id().equals(id)) return i;
+        }
+        throw new AssertionError(id);
+    }
+
+    @Test
+    void zoom_and_static_fov_answer_the_game_unless_their_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        try {
+            assertEquals(70f, ModernCamera.worldFov(core, 70f));
+            assertEquals(70f, ModernCamera.worldFov(null, 70f));
+            assertEquals(1.0, ModernCamera.mouseScale(core));
+            assertEquals(1.1f, ModernCamera.fovModifier(core, 1.1f, false));
+            enable(core, "zoom");
+            enable(core, "static_fov");
+            core.onFeatureKey(keyOf(core, "zoom.hold"), true);
+            assertEquals(17.5f, ModernCamera.worldFov(core, 70f), 1e-4f);
+            assertEquals(0.25, ModernCamera.mouseScale(core), 1e-9);
+            assertEquals(1.0f, ModernCamera.fovModifier(core, 1.1f, false));
+            assertEquals(0.1f, ModernCamera.fovModifier(core, 0.1f, true), "the spyglass keeps its zoom");
+            HengstModernMod.ENABLED = false;
+            assertEquals(70f, ModernCamera.worldFov(core, 70f), "mod off: the game's values");
+            assertEquals(1.1f, ModernCamera.fovModifier(core, 1.1f, false));
+            HengstModernMod.ENABLED = true;
+            core.onFeatureKey(keyOf(core, "zoom.hold"), false);
+            assertEquals(70f, ModernCamera.worldFov(core, 70f));
+        } finally {
+            disable(core, "zoom");
+            disable(core, "static_fov");
+        }
+    }
+
+    @Test
+    void freelook_takes_the_mouse_and_the_camera_while_held(@TempDir Path dir) {
+        Platform platform = workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion());
+        HengstCore core = HengstCore.start(platform, TimeSource.SYSTEM);
+        List<String> turns = new ArrayList<>();
+        ModernCamera.Turn sink = (dx, dy) -> turns.add(dx + "," + dy);
+        HengstModernMod.ENABLED = true;
+        try {
+            ModernCamera.turn(core, 10, 20, sink);
+            assertEquals(Arrays.asList("10.0,20.0"), turns, "off: the player turns as usual");
+            assertEquals(33f, ModernCamera.cameraYaw(core, true, 33f));
+            enable(core, "freelook");
+            core.onFeatureKey(keyOf(core, "freelook.hold"), true);
+            core.freelookTweak().tick(platform.game());
+            turns.clear();
+            ModernCamera.turn(core, 100, -40, sink);
+            assertTrue(turns.isEmpty(), "held: the player does not turn");
+            assertEquals(15f, ModernCamera.cameraYaw(core, true, 33f), 1e-4f, "0 + 100 * 0.15");
+            assertEquals(-6f, ModernCamera.cameraPitch(core, true, 5f), 1e-4f, "0 - 40 * 0.15");
+            assertEquals(33f, ModernCamera.cameraYaw(core, false, 33f), "another camera entity: the game's");
+            assertTrue(ModernCamera.thirdPerson(core));
+            core.onFeatureKey(keyOf(core, "freelook.hold"), false);
+            ModernCamera.turn(core, 1, 2, sink);
+            assertEquals(Arrays.asList("1.0,2.0"), turns);
+            assertEquals(33f, ModernCamera.cameraYaw(core, true, 33f));
+            assertFalse(ModernCamera.thirdPerson(core));
+        } finally {
+            disable(core, "freelook");
+        }
+    }
+
+    @Test
+    void zoom_slows_the_turn_the_player_gets(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        List<String> turns = new ArrayList<>();
+        HengstModernMod.ENABLED = true;
+        try {
+            enable(core, "zoom");
+            core.onFeatureKey(keyOf(core, "zoom.hold"), true);
+            ModernCamera.turn(core, 8, -4, (dx, dy) -> turns.add(dx + "," + dy));
+            assertEquals(Arrays.asList("2.0,-1.0"), turns);
+            core.onFeatureKey(keyOf(core, "zoom.hold"), false);
+        } finally {
+            disable(core, "zoom");
+        }
+    }
+
+    @Test
+    void the_perspective_is_switched_only_while_freelook_wants_it_and_given_back() {
+        ModernCamera.PerspectiveHold hold = new ModernCamera.PerspectiveHold();
+        assertNull(hold.apply(false, CameraType.FIRST_PERSON), "never wanted: untouched");
+        assertEquals(CameraType.THIRD_PERSON_BACK, hold.apply(true, CameraType.FIRST_PERSON));
+        assertNull(hold.apply(true, CameraType.THIRD_PERSON_BACK), "held: nothing to do");
+        assertEquals(CameraType.FIRST_PERSON, hold.apply(false, CameraType.THIRD_PERSON_BACK), "given back");
+        assertNull(hold.apply(false, CameraType.FIRST_PERSON));
+        assertNull(hold.apply(true, CameraType.THIRD_PERSON_FRONT), "already third person: left alone");
+        assertNull(hold.apply(false, CameraType.THIRD_PERSON_FRONT), "and nothing to give back");
+        assertEquals(CameraType.THIRD_PERSON_BACK, hold.apply(true, CameraType.FIRST_PERSON));
+        assertNull(hold.apply(false, CameraType.THIRD_PERSON_FRONT), "the player changed it meanwhile: theirs wins");
+    }
+
+    @Test
+    void hitbox_answers_are_the_games_unless_the_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        try {
+            assertTrue(ModernCamera.hitboxShown(core, 0));
+            assertEquals(-1, ModernCamera.hitboxColor(core, -1));
+            assertTrue(ModernCamera.eyeHeightShown(core));
+            assertTrue(ModernCamera.lookLineShown(core));
+            enable(core, "hitboxes");
+            core.activeProfile().module("hitboxes").setOption("colour", "red");
+            core.activeProfile().module("hitboxes").setOption("mobs", false);
+            core.activeProfile().module("hitboxes").setOption("eye_height", false);
+            core.activeProfile().module("hitboxes").setOption("look_line", false);
+            core.applyConfigForTest();
+            assertEquals(0xFFFF0000, ModernCamera.hitboxColor(core, -1));
+            assertFalse(ModernCamera.hitboxShown(core, 1));
+            assertTrue(ModernCamera.hitboxShown(core, 0));
+            assertFalse(ModernCamera.eyeHeightShown(core));
+            assertFalse(ModernCamera.lookLineShown(core));
+        } finally {
+            disable(core, "hitboxes");
+        }
+        assertEquals(-1, ModernCamera.hitboxColor(core, -1));
+    }
+
+    @Test
+    void reach_is_measured_from_the_eyes_on_the_client_only(@TempDir Path dir) {
+        Platform platform = workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion());
+        HengstCore core = HengstCore.start(platform, TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        try {
+            ModernCombat.reach(core, true, new Vec3(0, 1.62, 0), new Vec3(1, 1.62, 0));
+            assertEquals(-1.0, ModernCombat.lastReachForTest(), "off: nothing is measured");
+            enable(core, "reach");
+            ModernCombat.reach(core, false, new Vec3(0, 1.62, 0), new Vec3(3, 1.62, 0));
+            assertEquals(-1.0, ModernCombat.lastReachForTest(), "the integrated server's call does not count");
+            ModernCombat.reach(core, true, new Vec3(0, 1.62, 0), null);
+            assertEquals(-1.0, ModernCombat.lastReachForTest(), "no hit location: nothing is measured");
+            ModernCombat.reach(core, true, new Vec3(0, 1.62, 0), new Vec3(3, 1.62, 4));
+            assertEquals(5.0, ModernCombat.lastReachForTest(), 1e-9);
+        } finally {
+            disable(core, "reach");
+        }
+    }
+
+    @Test
+    void the_m4_hooks_allocate_nothing(@TempDir Path dir) {
+        Platform platform = workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion());
+        HengstCore core = HengstCore.start(platform, TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        ModernCamera.Turn turn = (dx, dy) -> sink += dx;
+        Vec3 eye = new Vec3(0, 1.62, 0);
+        Vec3 hit = new Vec3(2, 1.62, 0);
+        try {
+            for (String id : new String[] {"zoom", "freelook", "hitboxes", "static_fov", "reach"}) enable(core, id);
+            core.onFeatureKey(keyOf(core, "zoom.hold"), true);
+            core.onFeatureKey(keyOf(core, "freelook.hold"), true);
+            core.freelookTweak().tick(platform.game());
+            for (int i = 0; i < 20000; i++) sink += m4Frame(core, turn, eye, hit, i);
+            com.sun.management.ThreadMXBean mx =
+                    (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 20000; i++) sink += m4Frame(core, turn, eye, hit, i);
+            long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            core.onFeatureKey(keyOf(core, "zoom.hold"), false);
+            core.onFeatureKey(keyOf(core, "freelook.hold"), false);
+            for (String id : new String[] {"zoom", "freelook", "hitboxes", "static_fov", "reach"}) disable(core, id);
+        }
+    }
+
+    private static float m4Frame(HengstCore core, ModernCamera.Turn turn, Vec3 eye, Vec3 hit, int i) {
+        ModernCamera.turn(core, 0.5, -0.5, turn);
+        float f = ModernCamera.worldFov(core, 70f) + ModernCamera.fovModifier(core, 1.1f, false)
+                + ModernCamera.cameraYaw(core, true, 1f) + ModernCamera.cameraPitch(core, true, 1f)
+                + ModernCamera.hitboxColor(core, -1) + (ModernCamera.eyeHeightShown(core) ? 1 : 0)
+                + (ModernCamera.lookLineShown(core) ? 1 : 0) + (ModernCamera.hitboxShown(core, i % 3) ? 1 : 0);
+        ModernCombat.reach(core, true, eye, hit);
+        return f;
+    }
+
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("CooldownInstanceAccessor", "GameRendererMixin", "GuiTweaksMixin",
+        assertEquals(Arrays.asList("CameraMixin", "CooldownInstanceAccessor", "EntityHitboxDebugRendererMixin",
+                "GameRendererMixin", "GuiTweaksMixin",
                 "ItemCooldownsAccessor", "ItemInHandRendererMixin", "KeyMappingAccessor", "MouseHandlerMixin",
                 "OverlayTextureAccessor", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin"),
                 MixinConfig.clientMixins());

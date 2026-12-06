@@ -5,6 +5,7 @@ import io.github.clemensjl.hengst.mod.common.HengstCore;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitColorTweak;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ToggleSprintModule;
 import io.github.clemensjl.hengst.mod.modern.mixin.KeyMappingAccessor;
 import io.github.clemensjl.hengst.mod.modern.mixin.OverlayTextureAccessor;
@@ -19,9 +20,11 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
- * The adapter side of M3 on 1.21.11 and 26.3: 12 combo (attacks), 27 hit colour (the overlay texture), 41 toggle sprint
+ * The adapter side of M3 on 1.21.11 and 26.3 and of 13 reach (M4): 12 combo and 13 reach (attacks), 27 hit colour (the overlay texture), 41 toggle sprint
  * and sneak (the game's two keys). The HUD modules 14 and 22 read through {@link ModernItems}.
  *
  * <p>Every entry checks {@link HengstModernMod#ENABLED} and {@link FeatureState#on} first and leaves the game alone
@@ -40,6 +43,7 @@ public final class ModernCombat {
     static final KeyHold SNEAK = new KeyHold();
     // The texel last written into the overlay texture; the game's until the hit colour changes it.
     private static int writtenTexel = GAME_TEXEL;
+    private static double lastReach = -1.0;
 
     private ModernCombat() {}
 
@@ -56,7 +60,41 @@ public final class ModernCombat {
         if (HengstModernMod.ENABLED && FeatureState.on(ComboModule.NUMBER) && entity != null) {
             attack(HengstModernMod.core(), level.isClientSide(), entity.getId());
         }
+        if (HengstModernMod.ENABLED && FeatureState.on(ReachModule.NUMBER) && entity != null) {
+            try {
+                // The crosshair target the attack came from (the callback's own hit result may be null).
+                HitResult target = Minecraft.getInstance().hitResult;
+                Vec3 at = target instanceof EntityHitResult && ((EntityHitResult) target).getEntity() == entity
+                        ? target.getLocation() : null;
+                reach(HengstModernMod.core(), level.isClientSide(), player.getEyePosition(), at);
+            } catch (RuntimeException | LinkageError e) {
+                HengstModernMod.onHookFailure(HengstModernMod.SITE_TWEAKS, e);
+            }
+        }
         return InteractionResult.PASS;
+    }
+
+    /**
+     * 13: the distance from the eyes to the point the crosshair hit, for the attack the client sends; ignored on the
+     * server side, without a hit point and while the reach display is off. The core checks the range.
+     */
+    static void reach(HengstCore core, boolean clientSide, Vec3 eye, Vec3 hit) {
+        lastReach = -1.0;
+        if (!clientSide || hit == null || eye == null || !ModernTweaks.active(ReachModule.NUMBER, core)) {
+            return;
+        }
+        try {
+            double d = eye.distanceTo(hit);
+            lastReach = d;
+            core.onReach(d);
+        } catch (RuntimeException | LinkageError e) {
+            HengstModernMod.onHookFailure(HengstModernMod.SITE_TWEAKS, e);
+        }
+    }
+
+    /** The distance the last call of {@link #reach} measured, -1 if it measured none (for the tests). */
+    static double lastReachForTest() {
+        return lastReach;
     }
 
     /** 12: one attack the client sends; ignored on the server side and while the combo counter is off. */

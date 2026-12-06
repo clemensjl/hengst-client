@@ -3,7 +3,9 @@
   "package": "io.github.clemensjl.hengst.mod.modern.mixin",
   "compatibilityLevel": "JAVA_${java_release}",
   "client": [
+    "CameraMixin",
     "CooldownInstanceAccessor",
+    "EntityHitboxDebugRendererMixin",
     "GameRendererMixin",
     "GuiTweaksMixin",
     "ItemCooldownsAccessor",

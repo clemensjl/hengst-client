@@ -109,6 +109,8 @@ public final class HengstModernMod implements ClientModInitializer {
             // M3: attacks for the combo counter, the forced sprint and sneak keys, the hit colour (ModernCombat).
             ModernCombat.register();
             ClientTickEvents.END_CLIENT_TICK.register(HengstModernMod::onEndTick);
+            // M4: the perspective freelook borrows, after the core's tick (ModernCamera); the rest are mixins.
+            ModernCamera.register();
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
         if (!hooked) {

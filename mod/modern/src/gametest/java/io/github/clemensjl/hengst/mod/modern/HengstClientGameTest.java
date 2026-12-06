@@ -351,6 +351,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         itemModules(ctx, world, core);
         vanillaTweaks(ctx, world, core);
         combatFeatures(ctx, world, core);
+        cameraFeatures(ctx, world, core);
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
@@ -2511,6 +2512,148 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             KeyMapping.resetMapping();
         });
         pass("toggle sprint and sneak: the keys hold the game's keys, a screen and the switch-off let go");
+    }
+
+    // ---- M4: reach, zoom, freelook, hitboxes, static FOV (the locks are tested on the local test server) ----
+
+    /**
+     * M4-modern, single player: each camera feature switched on, checked on the game's own state (FOV the hook
+     * answered, camera rotation, perspective, hitbox pixels) and switched off again. The hold keys are pressed through
+     * the core, as the key handler would.
+     */
+    private static void cameraFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        command(world, "time set noon");
+        command(world, "weather clear");
+        command(world, "effect clear @p");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        ctx.waitTicks(2);
+        float base = ctx.computeOnClient(mc -> (float) mc.options.fov().get().intValue());
+
+        // 23 zoom: a quarter of the FOV while held, the game's again after.
+        int zoom = featureKey(core, "zoom.hold");
+        setEnabled(ctx, core, "zoom", true);
+        ctx.runOnClient(mc -> core.onFeatureKey(zoom, true));
+        ctx.waitTicks(3);
+        float zoomed = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(Math.abs(zoomed - base / 4f) < 0.5f, "zoomed FOV " + zoomed + " for " + base);
+        ctx.runOnClient(mc -> core.onFeatureKey(zoom, false));
+        ctx.waitTicks(3);
+        float back = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(Math.abs(back - base) < 0.5f, "FOV after the zoom " + back);
+        setEnabled(ctx, core, "zoom", false);
+        pass("zoom: a quarter of the world FOV while held");
+
+        // 39 static FOV: a speed effect widens the FOV, the static FOV keeps the setting.
+        command(world, "effect give @p minecraft:speed 30 4 true");
+        ctx.waitTicks(20);
+        float fast = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(fast > base + 1f, "speed widens the FOV: " + fast);
+        setEnabled(ctx, core, "static_fov", true);
+        ctx.waitTicks(20);
+        float fixed = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(Math.abs(fixed - base) < 0.5f, "static FOV keeps " + base + ", got " + fixed);
+        setEnabled(ctx, core, "static_fov", false);
+        command(world, "effect clear @p");
+        pass("static FOV: the speed effect leaves the FOV alone");
+
+        // 24 freelook: the camera stays where it was while the player turns, third person while held.
+        int freelook = featureKey(core, "freelook.hold");
+        setEnabled(ctx, core, "freelook", true);
+        ctx.runOnClient(mc -> core.onFeatureKey(freelook, true));
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.getCameraType()) == CameraType.THIRD_PERSON_BACK,
+                "freelook switches to third person");
+        face(ctx, 90f);
+        ctx.waitTicks(2);
+        float yaw = ctx.computeOnClient(HengstClientGameTest::cameraYaw);
+        check(Math.abs(yaw) < 0.5f, "the camera keeps its yaw while the player turns, got " + yaw);
+        ctx.runOnClient(mc -> core.onFeatureKey(freelook, false));
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.getCameraType()) == CameraType.FIRST_PERSON,
+                "first person again after freelook");
+        float after = ctx.computeOnClient(HengstClientGameTest::cameraYaw);
+        check(Math.abs(after - 90f) < 0.5f, "the camera follows the player again, got " + after);
+        setEnabled(ctx, core, "freelook", false);
+        face(ctx, 0f);
+        pass("freelook: camera decoupled and in third person while held, back afterwards");
+
+        // 36 hitboxes: a pig's box in aqua with the option, none with mobs filtered out.
+        command(world, "kill @e[type=minecraft:pig]");
+        command(world, "summon minecraft:pig ~ ~ ~4 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
+        ctx.runOnClient(mc -> setHitboxes(mc, true));
+        setEnabled(ctx, core, "hitboxes", true);
+        setOption(ctx, core, "hitboxes", "colour", "aqua");
+        ctx.waitTicks(3);
+        int aqua = countColour(shot(ctx, "hengst-m4-hitbox-aqua"), 0x00FFFF);
+        check(aqua > 20, "aqua hitbox pixels: " + aqua);
+        setOption(ctx, core, "hitboxes", "mobs", false);
+        ctx.waitTicks(3);
+        int filtered = countColour(shot(ctx, "hengst-m4-hitbox-filtered"), 0x00FFFF);
+        check(filtered < 5, "mobs filtered: aqua pixels " + filtered);
+        setOption(ctx, core, "hitboxes", "mobs", true);
+        setOption(ctx, core, "hitboxes", "colour", "game");
+        setEnabled(ctx, core, "hitboxes", false);
+        ctx.runOnClient(mc -> setHitboxes(mc, false));
+        command(world, "kill @e[type=minecraft:pig]");
+        pass("hitboxes: colour and filter on the game's hitboxes");
+
+        // 13 reach: an attack on the pig at a known distance shows the distance from the eyes.
+        command(world, "summon minecraft:pig ~ ~ ~2 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the reach pig on the client");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(20f));
+        setEnabled(ctx, core, "reach", true);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult),
+                "the crosshair is on the pig");
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player,
+                ((net.minecraft.world.phys.EntityHitResult) mc.hitResult).getEntity()));
+        waitText(ctx, core, "reach", t -> t.startsWith("Reach: "), 1_000, "the reach line after a hit");
+        String reach = ctx.computeOnClient(mc -> ((TextHudModule) core.registry().byId("reach")).text());
+        double metres = Double.parseDouble(reach.substring("Reach: ".length()));
+        check(metres > 1.0 && metres < 3.0, "reach to a pig 2 blocks away: " + reach);
+        setEnabled(ctx, core, "reach", false);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        command(world, "kill @e[type=minecraft:pig]");
+        pass("reach: the distance of the last hit, measured on the client");
+    }
+
+    private static int featureKey(HengstCore core, String id) {
+        for (int i = 0; i < core.keySpecs().size(); i++) {
+            if (core.keySpecs().get(i).id().equals(id)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no key " + id);
+    }
+
+    private static float cameraYaw(Minecraft mc) {
+        //? if >=26.1 {
+        return mc.gameRenderer.mainCamera().yRot();
+        //?} else {
+        /*return mc.gameRenderer.getMainCamera().yRot();
+        *///?}
+    }
+
+    /** The game's own F3+B switch: the entity hitbox debug entry. */
+    private static void setHitboxes(Minecraft mc, boolean on) {
+        mc.debugEntries.setStatus(DebugScreenEntries.ENTITY_HITBOXES,
+                on ? DebugScreenEntryStatus.ALWAYS_ON : DebugScreenEntryStatus.NEVER);
+    }
+
+    /** Pixels of exactly this RGB colour. */
+    private static int countColour(BufferedImage img, int rgb) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                if ((img.getRGB(x, y) & 0xFFFFFF) == rgb) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** The test pig near the player on the client, or null. */

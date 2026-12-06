@@ -213,6 +213,13 @@ public final class ModernPlatform implements Platform {
             return p == null ? 0.0F : p.getYRot();
         }
 
+        /** 24: freelook starts the camera from the player's view. */
+        @Override
+        public float playerPitch() {
+            LocalPlayer p = Minecraft.getInstance().player;
+            return p == null ? 0.0F : p.getXRot();
+        }
+
         /** F1. In 26.x the flag lives on the HUD (Hud.isHidden), no longer in Options.hideGui. */
         @Override
         public boolean hudHidden() {
