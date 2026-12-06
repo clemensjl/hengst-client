@@ -836,13 +836,122 @@ class HengstModernModTest {
         return f;
     }
 
+    private static final String[] WORLD = {"fullbright", "block_outline", "item_physics", "particles", "time",
+            "weather", "tnt_countdown", "chunk_borders"};
+
+    @Test
+    void world_hooks_answer_the_game_unless_their_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        int[] toggles = new int[1];
+        Runnable toggle = () -> toggles[0]++;
+        HengstModernMod.ENABLED = true;
+        try {
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                assertEquals(0.2f, ModernWorld.nightVision(c, 0.2f));
+                assertEquals(0x66000000, ModernWorld.outlineColor(c, 0x66000000));
+                assertEquals(0.5f, ModernWorld.bobSin(c, 0.5f));
+                assertEquals(2.5f, ModernWorld.itemSpin(c, 2.5f, 1f));
+                assertFalse(ModernWorld.itemFlat(c, false));
+                assertEquals(0.3f, ModernWorld.itemHeight(c, 0.3f, false, -0.01, 0.01));
+                assertTrue(ModernWorld.keepParticle(c, false));
+                assertEquals(1234L, ModernWorld.dayTime(c, 1234L));
+                assertEquals(0.4f, ModernWorld.rain(c, 0.4f));
+                assertEquals(0.1f, ModernWorld.thunder(c, 0.1f));
+                assertNull(ModernWorld.tntLabel(c, 80));
+                ModernWorld.chunkBorders(c, false, toggle);
+            }
+            for (String id : WORLD) enable(core, id);
+            core.activeProfile().module("particles").setOption("amount", 0);
+            core.activeProfile().module("weather").setOption("weather", "thunder");
+            core.applyConfigForTest();
+            HengstModernMod.ENABLED = false;
+            assertEquals(0.2f, ModernWorld.nightVision(core, 0.2f), "mod off: the game's values");
+            assertTrue(ModernWorld.keepParticle(core, false));
+            assertNull(ModernWorld.tntLabel(core, 80));
+            HengstModernMod.ENABLED = true;
+            assertEquals(1f, ModernWorld.nightVision(core, 0.2f));
+            assertEquals(0x66ABCDEF, ModernWorld.outlineColor(core, 0xFFABCDEF), "the game's colour at 40 %");
+            assertEquals(-1f, ModernWorld.bobSin(core, 0.5f), "the bob's lowest point: on the ground");
+            assertEquals(1f, ModernWorld.itemSpin(core, 2.5f, 1f));
+            assertTrue(ModernWorld.itemFlat(core, false));
+            assertFalse(ModernWorld.itemFlat(core, true), "a block model stands");
+            assertEquals(0.3f, ModernWorld.itemHeight(core, 0.3f, true, -0.01, 0.01), "a block keeps the game's");
+            assertEquals(ModernWorld.flatHeight(-0.02, 0.03), ModernWorld.itemHeight(core, 0.3f, false, -0.02, 0.03));
+            assertFalse(ModernWorld.keepParticle(core, false), "amount 0: none");
+            assertTrue(ModernWorld.keepParticle(core, true), "the pickup animation is not an effect");
+            assertEquals(6_000L, ModernWorld.dayTime(core, 1234L));
+            assertEquals(1f, ModernWorld.rain(core, 0f));
+            assertEquals(1f, ModernWorld.thunder(core, 0f));
+            assertEquals("4.0", ModernWorld.tntLabel(core, 80).getString());
+            assertSame(ModernWorld.tntLabel(core, 80), ModernWorld.tntLabel(core, 80), "one component per value");
+            assertEquals("60.0+", ModernWorld.tntLabel(core, 5000).getString());
+            assertEquals(0x55FF55, ModernWorld.tntLabel(core, 80).getStyle().getColor().getValue());
+            assertEquals(0xFF5555, ModernWorld.tntLabel(core, 3).getStyle().getColor().getValue());
+            assertEquals(0, toggles[0], "no press yet");
+            int key = keyOf(core, "chunk_borders.toggle");
+            core.onFeatureKey(key, true);
+            core.onFeatureKey(key, false);
+            ModernWorld.chunkBorders(core, true, toggle);
+            assertEquals(0, toggles[0], "reduced debug info: refused like F3+G");
+            core.onFeatureKey(key, true);
+            core.onFeatureKey(key, false);
+            ModernWorld.chunkBorders(core, false, toggle);
+            ModernWorld.chunkBorders(core, false, toggle);
+            assertEquals(1, toggles[0], "once per press");
+        } finally {
+            for (String id : WORLD) disable(core, id);
+        }
+    }
+
+    @Test
+    void a_flat_item_rests_on_its_thickness() {
+        assertEquals(0.04f, ModernWorld.flatHeight(-0.03, 0.03), 1e-6f);
+        assertEquals(0.05f, ModernWorld.flatHeight(-0.04, 0.01), 1e-6f, "the larger half after the turn");
+        assertEquals(0.01f, ModernWorld.flatHeight(0.0, 0.0), 1e-6f);
+    }
+
+    @Test
+    void world_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        Runnable toggle = () -> sink++;
+        HengstModernMod.ENABLED = true;
+        try {
+            for (String id : WORLD) enable(core, id);
+            for (int i = 0; i < 20_000; i++) worldQueries(core, i, toggle);
+            com.sun.management.ThreadMXBean mx =
+                    (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 20_000; i++) worldQueries(core, i, toggle);
+            long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            for (String id : WORLD) disable(core, id);
+        }
+    }
+
+    private static void worldQueries(HengstCore core, int i, Runnable toggle) {
+        float f = ModernWorld.nightVision(core, 0f) + ModernWorld.outlineColor(core, 0x66000000)
+                + ModernWorld.bobSin(core, 0.5f) + ModernWorld.itemSpin(core, 1f, 2f)
+                + ModernWorld.itemHeight(core, 0.3f, i % 2 == 0, -0.02, 0.02)
+                + ModernWorld.dayTime(core, i) + ModernWorld.rain(core, 0f) + ModernWorld.thunder(core, 0f);
+        f += ModernWorld.keepParticle(core, false) ? 1 : 0;
+        f += ModernWorld.itemFlat(core, false) ? 1 : 0;
+        f += ModernWorld.tntLabel(core, i % 81) == null ? 0 : 1;
+        ModernWorld.chunkBorders(core, false, toggle);
+        sink += (int) f;
+    }
+
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("CameraMixin", "ConnectScreenMixin", "CooldownInstanceAccessor",
+        assertEquals(Arrays.asList("CameraMixin", "ConnectScreenMixin", "CooldownInstanceAccessor", "DayTimeMixin",
                 "EntityHitboxDebugRendererMixin",
                 "GameRendererMixin", "GuiTweaksMixin",
-                "ItemCooldownsAccessor", "ItemInHandRendererMixin", "KeyMappingAccessor", "MouseHandlerMixin",
-                "OverlayTextureAccessor", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin"),
+                "ItemCooldownsAccessor", "ItemEntityRendererMixin", "ItemInHandRendererMixin", "KeyMappingAccessor",
+                "LevelMixin", "LevelRendererMixin", "LightmapMixin", "MouseHandlerMixin",
+                "OverlayTextureAccessor", "ParticleEngineMixin", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin",
+                "TntRendererMixin"),
                 MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.modern.mixin");
     }

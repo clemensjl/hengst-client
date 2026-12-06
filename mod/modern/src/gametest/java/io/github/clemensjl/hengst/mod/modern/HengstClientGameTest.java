@@ -352,6 +352,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         vanillaTweaks(ctx, world, core);
         combatFeatures(ctx, world, core);
         cameraFeatures(ctx, world, core);
+        worldFeatures(ctx, world, core);
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
@@ -2618,6 +2619,185 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         ctx.runOnClient(mc -> mc.player.setXRot(0f));
         command(world, "kill @e[type=minecraft:pig]");
         pass("reach: the distance of the last hit, measured on the client");
+    }
+
+    // ---- M5: world look (prepared, not yet run in the game) ----
+
+    /**
+     * M5-modern, single player: each world feature switched on, checked on the game's own state where it has one
+     * (rain level, particle count, debug entry) and on pixels otherwise, then switched off again.
+     */
+    private static void worldFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        command(world, "time set midnight");
+        command(world, "weather clear");
+        command(world, "effect clear @p");
+        command(world, "kill @e[type=!minecraft:player]");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        ctx.waitTicks(5);
+
+        // 25 fullbright: the night scene gets brighter.
+        double dark = brightness(shot(ctx, "hengst-m5-night"));
+        setEnabled(ctx, core, "fullbright", true);
+        ctx.waitTicks(5);
+        double bright = brightness(shot(ctx, "hengst-m5-fullbright"));
+        check(bright > dark + 10, "fullbright: brightness " + dark + " -> " + bright);
+        setEnabled(ctx, core, "fullbright", false);
+        pass("fullbright: the lightmap as with night vision");
+
+        // 33 time: noon on the client while the server stays at midnight; the sky is brighter.
+        ctx.runOnClient(mc -> mc.player.setXRot(-60f));
+        ctx.waitTicks(3);
+        double nightSky = brightness(shot(ctx, "hengst-m5-sky-night"));
+        setEnabled(ctx, core, "time", true);
+        ctx.waitTicks(5);
+        double noonSky = brightness(shot(ctx, "hengst-m5-sky-noon"));
+        check(noonSky > nightSky + 30, "time: sky brightness " + nightSky + " -> " + noonSky);
+        long serverTime = world.getServer().computeOnServer(HengstClientGameTest::serverDayTime);
+        check(serverTime > 13_000L && serverTime < 23_000L, "the server keeps its night: " + serverTime);
+        setEnabled(ctx, core, "time", false);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        command(world, "time set noon");
+        pass("time: noon on the client only");
+
+        // 34 weather: thunder on the client, the server's weather stays clear.
+        setEnabled(ctx, core, "weather", true);
+        setOption(ctx, core, "weather", "weather", "thunder");
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.level.getRainLevel(1f)) == 1f, "client rain level 1");
+        check(ctx.computeOnClient(mc -> mc.level.getThunderLevel(1f)) == 1f, "client thunder level 1");
+        check(!world.getServer().computeOnServer(s -> s.overworld().isRaining()), "the server's weather stays clear");
+        setOption(ctx, core, "weather", "weather", "clear");
+        setEnabled(ctx, core, "weather", false);
+        check(ctx.computeOnClient(mc -> mc.level.getRainLevel(1f)) == 0f, "rain gone after the switch-off");
+        pass("weather: thunder on the client only");
+
+        // 32 particles: amount 0 adds none, off they come.
+        setEnabled(ctx, core, "particles", true);
+        setOption(ctx, core, "particles", "amount", 0);
+        ctx.runOnClient(mc -> mc.particleEngine.clearParticles());
+        command(world, "particle minecraft:flame ~ ~1 ~2 0.5 0.5 0.5 0 200 force");
+        ctx.waitTicks(3);
+        int none = ctx.computeOnClient(mc -> particleCount(mc));
+        check(none == 0, "amount 0: particles " + none);
+        setEnabled(ctx, core, "particles", false);
+        command(world, "particle minecraft:flame ~ ~1 ~2 0.5 0.5 0.5 0 200 force");
+        ctx.waitTicks(3);
+        int some = ctx.computeOnClient(mc -> particleCount(mc));
+        check(some > 50, "off: particles " + some);
+        ctx.runOnClient(mc -> mc.particleEngine.clearParticles());
+        pass("particles: damped to none, back when off");
+
+        // 29 block outline: red at full opacity around the block in front.
+        command(world, "setblock ~ ~ ~2 minecraft:stone");
+        ctx.runOnClient(mc -> mc.player.setXRot(20f));
+        ctx.waitTicks(3);
+        setEnabled(ctx, core, "block_outline", true);
+        setOption(ctx, core, "block_outline", "colour", "red");
+        setOption(ctx, core, "block_outline", "opacity", 100);
+        ctx.waitTicks(3);
+        int red = countColour(shot(ctx, "hengst-m5-outline-red"), 0xFF0000);
+        check(red > 20, "red outline pixels: " + red);
+        setOption(ctx, core, "block_outline", "colour", "game");
+        setOption(ctx, core, "block_outline", "opacity", 40);
+        setEnabled(ctx, core, "block_outline", false);
+        command(world, "setblock ~ ~ ~2 minecraft:air");
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        pass("block outline: own colour and opacity");
+
+        // 37 TNT countdown: a primed TNT with a long fuse shows a green label.
+        command(world, "summon minecraft:tnt ~ ~ ~4 {fuse:400,NoGravity:1b}");
+        ctx.waitTicks(5);
+        setEnabled(ctx, core, "tnt_countdown", true);
+        ctx.waitTicks(3);
+        int green = countColour(shot(ctx, "hengst-m5-tnt"), 0x55FF55);
+        check(green > 10, "green countdown pixels: " + green);
+        setEnabled(ctx, core, "tnt_countdown", false);
+        ctx.waitTicks(3);
+        int gone = countColour(shot(ctx, "hengst-m5-tnt-off"), 0x55FF55);
+        check(gone < 3, "no countdown when off: " + gone);
+        command(world, "kill @e[type=minecraft:tnt]");
+        pass("TNT countdown: label from the synced fuse");
+
+        // 31 item physics: a dropped stick looks different lying than bobbing.
+        command(world, "summon minecraft:item ~ ~ ~2 {Item:{id:\"minecraft:stick\",count:1},PickupDelay:32767}");
+        ctx.runOnClient(mc -> mc.player.setXRot(30f));
+        ctx.waitTicks(10);
+        BufferedImage bobbing = shot(ctx, "hengst-m5-item-vanilla");
+        setEnabled(ctx, core, "item_physics", true);
+        ctx.waitTicks(10);
+        BufferedImage lying = shot(ctx, "hengst-m5-item-physics");
+        int changed = differingPixels(lying, bobbing);
+        check(changed > 30, "a lying item changes the picture: " + changed + " pixels");
+        setEnabled(ctx, core, "item_physics", false);
+        command(world, "kill @e[type=minecraft:item]");
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        pass("item physics: the item rests (look at the screenshots)");
+
+        // 49 chunk borders: one press switches the game's debug entry, a second switches it back.
+        int key = featureKey(core, "chunk_borders.toggle");
+        setEnabled(ctx, core, "chunk_borders", true);
+        boolean before = ctx.computeOnClient(HengstClientGameTest::chunkBordersOn);
+        ctx.runOnClient(mc -> { core.onFeatureKey(key, true); core.onFeatureKey(key, false); });
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(HengstClientGameTest::chunkBordersOn) != before, "the press switched the borders");
+        ctx.runOnClient(mc -> { core.onFeatureKey(key, true); core.onFeatureKey(key, false); });
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(HengstClientGameTest::chunkBordersOn) == before, "the second press switched back");
+        setEnabled(ctx, core, "chunk_borders", false);
+        pass("chunk borders: own key on the game's renderer");
+    }
+
+    /** The overworld's time of day on the server, 0 to 23999. */
+    private static long serverDayTime(net.minecraft.server.MinecraftServer s) {
+        //? if >=26.1 {
+        return s.overworld().getOverworldClockTime() % 24_000L;
+        //?} else {
+        /*return s.overworld().getDayTime() % 24_000L;
+        *///?}
+    }
+
+    private static boolean chunkBordersOn(Minecraft mc) {
+        return mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.CHUNK_BORDERS);
+    }
+
+    /** {@code countParticles()} reads "<count>" or starts with it; the digits up front. */
+    private static int particleCount(Minecraft mc) {
+        String s = mc.particleEngine.countParticles();
+        int end = 0;
+        while (end < s.length() && Character.isDigit(s.charAt(end))) {
+            end++;
+        }
+        return end == 0 ? -1 : Integer.parseInt(s.substring(0, end));
+    }
+
+    /** Pixels whose colour differs by more than 24 in some channel; both images of the same size. */
+    private static int differingPixels(BufferedImage a, BufferedImage b) {
+        int n = 0;
+        for (int y = 0; y < Math.min(a.getHeight(), b.getHeight()); y++) {
+            for (int x = 0; x < Math.min(a.getWidth(), b.getWidth()); x++) {
+                int c = a.getRGB(x, y);
+                int d = b.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > 24) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** Mean of the three channels over the whole image, 0 to 255. */
+    private static double brightness(BufferedImage img) {
+        long sum = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int rgb = img.getRGB(x, y);
+                sum += ((rgb >> 16) & 0xFF) + ((rgb >> 8) & 0xFF) + (rgb & 0xFF);
+            }
+        }
+        return sum / (3.0 * img.getWidth() * img.getHeight());
     }
 
     private static int featureKey(HengstCore core, String id) {

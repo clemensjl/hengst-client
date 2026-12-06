@@ -111,6 +111,8 @@ public final class HengstModernMod implements ClientModInitializer {
             ClientTickEvents.END_CLIENT_TICK.register(HengstModernMod::onEndTick);
             // M4: the perspective freelook borrows, after the core's tick (ModernCamera); the rest are mixins.
             ModernCamera.register();
+            // M5: the chunk border key, after the core's tick (ModernWorld); the rest are mixins.
+            ModernWorld.register();
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
         if (!hooked) {

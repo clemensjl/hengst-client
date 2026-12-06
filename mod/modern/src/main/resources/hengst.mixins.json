@@ -6,16 +6,23 @@
     "CameraMixin",
     "ConnectScreenMixin",
     "CooldownInstanceAccessor",
+    "DayTimeMixin",
     "EntityHitboxDebugRendererMixin",
     "GameRendererMixin",
     "GuiTweaksMixin",
     "ItemCooldownsAccessor",
+    "ItemEntityRendererMixin",
     "ItemInHandRendererMixin",
     "KeyMappingAccessor",
+    "LevelMixin",
+    "LevelRendererMixin",
+    "LightmapMixin",
     "MouseHandlerMixin",
     "OverlayTextureAccessor",
+    "ParticleEngineMixin",
     "PlayerTabOverlayMixin",
-    "ScreenEffectRendererMixin"
+    "ScreenEffectRendererMixin",
+    "TntRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

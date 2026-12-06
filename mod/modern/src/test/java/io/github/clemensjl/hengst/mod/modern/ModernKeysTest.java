@@ -49,7 +49,8 @@ class ModernKeysTest {
                 ids.add(k.id());
             }
             assertEquals(Arrays.asList("settings", "hud_editor", "stopwatch.toggle", "stopwatch.reset",
-                    "zoom.hold", "freelook.hold", "toggle_sprint.sprint", "toggle_sprint.sneak"), ids, v.toString());
+                    "zoom.hold", "freelook.hold", "toggle_sprint.sprint", "toggle_sprint.sneak", "chunk_borders.toggle"), ids,
+                    v.toString());
         }
     }
 
