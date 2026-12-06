@@ -49,6 +49,15 @@ public final class LegacyPlatform implements Platform {
     }
 
     /** The local player while a world exists, otherwise null. */
+    /**
+     * The typed address of the server played on: null without a world and while the integrated server runs (single
+     * player, also opened to LAN). A LAN guest has the entry of the LAN list and so the host's address. 1.8.9 has no
+     * server transfer, so the typed address is the host played on.
+     */
+    static String serverAddress(boolean hasWorld, boolean inSingleplayer, String typed) {
+        return !hasWorld || inSingleplayer ? null : typed;
+    }
+
     private static ClientPlayerEntity player() {
         MinecraftClient mc = MinecraftClient.getInstance();
         return mc.world == null ? null : mc.player;
@@ -204,11 +213,9 @@ public final class LegacyPlatform implements Platform {
         @Override
         public String serverAddress() {
             MinecraftClient mc = MinecraftClient.getInstance();
-            if (mc.world == null || mc.isInSingleplayer()) {
-                return null;
-            }
             ServerInfo server = mc.getCurrentServerEntry();
-            return server == null ? null : server.address;
+            return LegacyPlatform.serverAddress(mc.world != null, mc.isInSingleplayer(),
+                    server == null ? null : server.address);
         }
 
         /**

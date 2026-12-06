@@ -165,6 +165,8 @@ public final class HengstCore {
     private String loadedLanguage;
     private long lastLanguageCheckNanos;
     private String lastServer;
+    // The host actually connected to (a server transfer keeps the typed address), null when unknown or no server.
+    private String lastTarget;
     // A language code whose load failed, and how often it was tried; given up after MAX_LANGUAGE_ATTEMPTS.
     private String failedLanguage;
     private int languageAttempts;
@@ -411,6 +413,7 @@ public final class HengstCore {
             if (!broken.isEmpty()) {
                 FeatureState.withdraw(broken);
             }
+            failClosed(all);
         }
         notifyGateChanges(all);
         // After the state: a tweak ticks exactly while FeatureState says it runs (a lock included).
@@ -423,6 +426,28 @@ public final class HengstCore {
         activeTweaks = on.toArray(new VanillaTweak[0]);
         if (!failed) {
             configLogged.clear();
+        }
+    }
+
+    /**
+     * Fail closed: on a server, a state that could not be decided must not leave a lockable feature running, so every
+     * lockable feature is withdrawn. The next pass that publishes cleanly (at the latest on leaving the server)
+     * decides again. Outside a server nothing is locked, so the previous state stays.
+     */
+    private void failClosed(List<Feature> all) {
+        if (gate.server() == null) {
+            return;
+        }
+        try {
+            List<Feature> lockable = new ArrayList<Feature>();
+            for (Feature f : all) {
+                if (Lockable.is(f.id())) {
+                    lockable.add(f);
+                }
+            }
+            FeatureState.withdraw(lockable);
+        } catch (RuntimeException | LinkageError e) {
+            configFailure("withdrawing the lockable features", e);
         }
     }
 
@@ -602,19 +627,25 @@ public final class HengstCore {
         }
     }
 
+    private static boolean same(String a, String b) {
+        return a == b || (a != null && a.equals(b));
+    }
+
     /**
-     * A join, a leave or a switch from one server to another (single player is "no server"): feeds the gate and
-     * follows with the one configuration path. Same string, even another object: nothing happens, nothing is built.
+     * A join, a leave, a switch from one server to another (single player is "no server") or a transfer to another
+     * host behind the same typed address: feeds the gate and follows with the one configuration path. Same strings,
+     * even other objects: nothing happens, nothing is built.
      */
     private void checkServer(GameView game) {
         String server = game.serverAddress();
-        String last = lastServer;
-        if (server == last || (server != null && server.equals(last))) {
+        String target = server == null ? null : game.serverTarget();
+        if (same(server, lastServer) && same(target, lastTarget)) {
             return;
         }
         // Recorded first: a failure below is logged once and not retried every tick.
         lastServer = server;
-        gate.setServer(server);
+        lastTarget = target;
+        gate.setServer(server, target);
         try {
             applyConfig();
         } catch (RuntimeException | LinkageError e) {
@@ -991,12 +1022,14 @@ public final class HengstCore {
 
             @Override
             public boolean listLocked(Feature f) {
-                return lastServer != null && listPolicy.restricted(f, lastServer);
+                return lastServer != null && (listPolicy.restricted(f, lastServer)
+                        || (lastTarget != null && listPolicy.restricted(f, lastTarget)));
             }
 
             @Override
             public boolean ownLocked(Feature f) {
-                return ownLocks.restricted(f, lastServer);
+                return ownLocks.restricted(f, lastServer)
+                        || (lastServer != null && lastTarget != null && ownLocks.restricted(f, lastTarget));
             }
 
             @Override

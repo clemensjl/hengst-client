@@ -4,6 +4,7 @@
   "compatibilityLevel": "JAVA_${java_release}",
   "client": [
     "CameraMixin",
+    "ConnectScreenMixin",
     "CooldownInstanceAccessor",
     "EntityHitboxDebugRendererMixin",
     "GameRendererMixin",

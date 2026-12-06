@@ -290,4 +290,68 @@ class HengstCoreLocksTest {
         assertTrue(FeatureState.on(1), "fps is not lockable, not even by the player's own entry");
         assertFalse(platform.warnings.isEmpty());
     }
+
+    /**
+     * A transfer packet (1.20.5 and later) connects to a new host but keeps the server entry, so the typed address
+     * stays. The lock follows the typed address OR the host actually connected to.
+     */
+    @Test void a_transfer_to_a_listed_host_locks_although_the_typed_address_stays() {
+        HengstCore core = start();
+        enable(core, "reach");
+        platform.serverTarget = "other.org";
+        join(core, "other.org");
+        assertTrue(FeatureState.on(13));
+        platform.serverTarget = "mc.example.net";
+        core.onClientTick();
+        assertFalse(FeatureState.on(13), "the transfer alone changes the decision");
+        Feature reach = core.registry().byId("reach");
+        assertTrue(core.lockView().listLocked(reach), "the settings show the lock too");
+        assertEquals("other.org", core.lockView().server(), "own locks stay keyed by the typed address");
+        platform.serverTarget = null;
+        join(core, null);
+        assertTrue(FeatureState.on(13), "leaving ends it");
+    }
+
+    @Test void a_transfer_away_from_a_listed_typed_address_keeps_the_lock() {
+        HengstCore core = start();
+        enable(core, "reach");
+        platform.serverTarget = "mc.example.net";
+        join(core, "mc.example.net");
+        assertFalse(FeatureState.on(13));
+        platform.serverTarget = "other.org";
+        core.onClientTick();
+        assertFalse(FeatureState.on(13), "the typed address still matches the list");
+    }
+
+    @Test void an_own_lock_also_follows_a_transfer() {
+        HengstCore core = start();
+        enable(core, "hitboxes");
+        platform.serverTarget = "own.server.org";
+        join(core, "own.server.org");
+        core.lockView().setOwnLocked(core.registry().byId("hitboxes"), true);
+        core.applyConfigForTest();
+        assertFalse(FeatureState.on(36));
+        join(core, "lobby.other.org");
+        assertFalse(FeatureState.on(36), "typed elsewhere, connected to the own locked host");
+    }
+
+    /** Fail closed: a failure while the state for a server is decided locks every lockable feature until leaving. */
+    @Test void a_failure_deciding_the_locks_on_a_server_locks_every_lockable_feature_until_leaving() {
+        RestrictionPolicy broken = (f, server) -> {
+            if (server != null) throw new IllegalStateException("broken list");
+            return false;
+        };
+        HengstCore core = HengstCore.start(platform, time, clock, broken);
+        enable(core, "reach");
+        enable(core, "fps");
+        assertTrue(FeatureState.on(13));
+        join(core, "any.example");
+        assertFalse(FeatureState.on(13), "lockable: off while the decision failed");
+        assertTrue(FeatureState.on(1), "not lockable: unchanged");
+        assertTrue(platform.warnings.stream().anyMatch(w -> w.contains("feature state")), platform.warnings.toString());
+        core.applyConfigForTest();
+        assertFalse(FeatureState.on(13), "still failing on the same server: still off");
+        join(core, null);
+        assertTrue(FeatureState.on(13), "left: decided normally again");
+    }
 }

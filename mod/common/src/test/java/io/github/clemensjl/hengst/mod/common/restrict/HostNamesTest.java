@@ -38,19 +38,36 @@ class HostNamesTest {
         assertNull(HostNames.normalize(":25565"));
         assertNull(HostNames.normalize("a..b"));
         assertNull(HostNames.normalize(".example.net"));
-        assertNull(HostNames.normalize("example.net:"));
-        assertNull(HostNames.normalize("example.net:abc"));
-        assertNull(HostNames.normalize("example.net:123456"));
         assertNull(HostNames.normalize("exa mple.net"));
         assertNull(HostNames.normalize("example.net/../../x"));
         assertNull(HostNames.normalize("%s%n.example.net"));
-        assertNull(HostNames.normalize("exämple.net"));
         assertNull(HostNames.normalize("ex\u0000ample.net"));
         assertNull(HostNames.normalize("[2001:db8::1"));
         assertNull(HostNames.normalize("[2001:db8::g]"));
         assertNull(HostNames.normalize("[]"));
-        assertNull(HostNames.normalize("[2001:db8::1]x"));
-        assertNull(HostNames.normalize("[2001:db8::1]:"));
+        assertNull(HostNames.normalize(":"));
+        assertNull(HostNames.normalize("­:25565"), "a host that maps to nothing");
+    }
+
+    /**
+     * The games' own parsers are more lenient than the earlier check, and an address that gets no host gets no lock:
+     * whatever the game can still connect to must map to the host. 1.21.11 and 26.3 split host and port with Guava's
+     * HostAndPort and convert the host with IDN.toASCII; 1.8.9 splits on ':' (a trailing empty part is dropped), takes
+     * an unreadable port as 25565 and converts the host with IDN.toASCII as well.
+     */
+    @Test void forms_the_game_still_connects_with_map_to_the_host() {
+        assertEquals("hypixel.net", HostNames.normalize("hypixel.net:"), "empty port");
+        assertEquals("hypixel.net", HostNames.normalize("hypixel.net:025565"), "port with a leading zero");
+        assertEquals("hypixel.net", HostNames.normalize("hypixel.net:abc"), "1.8.9: unreadable port, default 25565");
+        assertEquals("hypixel.net", HostNames.normalize("hypixel.net:123456"));
+        assertEquals("hypixel.net", HostNames.normalize("HYPIXEL.NET.:"));
+        assertEquals("hypixel.net",
+                HostNames.normalize("ｈｙｐｉｘｅｌ．ｎｅｔ"), "full width");
+        assertEquals("hypixel.net", HostNames.normalize("hy­pixel.net"), "soft hyphen");
+        assertEquals("mc.hypixel.net", HostNames.normalize("mc。hypixel.net:25565"), "ideographic full stop");
+        assertEquals("xn--exmple-cua.net", HostNames.normalize("exämple.net"), "IDN as the game resolves it");
+        assertEquals("[2001:db8::1]", HostNames.normalize("[2001:db8::1]:"));
+        assertEquals("[2001:db8::1]", HostNames.normalize("[2001:db8::1]x"), "1.8.9 ignores what follows the bracket");
     }
 
     @Test void too_long_input_is_refused_before_any_work() {
@@ -64,6 +81,7 @@ class HostNamesTest {
         for (int i = 0; i < 100_000; i++) huge.append('a');
         assertNull(HostNames.normalize(huge.toString()));
         assertNull(HostNames.normalize(label + "a.example.net"), "a label longer than 63");
+        assertNull(HostNames.normalize(host + "a:25565"), "the length limit holds after the port is gone");
     }
 
     @Test void names_match_themselves_and_their_subdomains_ips_only_exactly() {

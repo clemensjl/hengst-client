@@ -1,5 +1,8 @@
 package io.github.clemensjl.hengst.mod.common.restrict;
 
+import java.net.IDN;
+import java.util.Locale;
+
 /**
  * Spec 9.2: reduces a server address as the player typed it to the host that list entries and own locks are keyed by.
  * Lower case, port removed, one trailing dot removed, IPv6 in brackets. Anything that is not a plain host name or IP
@@ -15,7 +18,13 @@ public final class HostNames {
 
     private HostNames() {}
 
-    /** The normalized host, or null if the address is none. */
+    /**
+     * The normalized host, or null if the address is none. As lenient as the games' own parsers, so that every
+     * address the game still connects with keeps its lock: whatever follows the host's colon (or an IPv6 bracket) is
+     * ignored, as 1.8.9 does with an unreadable port (1.21.11 and 26.3 reject such addresses), and the host is
+     * converted with {@link IDN#toASCII} as all three versions do before resolving. The character and length limits
+     * apply to the converted host.
+     */
     public static String normalize(String raw) {
         if (raw == null || raw.length() > MAX_RAW) {
             return null;
@@ -24,34 +33,29 @@ public final class HostNames {
         if (s.isEmpty()) {
             return null;
         }
+        if (s.charAt(0) == '[') {
+            int close = s.indexOf(']');
+            return close < 0 ? null : ipv6(s.substring(1, close).toLowerCase(Locale.ROOT));
+        }
+        int colon = s.indexOf(':');
+        if (colon >= 0) {
+            if (s.indexOf(':', colon + 1) >= 0) {
+                return ipv6(s.toLowerCase(Locale.ROOT)); // a bare IPv6 address (it cannot carry a port)
+            }
+            s = s.substring(0, colon).trim(); // the port, readable or not, does not change the host
+        }
+        try {
+            s = IDN.toASCII(s);
+        } catch (IllegalArgumentException e) {
+            return null; // the game cannot convert it either and resolves nothing
+        }
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
             if (ch <= 0x20 || ch >= 0x7F) {
                 return null; // ASCII only, no spaces or control characters
             }
         }
-        s = s.toLowerCase(java.util.Locale.ROOT);
-        if (s.charAt(0) == '[') {
-            int close = s.indexOf(']');
-            if (close < 0) {
-                return null;
-            }
-            String rest = s.substring(close + 1);
-            if (!rest.isEmpty() && !(rest.charAt(0) == ':' && isPort(rest.substring(1)))) {
-                return null;
-            }
-            return ipv6(s.substring(1, close));
-        }
-        int colon = s.indexOf(':');
-        if (colon >= 0) {
-            if (s.indexOf(':', colon + 1) >= 0) {
-                return ipv6(s); // a bare IPv6 address (it cannot carry a port)
-            }
-            if (!isPort(s.substring(colon + 1))) {
-                return null;
-            }
-            s = s.substring(0, colon);
-        }
+        s = s.toLowerCase(Locale.ROOT);
         if (s.endsWith(".")) {
             s = s.substring(0, s.length() - 1);
         }
@@ -94,18 +98,6 @@ public final class HostNames {
         }
         return host.length() > entry.length() + 1 && host.endsWith(entry)
                 && host.charAt(host.length() - entry.length() - 1) == '.';
-    }
-
-    private static boolean isPort(String p) {
-        if (p.isEmpty() || p.length() > 5) {
-            return false;
-        }
-        for (int i = 0; i < p.length(); i++) {
-            if (p.charAt(i) < '0' || p.charAt(i) > '9') {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static String ipv6(String inner) {

@@ -113,6 +113,33 @@ class SettingsLocksTest {
         assertTrue(find(canvas, "Off on this server") != null, "the own switch of a lockable feature on a server");
     }
 
+    @Test void a_long_host_is_shortened_for_the_display_only() {
+        StringBuilder label = new StringBuilder();
+        for (int i = 0; i < 63; i++) label.append('a');
+        String host = label + "." + label + "." + label + "." + label.substring(0, 61);
+        locks.server = host;
+        model.setLocks(locks);
+        model.select("freelook");
+        java.util.Map<String, Object> m = new java.util.HashMap<String, Object>();
+        m.put("hengst.lock.reason", "Locked on this server: %s");
+        SettingsScreen screen = new SettingsScreen(model, I18n.of(m, new java.util.HashMap<String, Object>()), () -> {});
+        FakeCanvas canvas = new FakeCanvas();
+        screen.render(canvas, 0, 0, 0f);
+        boolean shortened = false;
+        for (String call : canvas.calls) {
+            if (!call.startsWith("text ")) continue;
+            String[] parts = call.split(" ");
+            String text = call.substring(5, call.length() - (parts[parts.length - 4].length()
+                    + parts[parts.length - 3].length() + parts[parts.length - 2].length()
+                    + parts[parts.length - 1].length() + 4));
+            int x = Integer.parseInt(parts[parts.length - 4]);
+            assertTrue(x + canvas.textWidth(text) <= canvas.width(), "inside the screen: " + call);
+            shortened |= text.contains("..") && text.startsWith("aaa");
+        }
+        assertTrue(shortened, "the host is shown shortened: " + canvas.calls);
+        assertEquals(host, model.lockReason(freelook), "the full host stays");
+    }
+
     private static String find(FakeCanvas canvas, String text) {
         for (String call : canvas.calls) {
             if (call.startsWith("text " + text + " ")) return call;

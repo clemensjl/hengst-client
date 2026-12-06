@@ -19,6 +19,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.language.LanguageManager;
 import net.minecraft.server.packs.repository.Pack;
@@ -119,6 +120,49 @@ public final class ModernPlatform implements Platform {
     }
 
     /** 26.x keeps the current screen on Gui, 1.21.11 on Minecraft. */
+    // The server entry and the host of the last connection the game started (ConnectScreenMixin); a transfer starts a
+    // new connection with the same entry and the new host. Client thread only.
+    private static Object connectEntry;
+    private static String connectHost;
+
+    /**
+     * From {@code ConnectScreen.startConnecting}: every join from the server list, Quick Play and every transfer
+     * (verified in the 1.21.11 and 26.3 sources: {@code ClientCommonPacketListenerImpl.handleTransfer} calls it with
+     * the packet's host and the same {@code ServerData}). {@code host} is {@code ServerAddress.getHost()}: already
+     * converted with IDN, without port. The host comes from the server in a transfer; the core only ever compares it
+     * after {@code HostNames.normalize} (length and character limits).
+     */
+    static void onConnect(Object entry, String host) {
+        connectEntry = entry;
+        connectHost = host;
+    }
+
+    /** {@link #onConnect} from the mixin; a failure is a hook failure and records nothing. */
+    public static void recordConnect(ServerData entry, ServerAddress address) {
+        try {
+            onConnect(entry, address.getHost());
+        } catch (RuntimeException | LinkageError e) {
+            HengstModernMod.onHookFailure(HengstModernMod.SITE_TWEAKS, e);
+        }
+    }
+
+    /**
+     * The typed address of the server played on: null without a world (the connecting screens already have the entry,
+     * as on 1.8.9) and while the integrated server runs (single player, also opened to LAN). A LAN guest has the
+     * entry of the LAN list and so the host's address.
+     */
+    static String serverAddress(boolean hasLevel, boolean hostsIntegratedServer, String typed) {
+        return !hasLevel || hostsIntegratedServer ? null : typed;
+    }
+
+    /** The host actually connected to for this server entry; null when it was recorded for another entry. */
+    static String serverTarget(boolean hasLevel, boolean hostsIntegratedServer, Object entry) {
+        if (!hasLevel || hostsIntegratedServer || entry == null || entry != connectEntry) {
+            return null;
+        }
+        return connectHost;
+    }
+
     static Screen currentScreen(Minecraft mc) {
         //? if >=26.1 {
         return mc.gui.screen();
@@ -248,12 +292,15 @@ public final class ModernPlatform implements Platform {
         @Override
         public String serverAddress() {
             Minecraft mc = Minecraft.getInstance();
-            // Null until a world exists (the connecting screens already have the entry), as on 1.8.9.
-            if (mc.level == null || mc.hasSingleplayerServer()) {
-                return null;
-            }
             ServerData server = mc.getCurrentServer();
-            return server == null ? null : server.ip;
+            return ModernPlatform.serverAddress(mc.level != null, mc.hasSingleplayerServer(),
+                    server == null ? null : server.ip);
+        }
+
+        @Override
+        public String serverTarget() {
+            Minecraft mc = Minecraft.getInstance();
+            return ModernPlatform.serverTarget(mc.level != null, mc.hasSingleplayerServer(), mc.getCurrentServer());
         }
 
         /**

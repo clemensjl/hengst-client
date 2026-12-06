@@ -26,6 +26,8 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public double playerZ;
     public float playerYaw;
     public String serverAddress;
+    /** The host actually connected to (a transfer target), see {@link GameView#serverTarget()}. */
+    public String serverTarget;
     public int pingMillis = -1;
     public Object worldIdentity;
     public boolean reducedDebugInfo;
@@ -195,6 +197,11 @@ public final class FakePlatform implements Platform, GameView, InputView {
             throw serverAddressFailure;
         }
         return serverAddress;
+    }
+
+    @Override
+    public String serverTarget() {
+        return serverTarget;
     }
 
     @Override

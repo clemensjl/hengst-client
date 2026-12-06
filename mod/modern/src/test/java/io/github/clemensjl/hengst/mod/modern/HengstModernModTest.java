@@ -838,7 +838,8 @@ class HengstModernModTest {
 
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("CameraMixin", "CooldownInstanceAccessor", "EntityHitboxDebugRendererMixin",
+        assertEquals(Arrays.asList("CameraMixin", "ConnectScreenMixin", "CooldownInstanceAccessor",
+                "EntityHitboxDebugRendererMixin",
                 "GameRendererMixin", "GuiTweaksMixin",
                 "ItemCooldownsAccessor", "ItemInHandRendererMixin", "KeyMappingAccessor", "MouseHandlerMixin",
                 "OverlayTextureAccessor", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin"),

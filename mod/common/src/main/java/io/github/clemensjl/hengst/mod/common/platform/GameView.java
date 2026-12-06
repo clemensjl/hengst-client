@@ -36,6 +36,16 @@ public interface GameView {
     String serverAddress();
 
     /**
+     * The host the client actually connected to for the current {@link #serverAddress()}, as the game resolved it
+     * (IDN), without port. It differs from the typed address after a server transfer (1.20.5 and later: the game
+     * connects to a new host but keeps the server entry). Null when unknown, in single player and without a server;
+     * 1.8.9 has no transfers and answers null. Server locks apply if either this or the typed address is listed.
+     */
+    default String serverTarget() {
+        return null;
+    }
+
+    /**
      * The own player's latency as reported by the server, in milliseconds; -1 in single player, without a connection
      * or without the own entry in the player list. Allocation free.
      */

@@ -395,7 +395,9 @@ public final class SettingsScreen implements UiScreen {
         hintLines = key == null ? NO_LINES : TextFit.wrap(c, i18n.get(key), optW);
         if (lockHost != null) {
             // The reason on lines of its own above the hint; the host is inserted by replace, never as a format string.
-            String[] reason = TextFit.wrap(c, i18n.get("hengst.lock.reason", lockHost), optW);
+            // A long host (up to 253 characters) is shortened in the middle to the panel width, for the display only.
+            String shownHost = TextFit.middle(c, lockHost, optW);
+            String[] reason = TextFit.wrap(c, i18n.get("hengst.lock.reason", shownHost), optW);
             String[] both = new String[reason.length + hintLines.length];
             System.arraycopy(reason, 0, both, 0, reason.length);
             System.arraycopy(hintLines, 0, both, reason.length, hintLines.length);
