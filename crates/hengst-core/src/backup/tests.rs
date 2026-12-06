@@ -1062,6 +1062,58 @@ fn a_backup_command_puts_back_a_stopped_restore_too() {
     assert!(restore_folders_left(&paths).is_empty());
 }
 
+#[cfg(windows)]
+#[test]
+fn a_journal_left_after_a_finished_swap_never_brings_back_the_old_state() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let (_d, paths) = home();
+    let inst = prepared(&paths);
+    let created = create(&paths, &inst.id, 1, &no_cancel()).unwrap();
+    put(&inst.dir, "marker.txt", b"after");
+    // The journal is held open without delete sharing: removing it after the swap fails.
+    let held = RefCell::new(None);
+    let restored = restore_seam(
+        &paths,
+        &inst.id,
+        &created.info.name,
+        false,
+        &|_| Err(Error::Io(std::io::Error::other("bin full"))),
+        &no_cancel(),
+        LIMITS,
+        &|step| {
+            if step == Step::Swapping {
+                let f = std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ)
+                    .open(journal_path(&paths, &inst.id))
+                    .unwrap();
+                *held.borrow_mut() = Some(f);
+            }
+        },
+    )
+    .unwrap();
+    assert!(
+        restored.previous_kept.is_some(),
+        "the old state stays in tmp"
+    );
+    assert_untouched(&inst);
+    drop(held.borrow_mut().take());
+    assert!(
+        journal_path(&paths, &inst.id).exists(),
+        "the journal is still there"
+    );
+
+    // Later the instance goes away; the stale journal must not put the old folder back.
+    std::fs::remove_dir_all(&inst.dir).unwrap();
+    assert!(!recover(&paths, &inst.id).unwrap());
+    assert!(!inst.dir.exists(), "the old state did not come back");
+    assert!(
+        !journal_path(&paths, &inst.id).exists(),
+        "the stale journal is gone"
+    );
+}
+
 // Run lock
 
 #[cfg(windows)]

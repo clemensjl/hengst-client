@@ -934,34 +934,45 @@ pub(crate) fn restore_seam(
     refuse_running(paths, id)?;
 
     // The swap: the current folder out, the restored one in, the current one back on failure.
-    // A journal names the moved-away folder while the instance is missing, so that `recover`
-    // can put it back if the process ends between the two renames.
+    // A journal names the moved-away folder and the unpacked one. While the unpacked folder is
+    // still there, the swap has not finished, and `recover` can put the previous state back if
+    // the process ends between the two renames. The second rename moves the unpacked folder
+    // away, so a journal that outlives a finished swap (removing it failed) names a folder that
+    // is gone and never brings an old state back.
     let previous = TempDir::new(paths, "restore-old", id)?.keep();
     std::fs::remove_dir(&previous)?;
     let journal = journal_path(paths, id);
-    let previous_name = previous
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    write_atomic_sync(&journal, previous_name.as_bytes(), Replace::Always)?;
+    let name_of = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let entry = format!("{}\n{}", name_of(&previous), name_of(staging.path()));
+    write_atomic_sync(&journal, entry.as_bytes(), Replace::Always)?;
+    // From here the unpacked folder is not removed when this ends early: it marks the swap as
+    // unfinished for `recover`.
+    let staging = staging.keep();
     if let Err(e) = replace_file(&current, &previous) {
         let _ = std::fs::remove_file(&journal);
+        let _ = std::fs::remove_dir_all(&staging);
         return Err(e.into());
     }
     seam(Step::Swapping);
-    if let Err(e) = replace_file(staging.path(), &current) {
+    if let Err(e) = replace_file(&staging, &current) {
         if replace_file(&previous, &current).is_err() {
-            // The journal stays: the next access tries to put it back again.
+            // Journal and unpacked folder stay: the next access tries to put it back again.
             return Err(Error::Io(std::io::Error::other(format!(
                 "restoring instance {id} failed and its previous state could not be put back; it is in {}",
                 previous.display()
             ))));
         }
         let _ = std::fs::remove_file(&journal);
+        let _ = std::fs::remove_dir_all(&staging);
         return Err(e.into());
     }
+    // A journal that cannot be removed now is harmless (see above); `recover` removes it later.
     let _ = std::fs::remove_file(&journal);
-    staging.keep();
     let kept = match trash(&std::path::absolute(&previous)?) {
         Ok(()) if std::fs::symlink_metadata(&previous).is_err() => None,
         _ => Some(previous),
@@ -981,19 +992,21 @@ fn journal_path(paths: &Paths, id: &str) -> PathBuf {
         .join(format!("{JOURNAL_PREFIX}{id}{JOURNAL_SUFFIX}"))
 }
 
-/// `restore-old-<id>-<digits>-<digits>`: a folder name `restore` makes for instance `id`.
-fn is_previous_name(name: &str, id: &str) -> bool {
+/// `<prefix>-<id>-<digits>-<digits>`: a folder name `restore` makes for instance `id`
+/// (`restore-old` for the moved-away state, `restore` for the unpacked one).
+fn is_temp_name(name: &str, prefix: &str, id: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
-    name.strip_prefix(&format!("restore-old-{id}-"))
+    name.strip_prefix(&format!("{prefix}-{id}-"))
         .and_then(|rest| rest.split_once('-'))
         .is_some_and(|(pid, n)| digits(pid) && digits(n))
 }
 
 /// Puts back the previous state of instance `id` when a restore stopped between its two renames
 /// (the process ended there): only when the journal of that restore is there, the instance folder
-/// is missing and the folder the journal names is a plain folder with an `instance.json`. A
-/// journal of a finished swap is removed. Does nothing while another process holds the instance
-/// lock (a restore that is still running). Returns whether it put something back.
+/// is missing, the unpacked folder the journal names is still there (the swap did not finish) and
+/// the previous folder it names is a plain folder with an `instance.json`. A journal of a
+/// finished swap is removed. Does nothing while another process holds the instance lock (a
+/// restore that is still running). Returns whether it put something back.
 pub fn recover(paths: &Paths, id: &str) -> Result<bool> {
     check_id(id)?;
     let journal = journal_path(paths, id);
@@ -1019,22 +1032,30 @@ pub fn recover(paths: &Paths, id: &str) -> Result<bool> {
             return Ok(false);
         }
     }
-    let Some(name) = String::from_utf8(raw)
-        .ok()
-        .filter(|n| is_previous_name(n, id))
+    let text = String::from_utf8(raw).unwrap_or_default();
+    let Some((previous, staging)) = text
+        .split_once('\n')
+        .filter(|(p, s)| is_temp_name(p, "restore-old", id) && is_temp_name(s, "restore", id))
     else {
         return Ok(false);
     };
-    let previous = paths.tmp().join(name);
+    let (previous, staging) = (paths.tmp().join(previous), paths.tmp().join(staging));
     let plain = |p: &Path, dir: bool| {
         std::fs::symlink_metadata(p)
             .is_ok_and(|m| !is_link(&m) && if dir { m.is_dir() } else { m.is_file() })
     };
+    if !plain(&staging, true) {
+        // The unpacked folder became the instance: the swap finished and the instance was
+        // removed since. Nothing to put back.
+        std::fs::remove_file(&journal)?;
+        return Ok(false);
+    }
     if !plain(&previous, true) || !plain(&previous.join(INSTANCE_FILE), false) {
         return Ok(false);
     }
     replace_file(&previous, &current)?;
     std::fs::remove_file(&journal)?;
+    let _ = std::fs::remove_dir_all(&staging);
     Ok(true)
 }
 
