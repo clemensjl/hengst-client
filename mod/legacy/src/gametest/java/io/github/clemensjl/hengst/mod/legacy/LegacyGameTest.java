@@ -573,7 +573,9 @@ public final class LegacyGameTest implements ClientModInitializer {
     // ---- M1a: key registration, the seven text modules, the settings with the full catalog, language ----
 
     private static final String[] HENGST_KEYS = {"key.hengst.settings", "key.hengst.hud_editor",
-        "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset"};
+        "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset", "key.hengst.zoom.hold", "key.hengst.freelook.hold",
+        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.auto_text.1",
+        "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
     private static final long MEMORY_SLACK_MB = 64;
     // The core checks the language once a second, in a tick; measured from the end of the blocking reload. One
     // second plus one tick (50 ms) plus the 20 ms poll of waitUntil and the frame its client call waits for.
@@ -1330,7 +1332,7 @@ public final class LegacyGameTest implements ClientModInitializer {
             int expected = HENGST_KEYS[i].equals(TOGGLE) ? Keyboard.KEY_K : Keyboard.KEY_NONE;
             check(found.get(i).endsWith(":" + expected), "key line " + found.get(i) + ", expected " + expected);
         }
-        pass("restart: options.txt keeps the lines of all four bindings " + found);
+        pass("restart: options.txt keeps the lines of all " + HENGST_KEYS.length + " bindings " + found);
     }
 
     // ---- Task 16: the core's cost per module per frame, in the real game ----
@@ -1970,6 +1972,10 @@ public final class LegacyGameTest implements ClientModInitializer {
      * above 32767 ticks arrives as permanent and shows "**:**".
      */
     private static void itemModules(final HengstCore core) throws Exception {
+        // The flat world spawns animals at creation; one walking along the horizon into a module's box counts as text
+        // pixels in its baseline. Their white death clouds count too: wait until those are gone.
+        command("/kill @e[type=!Player]");
+        waitTicks(60);
         // Armour: an iron helmet with 83 of 165 damage (82 left, below half: yellow, 49 %) and diamond boots (429).
         command("/replaceitem entity @p slot.armor.head minecraft:iron_helmet 1 83");
         command("/replaceitem entity @p slot.armor.feet minecraft:diamond_boots");
@@ -2263,23 +2269,36 @@ public final class LegacyGameTest implements ClientModInitializer {
         command("/setblock ~ ~ ~ fire");
         waitUntil(() -> MinecraftClient.getInstance().player.isOnFire(), 3_000, "player burning");
         clearChat();
-        int fire = firePixels("hengst-m2-fire", fireArea);
+        // On 1.8.9 the overlay at offset 0 reaches above the strip, so lowering it can add pixels to the strip as a
+        // whole; whether it is lowered shows in the strip's upper band (horizon to 30 GUI pixels below it).
+        int[] fireBand = {w / 8, h / 2, w * 5 / 8, h / 2 + 30};
+        int[][] fireAt0 = fireFrames("hengst-m2-fire", new int[][] {fireArea, fireBand});
+        int fire = mean(fireAt0[0]);
         check(fire > 0, "fire drawn with fire_offset 0");
-        // Fire pixels in the strip per offset step over the option's range 0.05 to 0.2.
-        int[] lowered = new int[4];
+        // Fire pixels in the strip and its upper band per offset step over the option's range 0.05 to 0.15; at the
+        // maximum every frame must show fire above the hotbar.
+        int[] lowered = new int[3];
+        int[] loweredBand = new int[3];
+        int[] atMaximum = null;
         for (int i = 0; i < lowered.length; i++) {
             setOption(core, "overlays", "fire_offset", (i + 1) * 0.05);
             command("/setblock ~ ~ ~ fire");
             clearChat();
             check(onClient(() -> MinecraftClient.getInstance().player.isOnFire()), "still burning for the lowered fire");
-            lowered[i] = firePixels("hengst-m2-fire-" + (i + 1) * 5, fireArea);
+            int[][] counts = fireFrames("hengst-m2-fire-" + (i + 1) * 5, new int[][] {fireArea, fireBand});
+            lowered[i] = mean(counts[0]);
+            loweredBand[i] = mean(counts[1]);
+            atMaximum = counts[0];
         }
         LOGGER.info("[hengst-gametest] INFO fire pixels in the strip above the hotbar (mean of 3 frames): offset 0 {},"
-                + " 0.05 to 0.2 {}, FOV {}", fire, Arrays.toString(lowered),
-                onClient(() -> MinecraftClient.getInstance().options.fov));
-        check(lowered[1] > 0 && lowered[1] < fire, "fire_offset 0.1 (default) lowers the fire and keeps it visible: "
-                + lowered[1] + " vs " + fire + " fire pixels");
-        check(lowered[3] > 0, "fire_offset 0.2 (maximum) keeps some fire visible: " + lowered[3] + " fire pixels");
+                + " 0.05 to 0.15 {}, frames at 0.15 {}; in its upper band: offset 0 {}, 0.05 to 0.15 {}; FOV {}",
+                fire, Arrays.toString(lowered), Arrays.toString(atMaximum), mean(fireAt0[1]),
+                Arrays.toString(loweredBand), onClient(() -> MinecraftClient.getInstance().options.fov));
+        check(lowered[1] > 0 && loweredBand[1] < mean(fireAt0[1]), "fire_offset 0.1 (default) lowers the fire and"
+                + " keeps it visible: " + lowered[1] + " fire pixels, upper band " + loweredBand[1] + " vs "
+                + mean(fireAt0[1]));
+        check(atMaximum[0] > 0 && atMaximum[1] > 0 && atMaximum[2] > 0, "fire_offset 0.15 (maximum) keeps fire"
+                + " visible above the hotbar in every frame: " + Arrays.toString(atMaximum) + " fire pixels");
         setOption(core, "overlays", "fire_offset", 0.0);
         setOption(core, "overlays", "fire_hidden", true);
         command("/setblock ~ ~ ~ fire");
@@ -2487,13 +2506,12 @@ public final class LegacyGameTest implements ClientModInitializer {
         final float base = onClient(() -> MinecraftClient.getInstance().options.fov);
 
         // 23 zoom: a quarter of the FOV while held, the game's again after.
-        final int zoom = featureKey(core, "zoom.hold");
         setEnabled(core, "zoom", true);
-        featureKeyDown(core, zoom, true);
+        holdKey("key.hengst.zoom.hold", Keyboard.KEY_J, true);
         waitTicks(3);
         float zoomed = onClient(() -> LegacyCamera.lastWorldFov());
         check(Math.abs(zoomed - base / 4f) < 0.5f, "zoomed FOV " + zoomed + " for " + base);
-        featureKeyDown(core, zoom, false);
+        holdKey("key.hengst.zoom.hold", Keyboard.KEY_J, false);
         waitTicks(3);
         float back = onClient(() -> LegacyCamera.lastWorldFov());
         check(Math.abs(back - base) < 0.5f, "FOV after the zoom " + back);
@@ -2514,9 +2532,8 @@ public final class LegacyGameTest implements ClientModInitializer {
         pass("static FOV: the speed effect leaves the FOV alone");
 
         // 24 freelook: third person while held, the camera keeps its yaw while the player turns.
-        final int freelook = featureKey(core, "freelook.hold");
         setEnabled(core, "freelook", true);
-        featureKeyDown(core, freelook, true);
+        holdKey("key.hengst.freelook.hold", Keyboard.KEY_U, true);
         waitTicks(3);
         check(onClient(() -> MinecraftClient.getInstance().options.perspective) == 1, "freelook: third person");
         shot("hengst-m4-freelook-before-turn");
@@ -2524,7 +2541,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         check(Math.abs(onClient(() -> LegacyCamera.cameraYaw(core, true, 90f))) < 0.5f,
                 "the camera keeps its yaw while the player turns");
         shot("hengst-m4-freelook-after-turn");
-        featureKeyDown(core, freelook, false);
+        holdKey("key.hengst.freelook.hold", Keyboard.KEY_U, false);
         waitTicks(3);
         check(onClient(() -> MinecraftClient.getInstance().options.perspective) == 0, "first person after freelook");
         setEnabled(core, "freelook", false);
@@ -2538,12 +2555,14 @@ public final class LegacyGameTest implements ClientModInitializer {
         try {
             setEnabled(core, "hitboxes", true);
             setOption(core, "hitboxes", "colour", "aqua");
+            // The chat's dark background lies over the pig and halves the line's colour.
+            clearChat();
             waitTicks(3);
-            int aqua = countColour(shot("hengst-m4-hitbox-aqua"), 0x00FFFF);
+            int aqua = countNear(shot("hengst-m4-hitbox-aqua"), 0x00FFFF);
             check(aqua > 20, "aqua hitbox pixels: " + aqua);
             setOption(core, "hitboxes", "mobs", false);
             waitTicks(3);
-            int filtered = countColour(shot("hengst-m4-hitbox-filtered"), 0x00FFFF);
+            int filtered = countNear(shot("hengst-m4-hitbox-filtered"), 0x00FFFF);
             check(filtered < 5, "mobs filtered: aqua pixels " + filtered);
         } finally {
             setOption(core, "hitboxes", "mobs", true);
@@ -2593,6 +2612,12 @@ public final class LegacyGameTest implements ClientModInitializer {
         command("/kill @e[type=!Player]");
         face(0f);
         pitch(0f);
+        // 1.8.9 sends the time to the client only once a second: wait until the client has the night.
+        waitUntil(() -> clientBool(() -> {
+            long t = MinecraftClient.getInstance().world.getTimeOfDay() % 24_000L;
+            return t > 17_000L && t < 19_000L;
+        }), 3_000, "night on the client");
+        clearChat();
         waitTicks(5);
 
         // 25 fullbright: the night scene gets brighter.
@@ -2668,12 +2693,15 @@ public final class LegacyGameTest implements ClientModInitializer {
         // 37 TNT countdown: a primed TNT (the fuse is a byte here: at most 127 ticks) shows a green label.
         setEnabled(core, "tnt_countdown", true);
         command("/summon PrimedTnt ~ ~ ~4 {Fuse:120}");
+        clearChat();
         waitTicks(5);
-        int green = countColour(shot("hengst-m5-tnt"), 0x55FF55);
+        // The game draws name tag text darker than its colour (0x55FF55 measured about 75,168,64): green text pixels
+        // in the middle of the picture, where the label hangs over the TNT.
+        int green = labelGreen(shot("hengst-m5-tnt"));
         check(green > 10, "green countdown pixels: " + green);
         setEnabled(core, "tnt_countdown", false);
         waitTicks(2);
-        int gone = countColour(shot("hengst-m5-tnt-off"), 0x55FF55);
+        int gone = labelGreen(shot("hengst-m5-tnt-off"));
         check(gone < 3, "no countdown when off: " + gone);
         command("/kill @e[type=PrimedTnt]");
         pass("TNT countdown: label from the synced fuse, behind blocks hidden");
@@ -2772,8 +2800,11 @@ public final class LegacyGameTest implements ClientModInitializer {
         BufferedImage[] inventory = blurPair(core, "inventory",
                 () -> new SurvivalInventoryScreen(MinecraftClient.getInstance().player));
         check(differingPixels(inventory[0], inventory[1]) > 200, "the world behind the inventory is blurred");
+        // Behind the open chat the world stays sharp (spec 7.10: the blur belongs to the screen's dark background,
+        // which the chat does not draw; the newer versions do not blur there either).
         BufferedImage[] chat = blurPair(core, "chat", ChatScreen::new);
-        check(differingPixels(chat[0], chat[1]) > 200, "the world behind the chat is blurred");
+        int chatDiff = differingPixels(chat[0], chat[1]);
+        check(chatDiff < 200, "the world behind the chat stays sharp: " + chatDiff + " pixels differ");
         onClient(() -> {
             MinecraftClient.getInstance().setScreen(null);
             return null;
@@ -2996,6 +3027,28 @@ public final class LegacyGameTest implements ClientModInitializer {
         });
     }
 
+    /**
+     * A mod hold key held or let go through the game's key state, as a player would: the adapter reads every mod key
+     * once a tick and reports a key that is not pressed as released. Bound to the code while held, back to its default
+     * (unbound) when let go.
+     */
+    private static void holdKey(final String name, final int code, final boolean down) throws Exception {
+        onClient(() -> {
+            KeyBinding b = binding(name);
+            if (down) {
+                b.setCode(code);
+                KeyBinding.updateKeysByCode();
+                KeyBinding.onKeyPressed(code);
+                KeyBinding.setKeyPressed(code, true);
+            } else {
+                KeyBinding.setKeyPressed(code, false);
+                b.setCode(b.getDefaultCode());
+                KeyBinding.updateKeysByCode();
+            }
+            return null;
+        });
+    }
+
     private static void pitch(final float pitch) throws Exception {
         onClient(() -> {
             MinecraftClient mc = MinecraftClient.getInstance();
@@ -3027,10 +3080,46 @@ public final class LegacyGameTest implements ClientModInitializer {
         return n;
     }
 
+    /** Green text pixels (G at least 120 and 70 above R and B) in the middle of the picture; grass fails the margin. */
+    private static int labelGreen(BufferedImage img) {
+        int n = 0;
+        int cx = img.getWidth() / 2;
+        int cy = img.getHeight() / 2;
+        for (int y = Math.max(0, cy - 30); y < Math.min(img.getHeight(), cy + 45); y++) {
+            for (int x = Math.max(0, cx - 100); x < Math.min(img.getWidth(), cx + 100); x++) {
+                int c = img.getRGB(x, y);
+                int r = (c >> 16) & 255;
+                int g = (c >> 8) & 255;
+                int b = c & 255;
+                if (g >= 120 && g - r >= 70 && g - b >= 70) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** Pixels within 48 of this RGB colour in every channel (smoothed or blended lines). */
+    private static int countNear(BufferedImage img, int rgb) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int c = img.getRGB(x, y);
+                if (Math.abs(((c >> 16) & 255) - ((rgb >> 16) & 255)) <= 48
+                        && Math.abs(((c >> 8) & 255) - ((rgb >> 8) & 255)) <= 48
+                        && Math.abs((c & 255) - (rgb & 255)) <= 48) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
     /** Client thread only: the nearest loaded pig, or null. */
+    /** The living test pig on the client; a killed pig stays in the list during its death animation. */
     private static PigEntity pig() {
         for (Object e : MinecraftClient.getInstance().world.loadedEntities) {
-            if (e instanceof PigEntity) {
+            if (e instanceof PigEntity && ((PigEntity) e).isAlive()) {
                 return (PigEntity) e;
             }
         }
@@ -3159,24 +3248,37 @@ public final class LegacyGameTest implements ClientModInitializer {
      * the shots are saved as {@code name-a} to {@code name-c}.
      */
     private static int firePixels(String name, int[] r) throws Exception {
-        int sum = 0;
-        for (char s = 'a'; s <= 'c'; s++) {
-            BufferedImage img = shot(name + "-" + s);
-            int[] p = pixels(img, r);
-            for (int y = p[1]; y < p[3]; y++) {
-                for (int x = p[0]; x < p[2]; x++) {
-                    int c = img.getRGB(x, y);
-                    int red = (c >> 16) & 255;
-                    int green = (c >> 8) & 255;
-                    // The overlay over grass measures about (170, 72, 5) on 1.21.11; grass and the hand fail red - green.
-                    if (red > 140 && red - green > 50 && (c & 255) < 60) {
-                        sum++;
+        int[] frames = fireFrames(name, new int[][] {r})[0];
+        return (frames[0] + frames[1] + frames[2]) / 3;
+    }
+
+    /** Fire-orange pixels per area (first index) in each of three frames (second index), one tick apart. */
+    private static int[][] fireFrames(String name, int[][] areas) throws Exception {
+        int[][] counts = new int[areas.length][3];
+        for (int f = 0; f < 3; f++) {
+            BufferedImage img = shot(name + "-" + (char) ('a' + f));
+            for (int i = 0; i < areas.length; i++) {
+                int[] p = pixels(img, areas[i]);
+                for (int y = p[1]; y < p[3]; y++) {
+                    for (int x = p[0]; x < p[2]; x++) {
+                        int c = img.getRGB(x, y);
+                        int red = (c >> 16) & 255;
+                        int green = (c >> 8) & 255;
+                        // The overlay over grass measures about (170, 72, 5) on 1.21.11; grass and the hand fail
+                        // red - green.
+                        if (red > 140 && red - green > 50 && (c & 255) < 60) {
+                            counts[i][f]++;
+                        }
                     }
                 }
             }
             waitTicks(1);
         }
-        return sum / 3;
+        return counts;
+    }
+
+    private static int mean(int[] frames) {
+        return (frames[0] + frames[1] + frames[2]) / 3;
     }
 
     /** Share of near-black pixels (no channel above 40) inside a GUI rectangle. */

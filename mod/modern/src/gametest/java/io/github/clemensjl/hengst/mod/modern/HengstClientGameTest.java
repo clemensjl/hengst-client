@@ -2154,21 +2154,27 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         waitUntil(ctx, mc -> mc.player.isOnFire(), 3_000, "player burning");
         int fire = firePixels(ctx, "hengst-m2-fire", fireArea);
         check(fire > 0, "fire drawn with fire_offset 0");
-        // Fire pixels in the strip per offset step over the option's range 0.05 to 0.2.
-        int[] lowered = new int[4];
+        // Fire pixels in the strip per offset step over the option's range 0.05 to 0.15; at the maximum every frame
+        // must show fire above the hotbar.
+        int[] lowered = new int[3];
+        int[] atMaximum = null;
         for (int i = 0; i < lowered.length; i++) {
             setOption(ctx, core, "overlays", "fire_offset", (i + 1) * 0.05);
             command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
             ctx.waitTick();
             check(ctx.computeOnClient(mc -> mc.player.isOnFire()), "still burning for the lowered fire");
-            lowered[i] = firePixels(ctx, "hengst-m2-fire-" + (i + 1) * 5, fireArea);
+            int[] frames = fireFrames(ctx, "hengst-m2-fire-" + (i + 1) * 5, fireArea);
+            lowered[i] = (frames[0] + frames[1] + frames[2]) / 3;
+            atMaximum = frames;
         }
         int fov = ctx.computeOnClient(mc -> mc.options.fov().get());
         LOGGER.info("[hengst-gametest] INFO fire pixels in the strip above the hotbar (mean of 3 frames): offset 0 {},"
-                + " 0.05 to 0.2 {}, FOV {}", fire, Arrays.toString(lowered), fov);
+                + " 0.05 to 0.15 {}, frames at 0.15 {}, FOV {}", fire, Arrays.toString(lowered),
+                Arrays.toString(atMaximum), fov);
         check(lowered[1] > 0 && lowered[1] < fire, "fire_offset 0.1 (default) lowers the fire and keeps it visible: "
                 + lowered[1] + " vs " + fire + " fire pixels");
-        check(lowered[3] > 0, "fire_offset 0.2 (maximum) keeps some fire visible: " + lowered[3] + " fire pixels");
+        check(atMaximum[0] > 0 && atMaximum[1] > 0 && atMaximum[2] > 0, "fire_offset 0.15 (maximum) keeps fire"
+                + " visible above the hotbar in every frame: " + Arrays.toString(atMaximum) + " fire pixels");
         // Hidden is checked at offset 0, where the fire is otherwise plainly in the strip.
         setOption(ctx, core, "overlays", "fire_offset", 0.0);
         setOption(ctx, core, "overlays", "fire_hidden", true);
@@ -2323,9 +2329,15 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * the shots are saved as {@code name-a} to {@code name-c}.
      */
     private static int firePixels(ClientGameTestContext ctx, String name, int[] r) {
-        int sum = 0;
-        for (char s = 'a'; s <= 'c'; s++) {
-            BufferedImage img = shot(ctx, name + "-" + s);
+        int[] frames = fireFrames(ctx, name, r);
+        return (frames[0] + frames[1] + frames[2]) / 3;
+    }
+
+    /** Fire-orange pixels inside a GUI rectangle in each of three frames, one tick apart. */
+    private static int[] fireFrames(ClientGameTestContext ctx, String name, int[] r) {
+        int[] counts = new int[3];
+        for (int f = 0; f < 3; f++) {
+            BufferedImage img = shot(ctx, name + "-" + (char) ('a' + f));
             int[] p = pixels(img, r);
             for (int y = p[1]; y < p[3]; y++) {
                 for (int x = p[0]; x < p[2]; x++) {
@@ -2335,13 +2347,13 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                     int blue = c & 255;
                     // The overlay over grass measures about (170, 72, 5); grass and the hand fail red - green.
                     if (red > 140 && red - green > 50 && blue < 60) {
-                        sum++;
+                        counts[f]++;
                     }
                 }
             }
             ctx.waitTick();
         }
-        return sum / 3;
+        return counts;
     }
 
     /** Red pixels (the score colour, 0xFF5555, and the crosshair's red) inside a GUI rectangle. */
@@ -2812,6 +2824,18 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(read == (playerBlur == 0 ? 7 : 0), "the game reads the mod's blur: " + read);
         check(ctx.computeOnClient(mc -> mc.options.menuBackgroundBlurriness().get()) == playerBlur,
                 "the blur option keeps the player's value");
+        // Behind the open chat the world stays sharp (spec 7.10): blur 10 and blur 0 give the same picture.
+        setOption(ctx, core, "menu_blur", "blur", 10);
+        ctx.setScreen(() -> new ChatScreen("", false));
+        ctx.waitForScreen(ChatScreen.class);
+        ctx.waitTicks(3);
+        BufferedImage chatAt10 = shot(ctx, "hengst-m7-chat-blur");
+        setOption(ctx, core, "menu_blur", "blur", 0);
+        ctx.waitTicks(3);
+        int chatDiff = differingPixels(chatAt10, shot(ctx, "hengst-m7-chat-sharp"));
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        check(chatDiff < 200, "the world behind the chat stays sharp: " + chatDiff + " pixels differ");
 
         // 48 GUI scale: the window's scale follows the mod's value after one tick, and goes back when off.
         int gameScale = ctx.computeOnClient(mc -> mc.getWindow().getGuiScale());
