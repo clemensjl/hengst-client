@@ -77,6 +77,10 @@ The spec files and what they need beyond the default (`setupFor` in `support/app
 
 The specs find the app's and the game's processes below their own tauri-driver (by PID and executable path, never by name) and read window visibility from the process's visible top-level windows of class "Tauri Window" (not `MainWindowHandle`: a debug build is a console program, and its console window would count as the main window). A deliberate click on a button that just turned into another action waits `GUARD_WAIT_MS` (`support/game.ts`), because the button ignores clicks for 600 ms after such a change. A fake-java left behind by a failed test ends itself after 120 s.
 
+## Translations
+
+All texts of the desktop app live in `apps/desktop/src/i18n/<code>.json` (flat keys such as `settings.title`; plural forms end in `_one` and `_other`). German (`de.json`) and English (`en.json`) must always be complete. To add a language, copy `en.json` to a new file named after the language code and translate the values; the app picks up every file in that folder, and a key the new file lacks shows in English. Keep every `{{placeholder}}` as it is. `pnpm -C apps/desktop test` checks that no file has keys English does not have, that placeholders match and that every key the source uses exists. The CLI stays English.
+
 ## Rules
 
 - Code, error messages and the README are in English. Files under `docs/` are in German.

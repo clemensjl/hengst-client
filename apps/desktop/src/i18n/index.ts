@@ -1,8 +1,23 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import de from "./de.json";
-import en from "./en.json";
 
+/** Every `<code>.json` next to this file is a language; a new language is just a new file. */
+const files = import.meta.glob<Record<string, string>>("./*.json", {
+  eager: true,
+  import: "default",
+});
+const resources = Object.fromEntries(
+  Object.entries(files).map(([path, translation]) => [
+    path.slice(2, -".json".length),
+    { translation },
+  ]),
+);
+
+/** The language codes there are files for, sorted. German and English are complete (checked by
+ * a test); any other language falls back to English key by key. */
+export const LANGUAGES: readonly string[] = Object.keys(resources).sort();
+
+/** The languages the settings offer today. */
 export type Lang = "de" | "en";
 
 /** The setting wins; without one the system language decides (de* is German, everything else English). */
@@ -27,7 +42,7 @@ export function initI18n(language: Lang | null, navigatorLanguage: string): type
   void i18n.use(initReactI18next).init({
     lng,
     fallbackLng: "en",
-    resources: { de: { translation: de }, en: { translation: en } },
+    resources,
     keySeparator: false,
     nsSeparator: false,
     interpolation: { escapeValue: false },

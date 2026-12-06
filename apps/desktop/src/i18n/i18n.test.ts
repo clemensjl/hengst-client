@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
 import de from "./de.json";
 import en from "./en.json";
-import { pickLanguage } from "./index";
+import i18n, { initI18n, LANGUAGES, pickLanguage } from "./index";
+
+/** Every language file next to this test, by code. */
+const languageFiles = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<Record<string, string>>("./*.json", { eager: true, import: "default" }),
+  ).map(([path, data]) => [path.slice(2, -".json".length), data]),
+);
+
+/** The app's own source files (no tests), as text. */
+const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"], {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
 
 const flat = (o: Record<string, string>) => Object.entries(o);
 const params = (s: string) => [...s.matchAll(/\{\{\s*([\w.]+)[^}]*\}\}/g)].map((m) => m[1]).sort();
@@ -41,6 +55,50 @@ describe("translations", () => {
     for (const [k, v] of flat(de)) {
       expect(params(v), k).toEqual(params((en as Record<string, string>)[k]));
     }
+  });
+
+  it("the language list is made from the files, German and English are always there", () => {
+    expect(LANGUAGES).toEqual(Object.keys(languageFiles).sort());
+    expect(LANGUAGES).toContain("de");
+    expect(LANGUAGES).toContain("en");
+  });
+
+  it("every language has only keys English has, with the same placeholders", () => {
+    const english = en as Record<string, string>;
+    for (const [lang, data] of Object.entries(languageFiles)) {
+      for (const [k, v] of Object.entries(data)) {
+        expect(k in english, `${lang}: ${k}`).toBe(true);
+        expect(typeof v, `${lang}: ${k}`).toBe("string");
+        expect(params(v), `${lang}: ${k}`).toEqual(params(english[k] ?? ""));
+      }
+    }
+  });
+
+  it("a key a language lacks falls back to English", () => {
+    initI18n("en", "en-US");
+    i18n.addResourceBundle("xx", "translation", { "nav.play": "Xx" });
+    const t = i18n.getFixedT("xx");
+    expect(t("nav.play")).toBe("Xx");
+    expect(t("about.legal")).toBe(en["about.legal"]);
+    i18n.removeResourceBundle("xx", "translation");
+  });
+
+  it("every key the source names literally exists in English", () => {
+    const english = en as Record<string, string>;
+    const used = /\bt\(\s*["'`]([A-Za-z]\w*\.[\w.]+)["'`]|i18nKey=["']([A-Za-z]\w*\.[\w.]+)["']/g;
+    const missing: string[] = [];
+    let seen = 0;
+    for (const [file, text] of Object.entries(sources)) {
+      for (const m of text.matchAll(used)) {
+        seen++;
+        const key = m[1] ?? m[2];
+        // A key used with `count` lives as its plural forms.
+        const known = [key, `${key}_one`, `${key}_other`].some((k) => k in english);
+        if (!known) missing.push(`${file}: ${key}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(50);
+    expect(missing).toEqual([]);
   });
 
   it("picks German for de-AT and English otherwise", () => {
