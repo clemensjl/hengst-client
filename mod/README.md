@@ -115,7 +115,18 @@ Camera features and server locks added in M4 (no version bump, still 0.2.0), all
 | Hitboxes | yes | yes | yes | The game's own hitboxes (F3+B): colour, filter for players, mobs and other entities, eye height box and view line on or off. |
 | Static FOV | yes | yes | yes | Sprinting, speed effects, flying and the bow no longer change the field of view (the spyglass keeps its zoom). |
 
-Server locks: a shipped list (`common/src/main/resources/hengst/server-restrictions.json`, every entry with its public rules page and check date) switches features off on servers that forbid them; today Hypixel (reach, freelook, minimap) and MCC Island (freelook). Lockable are reach, freelook, hitboxes, minimap, waypoints, combo, cooldowns, hit colour, old animations and toggle sprint. A lock only switches off, never on, and ends when you leave or change the server. On any server each lockable feature also has an own "Off on this server" switch in the settings, saved per server. Single player and LAN have no locks. Details: specification sections 7.7 and 9.
+Server locks: a shipped list (`common/src/main/resources/hengst/server-restrictions.json`, every entry with its public rules page and check date) switches features off on servers that forbid them; today Hypixel (reach, freelook, minimap) and MCC Island (freelook). Lockable are reach, freelook, hitboxes, minimap, waypoints, combo, cooldowns, hit colour, old animations, toggle sprint and (since M6) auto text. A lock only switches off, never on, and ends when you leave or change the server. On any server each lockable feature also has an own "Off on this server" switch in the settings, saved per server. Single player and LAN have no locks. Details: specification sections 7.7 and 9.
+
+Chat and name features added in M6 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and AutoGG has not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Chat | yes | yes | yes | Time stamps, a repeated line replaced by one line with " (xN)", up to 1000 lines of history (default 300), and a search bar above the open chat that filters the shown lines (plain text, not a pattern). Nothing of the chat or the search is saved. |
+| Auto text | yes | yes | yes | AutoGG sends your own text (default "gg") when a server line starts with a trigger from the shipped list (`common/src/main/resources/hengst/autogg-triggers.json`, today Hypixel only). Three unbound keys send your own texts. Never a command (no leading '/'), at most 100 characters, at most one message per 3 s, AutoGG at most once per 10 s. Lockable per server. |
+| Own nametag | yes | yes | yes | Shows your own nametag in third person (not when invisible or with the HUD hidden). |
+| Nick hider | yes | yes | yes | Replaces your account name with a nick (default "You") in new chat lines, your tab list entry and your nametag, on your screen only. |
+
+The settings screen also gets a search field (bottom left) that filters the feature list, and text options with a text field. Details: specification section 7.8.
 
 ## Known limitations
 
@@ -131,6 +142,7 @@ Server locks: a shipped list (`common/src/main/resources/hengst/server-restricti
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
 - M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
+- M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced. With the tab list open or the own nametag visible, the nick hider builds the replaced name once per frame because the game builds a new name each frame (not measured yet).
 
 ## What was verified (M1b and M2, mod 0.2.0)
 
