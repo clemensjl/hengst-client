@@ -2598,9 +2598,13 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         command(world, "kill @e[type=minecraft:pig]");
         command(world, "execute at @p run summon minecraft:pig ~ ~ ~4 {NoAI:1b,Invulnerable:1b,Silent:1b}");
         waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
+        ctx.waitTicks(3);
+        BufferedImage noBox = shot(ctx, "hengst-m4-hitbox-none");
         ctx.runOnClient(mc -> setHitboxes(mc, true));
         ctx.waitTicks(3);
-        int vanillaWhite = countColour(shot(ctx, "hengst-m4-hitbox-vanilla"), 0xFFFFFF);
+        // The game's own box: pixels around the pig that change when the hitbox entry is switched on (the HUD text
+        // and the hand lie outside this region).
+        int vanillaBox = differingPixelsCentre(noBox, shot(ctx, "hengst-m4-hitbox-vanilla"));
         boolean entryOn = ctx.computeOnClient(mc -> mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES));
         setEnabled(ctx, core, "hitboxes", true);
         setOption(ctx, core, "hitboxes", "colour", "aqua");
@@ -2612,15 +2616,15 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(aquaColour == 0xFF00FFFF, "the feature's box colour is aqua: " + Integer.toHexString(aquaColour));
         int aqua = countNear(shot(ctx, "hengst-m4-hitbox-aqua"), 0x00FFFF);
         // The pixels need the game's own box on the screenshot. In this harness the game drew no box even without
-        // the feature (first run on the agent desktop: hitbox entry on, 8 white pixels in the whole picture), so the
-        // pixel check runs only where the game's box is visible, and is reported as open otherwise.
-        boolean gameBoxDrawn = vanillaWhite > 20;
+        // the feature (agent desktop, 1.21.11 and 26.3: hitbox entry on, the picture around the pig unchanged), so
+        // the pixel check runs only where the game's box is visible, and is reported as open otherwise.
+        boolean gameBoxDrawn = vanillaBox > 20;
         if (gameBoxDrawn) {
             check(aqua > 20, "aqua hitbox pixels: " + aqua);
         } else {
-            LOGGER.warn("[hengst-gametest] OPEN hitbox pixels: the game drew no hitbox in this harness ({} white"
-                    + " pixels without the feature, {} aqua with it); colour and filter checked on the feature's"
-                    + " answers to the hook only", vanillaWhite, aqua);
+            LOGGER.warn("[hengst-gametest] OPEN hitbox pixels: the game drew no hitbox in this harness ({} pixels"
+                    + " around the pig changed when its hitbox entry was switched on, {} aqua with the feature);"
+                    + " colour and filter checked on the feature's answers to the hook only", vanillaBox, aqua);
         }
         setOption(ctx, core, "hitboxes", "mobs", false);
         ctx.waitTicks(3);
@@ -3018,14 +3022,17 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         return mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.CHUNK_BORDERS);
     }
 
-    /** {@code countParticles()} reads "<count>" or starts with it; the digits up front. */
+    /**
+     * {@code countParticles()} reads "<count>" (1.21.11) or lists the groups and ends with "T<total>" (26.3); the
+     * total is the digits at the end in both.
+     */
     private static int particleCount(Minecraft mc) {
         String s = mc.particleEngine.countParticles();
-        int end = 0;
-        while (end < s.length() && Character.isDigit(s.charAt(end))) {
-            end++;
+        int start = s.length();
+        while (start > 0 && Character.isDigit(s.charAt(start - 1))) {
+            start--;
         }
-        return end == 0 ? -1 : Integer.parseInt(s.substring(0, end));
+        return start == s.length() ? -1 : Integer.parseInt(s.substring(start));
     }
 
     /** Pixels whose colour differs by more than 24 in some channel; both images of the same size. */
@@ -3043,6 +3050,15 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             }
         }
         return n;
+    }
+
+    /** {@link #differingPixels} in the centre of the picture: left of the hand, above the hotbar, below the HUD. */
+    private static int differingPixelsCentre(BufferedImage a, BufferedImage b) {
+        int w = Math.min(a.getWidth(), b.getWidth());
+        int h = Math.min(a.getHeight(), b.getHeight());
+        BufferedImage ca = a.getSubimage(w / 4, h / 4, w * 2 / 3 - w / 4, h * 7 / 8 - h / 4);
+        BufferedImage cb = b.getSubimage(w / 4, h / 4, w * 2 / 3 - w / 4, h * 7 / 8 - h / 4);
+        return differingPixels(ca, cb);
     }
 
     /** Mean of the three channels over the whole image, 0 to 255. */
@@ -3108,19 +3124,6 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 if (Math.abs(((c >> 16) & 255) - ((rgb >> 16) & 255)) <= 48
                         && Math.abs(((c >> 8) & 255) - ((rgb >> 8) & 255)) <= 48
                         && Math.abs((c & 255) - (rgb & 255)) <= 48) {
-                    n++;
-                }
-            }
-        }
-        return n;
-    }
-
-    /** Pixels of exactly this RGB colour. */
-    private static int countColour(BufferedImage img, int rgb) {
-        int n = 0;
-        for (int y = 0; y < img.getHeight(); y++) {
-            for (int x = 0; x < img.getWidth(); x++) {
-                if ((img.getRGB(x, y) & 0xFFFFFF) == rgb) {
                     n++;
                 }
             }
