@@ -40,7 +40,8 @@ class LegacyKeysTest {
         for (KeySpec k : FeatureCatalog.keys(GameVersion.V1_8_9)) {
             ids.add(k.id());
         }
-        assertEquals(Arrays.asList("settings", "hud_editor", "stopwatch.toggle", "stopwatch.reset"), ids);
+        assertEquals(Arrays.asList("settings", "hud_editor", "stopwatch.toggle", "stopwatch.reset",
+                "toggle_sprint.sprint", "toggle_sprint.sneak"), ids);
     }
 
     @Test

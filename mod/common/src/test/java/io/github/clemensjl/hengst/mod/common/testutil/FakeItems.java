@@ -104,4 +104,33 @@ public final class FakeItems implements ItemView {
         nameCalls++;
         return ((Effect) effect).name;
     }
+
+    /** Per kind ({@link ItemView#ARROWS}, {@link ItemView#POTIONS}, {@link ItemView#TOTEMS}). */
+    public final int[] inventory = new int[3];
+    /** How often {@link #inventoryCount} was asked. */
+    public int inventoryCalls;
+    /** Items on cooldown, in snapshot order, and their ticks left. */
+    public final List<Object> cooldownStacks = new ArrayList<Object>();
+    public final List<Integer> cooldownTicks = new ArrayList<Integer>();
+
+    @Override
+    public int inventoryCount(int kind) {
+        inventoryCalls++;
+        return inventory[kind];
+    }
+
+    @Override
+    public int cooldownCount() {
+        return cooldownStacks.size();
+    }
+
+    @Override
+    public Object cooldownStack(int index) {
+        return cooldownStacks.get(index);
+    }
+
+    @Override
+    public int cooldownTicksLeft(int index) {
+        return cooldownTicks.get(index);
+    }
 }

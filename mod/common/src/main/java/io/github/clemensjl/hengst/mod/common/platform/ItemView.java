@@ -105,4 +105,39 @@ public interface ItemView {
 
     /** The effect's name translated by the game, without level. May allocate: call only when the effects changed. */
     String effectName(Object effect);
+
+    /** Kinds for {@link #inventoryCount}. */
+    int ARROWS = 0;
+    int POTIONS = 1;
+    int TOTEMS = 2;
+
+    /**
+     * Items of one kind in the whole inventory (main inventory, hotbar, off hand): {@link #ARROWS} every arrow (on the
+     * modern versions also spectral and tipped arrows), {@link #POTIONS} every potion item (drinkable, splash,
+     * lingering), {@link #TOTEMS} totems of undying (0 on 1.8.9, which has none). 0 outside a world. Called from the
+     * tick, at most every few ticks; must not allocate. The default is 0.
+     */
+    default int inventoryCount(int kind) {
+        return 0;
+    }
+
+    /**
+     * Takes a snapshot of the items in the hotbar and the off hand that are on cooldown now, one entry per cooldown
+     * group (two stacks of ender pearls are one entry), in slot order (hotbar 1 to 9, then the off hand), and returns
+     * its size. Only the modern versions have item cooldowns; 1.8.9 and the default return 0. Call once per tick
+     * before {@link #cooldownStack} and {@link #cooldownTicksLeft}; must not allocate.
+     */
+    default int cooldownCount() {
+        return 0;
+    }
+
+    /** The stack of snapshot entry {@code index}: an opaque handle for {@link Canvas#item}, valid until the next tick. */
+    default Object cooldownStack(int index) {
+        return null;
+    }
+
+    /** Ticks left on the cooldown of snapshot entry {@code index}, at least 1. */
+    default int cooldownTicksLeft(int index) {
+        return 0;
+    }
 }

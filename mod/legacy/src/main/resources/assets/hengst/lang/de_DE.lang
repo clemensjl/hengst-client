@@ -2,4 +2,6 @@ key.hengst.settings=Hengst-Einstellungen
 key.hengst.hud_editor=Hengst-HUD-Editor
 key.hengst.stopwatch.toggle=Stoppuhr Start/Stopp
 key.hengst.stopwatch.reset=Stoppuhr zurücksetzen
+key.hengst.toggle_sprint.sprint=Sprinten umschalten
+key.hengst.toggle_sprint.sneak=Schleichen umschalten
 key.categories.hengst=Hengst

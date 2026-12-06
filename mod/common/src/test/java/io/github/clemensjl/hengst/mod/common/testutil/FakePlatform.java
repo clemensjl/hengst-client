@@ -233,6 +233,13 @@ public final class FakePlatform implements Platform, GameView, InputView {
         return vehicleHealthShown;
     }
 
+    public int playerHurtTime;
+
+    @Override
+    public int playerHurtTime() {
+        return playerHurtTime;
+    }
+
     @Override
     public boolean isDown(GameKey key) {
         return down.contains(key);

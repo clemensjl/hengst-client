@@ -99,4 +99,12 @@ public interface GameView {
     default boolean vehicleHealthShown() {
         return false;
     }
+
+    /**
+     * The player's hurt animation ticks (the game sets 10 when the player takes damage and counts down to 0 each tick);
+     * 0 without a player. Read per tick; must not allocate. The default is 0.
+     */
+    default int playerHurtTime() {
+        return 0;
+    }
 }

@@ -19,6 +19,8 @@ import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
 import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.OldAnimationsTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
@@ -28,7 +30,9 @@ import io.github.clemensjl.hengst.mod.common.hud.FrameCounter;
 import io.github.clemensjl.hengst.mod.common.hud.HudContext;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
 import io.github.clemensjl.hengst.mod.common.hud.HudRenderer;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ToggleSprintModule;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
@@ -167,6 +171,11 @@ public final class HengstCore {
     private final SaturationTweak saturation;
     private final CrosshairTweak crosshair;
     private final OverlaysTweak overlays;
+    // M3: the render tweaks the adapters ask, and the two modules the core feeds directly.
+    private final HitColorTweak hitColor;
+    private final OldAnimationsTweak oldAnimations;
+    private final ComboModule combo;
+    private final ToggleSprintModule toggleSprint;
     // The tweaks that run now, rebuilt with every configuration pass; ticked by onClientTick.
     private VanillaTweak[] activeTweaks = new VanillaTweak[0];
 
@@ -184,6 +193,10 @@ public final class HengstCore {
         saturation = (SaturationTweak) registry.byId("saturation");
         crosshair = (CrosshairTweak) registry.byId("crosshair");
         overlays = (OverlaysTweak) registry.byId("overlays");
+        hitColor = (HitColorTweak) registry.byId("hit_color");
+        oldAnimations = (OldAnimationsTweak) registry.byId("old_animations");
+        combo = (ComboModule) registry.byId("combo");
+        toggleSprint = (ToggleSprintModule) registry.byId("toggle_sprint");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -838,6 +851,47 @@ public final class HengstCore {
     /** 38 for the adapters' fire, pumpkin and shield hooks. */
     public OverlaysTweak overlaysTweak() {
         return overlays;
+    }
+
+    /** 27 for the adapters' hurt tint hook (1.8.9: the GL colour; modern: the overlay texture). */
+    public HitColorTweak hitColorTweak() {
+        return hitColor;
+    }
+
+    /** 30 for the 1.8.9 adapter's first-person item hook. */
+    public OldAnimationsTweak oldAnimationsTweak() {
+        return oldAnimations;
+    }
+
+    /**
+     * 12: the client sends an attack on the entity with this id (modern: {@code MultiPlayerGameMode.attack}; 1.8.9:
+     * {@code ClientPlayerInteractionManager.attackEntity}), client thread. Only the id is passed, never the entity.
+     * Counts while the combo counter is on, nothing otherwise (one volatile read). Allocation free.
+     */
+    public void onAttack(int targetEntityId) {
+        if (!FeatureState.on(ComboModule.NUMBER)) {
+            return;
+        }
+        combo.onAttack(targetEntityId, time.nanoTime());
+    }
+
+    /**
+     * 41: whether the adapter keeps the game's sprint key held down this tick. True only while toggle sprint is on, in a
+     * world without an open screen, and sprint is toggled or always on. When it turns false the adapter gives the key
+     * back its physical state. Asked every client tick; allocation free.
+     */
+    public boolean forceSprintKey() {
+        return FeatureState.on(ToggleSprintModule.NUMBER) && toggleSprint.sprintHeld() && freeInWorld();
+    }
+
+    /** 41: like {@link #forceSprintKey} for the sneak key. */
+    public boolean forceSneakKey() {
+        return FeatureState.on(ToggleSprintModule.NUMBER) && toggleSprint.sneakHeld() && freeInWorld();
+    }
+
+    private boolean freeInWorld() {
+        GameView game = platform.game();
+        return game.inWorld() && !game.screenOpen();
     }
 
     /** 19 for the adapters' player list hook. */

@@ -723,7 +723,9 @@ class HengstCoreTest {
     @Test void an_exception_in_a_screen_input_does_not_escape_and_is_logged_once() {
         core = start(); platform.inWorld = true;
         final boolean[] armed = {false};
-        core.registerForTest(new TestFeature("bad", 99, EnumSet.allOf(GameVersion.class)) {
+        // In the last group, so its row is the list's last one (the list is grouped HUD, visual, comfort).
+        core.registerForTest(new TestFeature("bad", 99, io.github.clemensjl.hengst.mod.common.feature.FeatureGroup.COMFORT,
+                EnumSet.allOf(GameVersion.class)) {
             @Override public List<OptionSpec> options() {
                 if (armed[0]) throw new IllegalStateException("boom");
                 return super.options();
