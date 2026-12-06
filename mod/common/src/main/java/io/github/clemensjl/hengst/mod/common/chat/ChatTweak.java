@@ -45,6 +45,8 @@ public final class ChatTweak extends VanillaTweak {
     private String lastLine;
     private int count;
     private String query = "";
+    private int[] table = ChatText.searchTable("");
+    private boolean refresh;
 
     public ChatTweak() {
         this(WallClock.SYSTEM);
@@ -72,7 +74,11 @@ public final class ChatTweak extends VanillaTweak {
     @Override
     public void onGateChanged(boolean active) {
         resetStack();
-        query = "";
+        if (!query.isEmpty()) {
+            query = "";
+            table = ChatText.searchTable(query);
+            refresh = true;
+        }
     }
 
     /** The history length the game should keep: its own while off. Allocation free. */
@@ -122,6 +128,9 @@ public final class ChatTweak extends VanillaTweak {
             count = 0;
             return 1;
         }
+        if (plain.length() > ChatText.MAX_LINE) {
+            plain = plain.substring(0, ChatText.MAX_LINE); // compared and kept only up to the line limit
+        }
         if (plain.equals(lastLine)) {
             count = Math.min(MAX_COUNT, count + 1);
         } else {
@@ -147,28 +156,48 @@ public final class ChatTweak extends VanillaTweak {
         return active() && searchBar;
     }
 
-    /** Sets the query from the search bar: cleaned, lower case, at most {@link #MAX_QUERY}. True if it changed. */
+    /**
+     * Sets the query from the search bar: cleaned, lower case (character by character), at most {@link #MAX_QUERY}.
+     * True if it changed; the shown lines are then rebuilt in the next tick ({@link #takeRefresh}).
+     */
     public boolean setQuery(String raw) {
-        String q = ChatText.clean(raw, MAX_QUERY).toLowerCase(java.util.Locale.ROOT);
-        if (q.length() > MAX_QUERY) {
-            q = q.substring(0, MAX_QUERY);
+        String c = ChatText.clean(raw, MAX_QUERY);
+        char[] lower = new char[c.length()];
+        for (int i = 0; i < lower.length; i++) {
+            lower[i] = Character.toLowerCase(c.charAt(i));
         }
+        String q = new String(lower);
         if (q.equals(query)) {
             return false;
         }
         query = q;
+        table = ChatText.searchTable(q);
+        refresh = true;
         return true;
+    }
+
+    /**
+     * True once after the query changed (also when a lock or switch-off cleared it): the adapter then rebuilds the
+     * shown lines, at most once per tick however many keys were typed.
+     */
+    public boolean takeRefresh() {
+        boolean r = refresh;
+        refresh = false;
+        return r;
     }
 
     public String query() {
         return query;
     }
 
-    /** Whether a plain line is shown under the current query: a literal, case-insensitive contains. No allocation. */
+    /**
+     * Whether a plain line is shown under the current query: a literal, case-insensitive contains within the line's
+     * first {@link ChatText#MAX_LINE} characters, each read once. No allocation.
+     */
     public boolean shown(String plain) {
         if (!active() || !searchBar || query.isEmpty()) {
             return true;
         }
-        return ChatText.containsIgnoreCase(plain, query);
+        return plain != null && ChatText.containsLower(plain, query, table);
     }
 }

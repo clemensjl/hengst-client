@@ -100,4 +100,20 @@ class NameTweaksTest {
         }
         throw new AssertionError("no nick option");
     }
+
+    // ---- M6 security review ----
+
+    @Test void the_nick_loses_invisible_and_direction_characters() {
+        on("nick_hider").setOption("nick", "‮Gh​ost﻿");
+        M6Support.publish(nick, profile);
+        assertEquals("Ghost", nick.nick());
+    }
+
+    @Test void the_own_name_is_found_in_any_case_and_through_formatting_codes() {
+        on("nick_hider").setOption("nick", "Ghost");
+        M6Support.publish(nick, profile);
+        assertEquals("<Ghost> hi Ghost", nick.chat("<sTeVe> hi S§ct§de§ev§fe", "Steve").replaceAll("§.", ""));
+        assertEquals("§aGhost", nick.tab("§aSTEVE", "Steve"));
+        assertEquals("Ghost", nick.nametag("steve", "Steve"));
+    }
 }

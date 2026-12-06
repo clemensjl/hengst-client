@@ -202,4 +202,93 @@ class LegacyChatTest {
         assertFalse(LegacyChat.showOwnName(core, false, false, 1, false, false), "not the own player");
         assertTrue(LegacyChat.showOwnName(core, true, false, 0, false, false), "the game's own yes stays");
     }
+
+    // ---- M6 security review ----
+
+    /** The chat as the mixin offers it: counts rebuilds, keeps the newest stored line. */
+    static final class FakeChat implements LegacyChat.ChatAccess {
+        int refreshes;
+        int drops;
+        Text newest;
+
+        @Override public void hengst$refresh() { refreshes++; }
+
+        @Override public boolean hengst$dropNewest(Text line) {
+            if (line == null || line != newest) return false;
+            drops++;
+            return true;
+        }
+    }
+
+    static String repeat(char c, int n) {
+        StringBuilder sb = new StringBuilder(n);
+        for (int i = 0; i < n; i++) sb.append(c);
+        return sb.toString();
+    }
+
+    @Test void a_stacked_repeat_replaces_only_the_newest_line_and_rebuilds_nothing() {
+        enable("chat");
+        FakeChat chat = new FakeChat();
+        Text msg = new LiteralText(repeat('w', 20_000));
+        for (int i = 0; i < 1000; i++) {
+            chat.newest = LegacyChat.decorate(core, chat, msg, "Steve");
+        }
+        assertEquals(0, chat.refreshes, "no rebuild of the whole history per stacked line");
+        assertEquals(999, chat.drops);
+        assertTrue(chat.newest.asUnformattedString().endsWith(" (x1000)"), "the count still runs");
+    }
+
+    @Test void typing_in_the_search_bar_rebuilds_at_most_once_per_tick() {
+        enable("chat");
+        FakeChat chat = new FakeChat();
+        for (String q : new String[] {"f", "fo", "fox", "foxe", "foxes"}) LegacyChat.onQuery(core, q);
+        assertEquals(0, chat.refreshes, "no rebuild per keystroke");
+        LegacyChat.tick(core, chat);
+        assertEquals(1, chat.refreshes);
+        LegacyChat.tick(core, chat);
+        assertEquals(1, chat.refreshes, "nothing changed since");
+        assertFalse(LegacyChat.shown(core, new LiteralText("the dog")), "the filter already uses the new query");
+    }
+
+    @Test void a_reopened_or_resized_search_field_shows_the_active_query() {
+        enable("chat");
+        assertEquals("", LegacyChat.searchText(core));
+        LegacyChat.onQuery(core, "Fox");
+        assertEquals("fox", LegacyChat.searchText(core), "field and filter stay in step");
+    }
+
+    @Test void long_lines_are_read_only_up_to_the_line_limit() {
+        Text big = new LiteralText(repeat('a', 50_000)).append(new LiteralText(repeat('b', 50_000)));
+        assertEquals(io.github.clemensjl.hengst.mod.common.chat.ChatText.MAX_LINE, LegacyChat.plainOf(big).length());
+        assertEquals("ab", LegacyChat.plainOf(new LiteralText("a§cb")));
+    }
+
+    @Test void the_own_name_is_replaced_across_parts_through_codes_and_in_any_case() {
+        Formatting[] colors = {Formatting.RED, Formatting.GOLD, Formatting.YELLOW, Formatting.GREEN, Formatting.AQUA};
+        String name = "sTeVe";
+        Text msg = new LiteralText("<");
+        for (int i = 0; i < 5; i++) {
+            msg.append(new LiteralText(name.substring(i, i + 1)).setStyle(new Style().setFormatting(colors[i])));
+        }
+        msg.append(new LiteralText("> hi S§ct§de§ev§fe"));
+        Text out = LegacyChat.replaceName(msg, "Steve", "You");
+        assertEquals("<You> hi You§c§d§e§f", out.asUnformattedString());
+        boolean red = false;
+        for (Text part : out) {
+            if (part.computeValue().equals("You") && part.getStyle().getColor() == Formatting.RED) red = true;
+        }
+        assertTrue(red, "the nick takes the first letter's style");
+    }
+
+    @Test void a_failing_chat_hook_keeps_the_games_behaviour() {
+        enable("chat");
+        core.chatTweak().setQuery("fox");
+        // No core is installed in unit tests: every guarded hook fails inside and must answer as the game does.
+        assertTrue(LegacyChat.onShown(new LiteralText("the dog")), "a failure hides nothing");
+        assertEquals(100, LegacyChat.onHistory(100), "a failure keeps the game's length");
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> LegacyChat.onCleared());
+        org.junit.jupiter.api.Assertions.assertNull(LegacyChat.onSearchInit(null, 240), "no search field, the chat as before");
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> LegacyChat.onSearchRender(null, null));
+        assertTrue(HengstLegacyMod.ENABLED, "a runtime failure does not switch the mod off");
+    }
 }

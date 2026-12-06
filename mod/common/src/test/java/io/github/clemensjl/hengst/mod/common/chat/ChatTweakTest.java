@@ -151,4 +151,44 @@ class ChatTweakTest {
                 "query, lines and counts are never options, so never written to the profile");
         assertSame(Boolean.FALSE, spec("timestamps").defaultValue());
     }
+
+    // ---- M6 security review: bounded rebuilds and compares ----
+
+    @Test void typing_a_query_asks_for_at_most_one_rebuild_until_the_adapter_takes_it() {
+        on();
+        assertFalse(chat.takeRefresh());
+        for (String q : new String[] {"f", "fo", "fox", "foxe", "foxes"}) chat.setQuery(q);
+        assertTrue(chat.takeRefresh(), "five keystrokes, one rebuild");
+        assertFalse(chat.takeRefresh());
+        chat.setQuery("foxes");
+        assertFalse(chat.takeRefresh(), "unchanged query");
+        chat.setQuery("");
+        assertTrue(chat.takeRefresh());
+    }
+
+    @Test void a_lock_or_switch_off_with_a_query_asks_for_a_rebuild() {
+        on();
+        chat.setQuery("fox");
+        chat.takeRefresh();
+        chat.onGateChanged(false);
+        assertEquals("", chat.query());
+        assertTrue(chat.takeRefresh(), "the hidden lines come back");
+        chat.onGateChanged(true);
+        assertFalse(chat.takeRefresh(), "no query, nothing to rebuild");
+    }
+
+    @Test void long_lines_are_compared_and_searched_only_up_to_the_line_limit() {
+        on();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ChatText.MAX_LINE + 1000; i++) sb.append('a');
+        String a = sb.toString() + "x";
+        String b = sb.toString() + "y";
+        assertEquals(1, chat.stack(a));
+        assertEquals(2, chat.stack(b), "only the first MAX_LINE characters count");
+        chat.setQuery("x");
+        assertFalse(chat.shown(a), "the query is past the limit");
+        assertTrue(chat.shown("aaax"));
+        chat.setQuery("AAAX");
+        assertTrue(chat.shown("bAaAxb"), "still case-insensitive");
+    }
 }

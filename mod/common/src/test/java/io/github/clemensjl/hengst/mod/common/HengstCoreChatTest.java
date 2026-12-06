@@ -182,6 +182,37 @@ class HengstCoreChatTest {
         platform.openedScreen.keyPressed(UiKey.ESCAPE, false, false);
     }
 
+    // ---- M6 security review: the server check comes before a key ----
+
+    @Test void a_key_in_the_first_tick_after_switching_to_a_locked_host_sends_nothing() {
+        core.activeProfile().module("auto_text").setOption("text_1", "hello");
+        enable("auto_text");
+        join("mc.example.net");
+        // The adapters evaluate the keys before the core's tick: the switch is not seen by a tick yet.
+        platform.serverAddress = "play.locked.net";
+        core.onFeatureKey(keyIndex("auto_text.1"), true);
+        assertTrue(platform.sentChat.isEmpty(), platform.sentChat.toString());
+        core.onClientTick();
+        core.onFeatureKey(keyIndex("auto_text.1"), false);
+        core.onFeatureKey(keyIndex("auto_text.1"), true);
+        assertTrue(platform.sentChat.isEmpty(), platform.sentChat.toString());
+    }
+
+    @Test void the_rate_limit_holds_across_a_server_switch() {
+        core.activeProfile().module("auto_text").setOption("text_1", "hello");
+        enable("auto_text");
+        join("mc.example.net");
+        core.onFeatureKey(keyIndex("auto_text.1"), true);
+        core.onFeatureKey(keyIndex("auto_text.1"), false);
+        join("other.example.org");
+        core.onFeatureKey(keyIndex("auto_text.1"), true);
+        core.onFeatureKey(keyIndex("auto_text.1"), false);
+        assertEquals(Arrays.asList("hello"), platform.sentChat, "a new server does not restart the 3 s");
+        time.advanceMillis(3000);
+        core.onFeatureKey(keyIndex("auto_text.1"), true);
+        assertEquals(Arrays.asList("hello", "hello"), platform.sentChat);
+    }
+
     int countWarnings(String part) {
         int n = 0;
         for (String w : platform.warnings) {

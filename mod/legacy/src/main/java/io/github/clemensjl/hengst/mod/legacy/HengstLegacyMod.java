@@ -161,6 +161,7 @@ public final class HengstLegacyMod implements ClientModInitializer {
         try {
             LegacyKeys.dispatch(client);
             core.onClientTick();
+            LegacyChat.onTick(core, client);
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_TICK, e);
         }

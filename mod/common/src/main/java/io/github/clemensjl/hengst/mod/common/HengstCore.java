@@ -799,7 +799,8 @@ public final class HengstCore {
      * {@code onFeatureKey(i, false)} if the key is no longer down. The core keeps the held state: a press of a held
      * key and a release of a key that is not held do nothing. A press counts only in a world without an open screen
      * and, for a feature key, while {@link FeatureState#on} is true for its feature (a disabled, unsupported or
-     * restricted feature does nothing); it then needs a real release before the next press counts. Index 0 opens the
+     * restricted feature does nothing; a server switch since the last tick is applied first); it then needs a real
+     * release before the next press counts. Index 0 opens the
      * settings, 1 the HUD editor. A release goes only to HOLD keys whose press was delivered; the tick sends it when a
      * screen opens or the world is left. Indexes outside the list are ignored. Allocation free in the healthy case; a
      * throwing handler is logged once per feature and exception class and stops nothing.
@@ -825,6 +826,14 @@ public final class HengstCore {
             GameView game = platform.game();
             if (!game.inWorld() || game.screenOpen()) {
                 return;
+            }
+            // The adapters read the keys before the tick: a server switch since the last tick must reach the gate
+            // first, or a key could act once on a host that locks it. Nothing happens if the server is the same.
+            try {
+                checkServer(game);
+                ok(SITE_SERVER);
+            } catch (RuntimeException e) {
+                failure(SITE_SERVER, "the server check", e);
             }
             Feature owner = keyOwner[index];
             if (owner == null) {

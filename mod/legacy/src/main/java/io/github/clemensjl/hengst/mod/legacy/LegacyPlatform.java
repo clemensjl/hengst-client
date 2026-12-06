@@ -1,5 +1,6 @@
 package io.github.clemensjl.hengst.mod.legacy;
 
+import io.github.clemensjl.hengst.mod.common.chat.ChatText;
 import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
@@ -122,12 +123,13 @@ public final class LegacyPlatform implements Platform {
 
     /**
      * 46: one chat message, only what the core decided (the player's own option text, bounded). On 1.8.9 the server
-     * runs a chat message that starts with '/' as a command; the core never passes one, and this refuses it again.
+     * runs a chat message that starts with '/' as a command (after trimming white space such as U+3000); the core
+     * never passes one, and this refuses it again ({@code ChatText.looksLikeCommand}).
      * False without a player.
      */
     @Override
     public boolean sendChat(String message) {
-        if (message == null || message.isEmpty() || message.charAt(0) == '/') {
+        if (message == null || message.isEmpty() || ChatText.looksLikeCommand(message)) {
             return false;
         }
         MinecraftClient mc = MinecraftClient.getInstance();

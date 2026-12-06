@@ -18,8 +18,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * {@code render(IIF)}, {@code keyPressed(CI)}, {@code mouseClicked(III)}, {@code removed}) gets a second text field:
  * a click on it takes the focus from the chat input, typing there filters the shown lines (literal, at most 64
  * characters; the game's field already drops formatting and control characters), Enter there sends nothing, Escape
- * closes the chat as before, and closing clears the query. Without the tweak or its search option no field exists and
- * every handler returns at the null check.
+ * closes the chat as before, and closing clears the query. A re-initialised screen (window resized) gets a field that
+ * shows the query still in force. Without the tweak or its search option no field exists and every handler returns at
+ * the null check; creating and drawing the field are fenced (a failure leaves the chat as the game has it).
  */
 @Mixin(ChatScreen.class)
 abstract class ChatScreenMixin extends Screen {
@@ -30,15 +31,15 @@ abstract class ChatScreenMixin extends Screen {
     @Inject(method = "init", at = @At("TAIL"), require = 1)
     private void hengst$addSearch(CallbackInfo ci) {
         hengst$search = null;
-        if (HengstLegacyMod.ENABLED && LegacyChat.searchBar(HengstLegacyMod.core())) {
-            hengst$search = LegacyChat.searchField(textRenderer, height);
+        if (HengstLegacyMod.ENABLED) {
+            hengst$search = LegacyChat.onSearchInit(textRenderer, height);
         }
     }
 
     @Inject(method = "render", at = @At("TAIL"), require = 1)
     private void hengst$drawSearch(int mouseX, int mouseY, float delta, CallbackInfo ci) {
         if (hengst$search != null) {
-            LegacyChat.drawSearch(HengstLegacyMod.core(), hengst$search, textRenderer);
+            LegacyChat.onSearchRender(hengst$search, textRenderer);
         }
     }
 

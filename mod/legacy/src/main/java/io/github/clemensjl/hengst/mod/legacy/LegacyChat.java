@@ -34,7 +34,13 @@ import net.minecraft.util.Formatting;
 public final class LegacyChat {
     /** The chat mixin's own methods, through the interface the mixin implements. */
     public interface ChatAccess {
-        /** Removes the newest stored line if it is exactly {@code line}; true if it did. */
+        /** Rebuilds the shown lines from the stored ones (the game's {@code ChatHud.reset}). */
+        void hengst$refresh();
+
+        /**
+         * Removes the newest stored line if it is exactly {@code line}, and its wrapped lines from the shown ones if
+         * they are the newest shown (no rebuild of the rest); true if the stored line was removed.
+         */
         boolean hengst$dropNewest(Text line);
     }
 
@@ -64,9 +70,8 @@ public final class LegacyChat {
 
     /**
      * A new chat line as the chat stores it: the own name replaced (47), then time stamp and stack count (42). A
-     * repeat of the line before replaces it: the previous stored line is removed and the shown lines are rebuilt
-     * ({@code ChatHud.reset}, bounded by the history length). The same text while both tweaks are off. {@code chat}
-     * may be null.
+     * repeat of the line before replaces it: the previous stored line and its shown lines are removed, nothing else
+     * is rebuilt. The same text while both tweaks are off. {@code chat} may be null.
      */
     public static Text decorate(HengstCore core, ChatAccess chat, Text msg, String ownName) {
         if (!HengstLegacyMod.ENABLED || msg == null) {
@@ -84,9 +89,9 @@ public final class LegacyChat {
         }
         ChatTweak tweak = core.chatTweak();
         String prefix = tweak.prefix();
-        int count = tweak.stack(ChatText.plain(msg.asUnformattedString()));
-        if (count > 1 && chat != null && lastLine != null && chat.hengst$dropNewest(lastLine)) {
-            ((ChatHud) chat).reset();
+        int count = tweak.stack(plainOf(msg));
+        if (count > 1 && chat != null && lastLine != null) {
+            chat.hengst$dropNewest(lastLine);
         }
         if (prefix.isEmpty() && count == 1) {
             lastLine = out;
@@ -127,18 +132,112 @@ public final class LegacyChat {
             return true;
         }
         ChatTweak tweak = core.chatTweak();
-        return tweak.query().isEmpty() || tweak.shown(ChatText.plain(line.asUnformattedString()));
+        return tweak.query().isEmpty() || tweak.shown(plainOf(line));
     }
 
-    /** From the chat screen's search bar: sets the query and rebuilds the shown lines if it changed. */
+    /** From the chat screen's search bar: sets the query; the shown lines are rebuilt in the next tick. */
     public static void onQuery(HengstCore core, String text) {
         if (!HengstLegacyMod.ENABLED) {
             return;
         }
         try {
-            if (core.chatTweak().setQuery(text)) {
-                MinecraftClient.getInstance().inGameHud.getChatHud().reset();
+            core.chatTweak().setQuery(text);
+        } catch (RuntimeException | LinkageError e) {
+            HengstLegacyMod.onHookFailure(HengstLegacyMod.SITE_TWEAKS, e);
+        }
+    }
+
+    /** Once per client tick: rebuilds the shown lines if the query changed since (at most once per tick). */
+    public static void tick(HengstCore core, ChatAccess chat) {
+        if (core.chatTweak().takeRefresh() && chat != null) {
+            chat.hengst$refresh();
+        }
+    }
+
+    /** {@link #tick} for the running game, from the client tick (which is fenced). */
+    static void onTick(HengstCore core, MinecraftClient client) {
+        ChatHud chat = client == null || client.inGameHud == null ? null : client.inGameHud.getChatHud();
+        tick(core, chat instanceof ChatAccess ? (ChatAccess) chat : null);
+    }
+
+    /** The text a new search field starts with: the active query, so field and filter agree after a rebuild. */
+    public static String searchText(HengstCore core) {
+        return core.chatTweak().query();
+    }
+
+    /**
+     * The plain text of a line, read part by part only up to {@link ChatText#MAX_LINE} characters, without formatting
+     * codes and control characters. What the chat tweak compares and searches.
+     */
+    public static String plainOf(Text line) {
+        if (line == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Text part : line) {
+            String s = part.computeValue();
+            int room = ChatText.MAX_LINE - sb.length();
+            if (s.length() >= room) {
+                sb.append(s, 0, room);
+                break;
             }
+            sb.append(s);
+        }
+        return ChatText.plain(sb.toString());
+    }
+
+    // ---- from the chat mixins (each checks ENABLED first); fenced, a failure acts as the game ----
+
+    /** {@link #history} for the running game; a failure keeps the game's length. */
+    public static int onHistory(int game) {
+        try {
+            return history(HengstLegacyMod.core(), game);
+        } catch (RuntimeException | LinkageError e) {
+            HengstLegacyMod.onHookFailure(HengstLegacyMod.SITE_TWEAKS, e);
+            return game;
+        }
+    }
+
+    /** {@link #shown} for the running game; a failure shows the line. */
+    public static boolean onShown(Text line) {
+        try {
+            return shown(HengstLegacyMod.core(), line);
+        } catch (RuntimeException | LinkageError e) {
+            HengstLegacyMod.onHookFailure(HengstLegacyMod.SITE_TWEAKS, e);
+            return true;
+        }
+    }
+
+    /** {@link #onClear} for the running game; a failure changes nothing. */
+    public static void onCleared() {
+        try {
+            onClear(HengstLegacyMod.core());
+        } catch (RuntimeException | LinkageError e) {
+            HengstLegacyMod.onHookFailure(HengstLegacyMod.SITE_TWEAKS, e);
+        }
+    }
+
+    /** The search field for a (re)initialised chat screen, or null (no search bar, or a failure). */
+    public static TextFieldWidget onSearchInit(TextRenderer font, int screenHeight) {
+        try {
+            HengstCore core = HengstLegacyMod.core();
+            if (!searchBar(core)) {
+                return null;
+            }
+            TextFieldWidget field = searchField(font, screenHeight);
+            // A rebuilt screen (window resized) gets a new field: it shows the query that still filters.
+            field.setText(searchText(core));
+            return field;
+        } catch (RuntimeException | LinkageError e) {
+            HengstLegacyMod.onHookFailure(HengstLegacyMod.SITE_TWEAKS, e);
+            return null;
+        }
+    }
+
+    /** {@link #drawSearch} for the running game; a failure draws nothing more. */
+    public static void onSearchRender(TextFieldWidget field, TextRenderer font) {
+        try {
+            drawSearch(HengstLegacyMod.core(), field, font);
         } catch (RuntimeException | LinkageError e) {
             HengstLegacyMod.onHookFailure(HengstLegacyMod.SITE_TWEAKS, e);
         }
@@ -179,28 +278,39 @@ public final class LegacyChat {
         if (message == null || !FeatureState.on(AutoTextFeature.NUMBER)) {
             return;
         }
-        core.onServerChat(message.asUnformattedString());
+        core.onServerChat(plainOf(message));
     }
 
     // ---- 47 nick hider, 35 nametags ----
 
     /**
-     * The text with every whole occurrence of {@code name} in its parts replaced, each part keeping its resolved style
-     * (colour, click and hover). The parts are the ones the game itself iterates for {@code asUnformattedString}. A
-     * name split across parts stays. The same text if the name is not a valid account name or nothing matched.
+     * The text with every whole occurrence of {@code name} replaced ({@link ChatText#replaceNameAcross}: any case,
+     * also split across parts as in a gradient name, also through formatting codes inside the name), each part keeping
+     * its resolved style (colour, click and hover); the nick takes the style of the name's first letter. The parts are
+     * the ones the game itself iterates for {@code asUnformattedString}. The same text if the name is not a valid
+     * account name or nothing matched. Linear in the line's length.
      */
     public static Text replaceName(Text msg, String name, String with) {
         if (msg == null || !ChatText.validName(name) || with == null) {
             return msg;
         }
-        String all = msg.asUnformattedString();
-        if (ChatText.replaceName(all, name, with) == all) {
+        java.util.List<Text> parts = new java.util.ArrayList<Text>();
+        for (Text part : msg) {
+            parts.add(part);
+        }
+        String[] texts = new String[parts.size()];
+        for (int i = 0; i < texts.length; i++) {
+            texts[i] = parts.get(i).computeValue();
+        }
+        String[] replaced = ChatText.replaceNameAcross(texts, name, with);
+        if (replaced == null) {
             return msg;
         }
         Text out = new LiteralText("");
-        for (Text part : msg) {
-            out.append(new LiteralText(ChatText.replaceName(part.computeValue(), name, with))
-                    .setStyle(part.getStyle().deepCopy()));
+        for (int i = 0; i < replaced.length; i++) {
+            if (!replaced[i].isEmpty()) {
+                out.append(new LiteralText(replaced[i]).setStyle(parts.get(i).getStyle().deepCopy()));
+            }
         }
         return out;
     }

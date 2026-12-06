@@ -1,7 +1,9 @@
 package io.github.clemensjl.hengst.mod.common.chat;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,7 +60,8 @@ class ChatTextTest {
         assertEquals("Steve2 xSteve", ChatText.replaceName("Steve2 xSteve", "Steve", "You"));
         assertEquals("§aYou§r", ChatText.replaceName("§aSteve§r", "Steve", "You"),
                 "a formatting code before the name is a boundary");
-        assertEquals("steve", ChatText.replaceName("steve", "Steve", "You"), "case sensitive like the name itself");
+        assertEquals("You", ChatText.replaceName("steve", "Steve", "You"),
+                "account names are unique ignoring case, so any case is the own name");
     }
 
     @Test void replaceName_returns_the_same_string_when_nothing_changes() {
@@ -83,5 +86,95 @@ class ChatTextTest {
         for (int i = 0; i < 20_000; i++) sb.append("Steve ");
         String out = ChatText.replaceName(sb.toString(), "Steve", "You");
         assertTrue(out.length() <= ChatText.MAX_LINE, "length " + out.length());
+    }
+
+    // ---- M6 security review: nick hider, slash check, bounded work ----
+
+    @Test void replaceName_ignores_case_but_keeps_the_whole_word_rule() {
+        assertEquals("<You> hi You", ChatText.replaceName("<steve> hi STEVE", "Steve", "You"));
+        assertEquals("Steve2 steve_ xSTEVE", ChatText.replaceName("Steve2 steve_ xSTEVE", "Steve", "You"),
+                "a digit or underscore after the name, or a name character before it, makes another account name");
+    }
+
+    @Test void replaceName_sees_through_formatting_codes_inside_the_name() {
+        assertEquals("§aYou§b§c§d§e!", ChatText.replaceName("§aS§bt§ce§dv§ee!", "Steve", "You"),
+                "the codes inside the name stay after the nick, so the text after it keeps its colour");
+        assertEquals("<You§l>", ChatText.replaceName("<sT§lEvE>", "Steve", "You"));
+        assertEquals("Ste§cve2", ChatText.replaceName("Ste§cve2", "Steve", "You"));
+    }
+
+    @Test void replaceNameAcross_replaces_a_name_split_over_parts() {
+        String[] out = ChatText.replaceNameAcross(new String[] {"<", "S", "t", "E", "v", "e", "> hi"}, "Steve", "You");
+        assertArrayEquals(new String[] {"<", "You", "", "", "", "", "> hi"}, out,
+                "a gradient name (one part per letter): the nick takes the first letter's part");
+        assertArrayEquals(new String[] {"a You", " b"},
+                ChatText.replaceNameAcross(new String[] {"a Ste", "ve b"}, "Steve", "You"));
+        assertArrayEquals(new String[] {"You", "", " and ", "You"},
+                ChatText.replaceNameAcross(new String[] {"St", "eve", " and ", "steve"}, "Steve", "You"));
+        assertNull(ChatText.replaceNameAcross(new String[] {"<Ste", "vey>"}, "Steve", "You"), "nothing matched");
+        assertNull(ChatText.replaceNameAcross(new String[] {"Steve"}, "a.b", "You"));
+        assertNull(ChatText.replaceNameAcross(new String[] {"Steve"}, "Steve", null));
+    }
+
+    @Test void finding_the_name_is_linear_in_the_text() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 20_000; i++) sb.append("Stev§a§b§c§d");
+        for (int i = 0; i < 20_000; i++) sb.append("SteveX");
+        Counting text = new Counting(sb.toString());
+        ChatText.findName(text, "Steve");
+        assertTrue(text.reads <= 20L * text.length() + 64, text.reads + " reads for " + text.length());
+    }
+
+    @Test void a_command_is_found_behind_spaces_and_invisible_characters() {
+        for (String s : new String[] {"/op x", "　/op x", " \t/op x", " /op x", " /op x", "​/op x",
+                "‎/op x", "‮/op x", "⁦/op x", "⁠/op x", "﻿/op x", "／op x",
+                "　​﻿／op x", "\u0001/op x"}) {
+            assertTrue(ChatText.looksLikeCommand(s), escape(s));
+        }
+        for (String s : new String[] {"gg", "a /op x", "", "　", "g/g", "​"}) {
+            assertFalse(ChatText.looksLikeCommand(s), escape(s));
+        }
+        assertFalse(ChatText.looksLikeCommand(null));
+    }
+
+    @Test void clean_drops_invisible_and_direction_characters_and_unicode_spaces_at_the_ends() {
+        assertEquals("gg", ChatText.clean("​g‮g﻿", 10));
+        assertEquals("Ghost", ChatText.clean("⁦Gh‍ost⁩", 16));
+        assertEquals("/op x", ChatText.clean("　 /op x　", 20));
+        assertEquals("a　b", ChatText.clean("a　b", 10), "spaces inside stay");
+    }
+
+    @Test void searching_is_linear_in_the_line() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ChatText.MAX_LINE; i++) sb.append('a');
+        StringBuilder q = new StringBuilder();
+        for (int i = 0; i < 63; i++) q.append('a');
+        String query = q.append('b').toString();
+        Counting line = new Counting(sb.toString());
+        assertFalse(ChatText.containsLower(line, query, ChatText.searchTable(query)));
+        assertTrue(line.reads <= 2L * line.length(), line.reads + " reads for " + line.length());
+        assertTrue(ChatText.containsLower("xxAaAb", "aab", ChatText.searchTable("aab")));
+        assertTrue(ChatText.containsLower("anything", "", ChatText.searchTable("")));
+    }
+
+    static String escape(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (char c : s.toCharArray()) sb.append(c < 0x7f && c >= 0x20 ? String.valueOf(c) : String.format("\\u%04x", (int) c));
+        return sb.toString();
+    }
+
+    /** A text that counts how often a character is read. */
+    static final class Counting implements CharSequence {
+        final String s;
+        long reads;
+
+        Counting(String s) {
+            this.s = s;
+        }
+
+        @Override public int length() { return s.length(); }
+        @Override public char charAt(int i) { reads++; return s.charAt(i); }
+        @Override public CharSequence subSequence(int a, int b) { return s.subSequence(a, b); }
+        @Override public String toString() { return s; }
     }
 }

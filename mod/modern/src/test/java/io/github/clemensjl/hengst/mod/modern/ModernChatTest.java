@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.clemensjl.hengst.mod.common.HengstCore;
 import io.github.clemensjl.hengst.mod.common.chat.AutoGgTriggers;
+import io.github.clemensjl.hengst.mod.common.chat.ChatText;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
@@ -202,5 +203,98 @@ class ModernChatTest {
         assertFalse(ModernChat.showOwnName(core, false, true, false, false, true), "HUD hidden");
         assertFalse(ModernChat.showOwnName(core, false, false, false, false, false), "not the own camera entity");
         assertTrue(ModernChat.showOwnName(core, true, false, false, false, false), "the game's own yes stays");
+    }
+
+    // ---- M6 security review ----
+
+    /** The chat as the mixin offers it: counts rebuilds, keeps the newest stored line. */
+    static final class FakeChat implements ModernChat.ChatAccess {
+        int refreshes;
+        int drops;
+        Component newest;
+
+        @Override public void hengst$refresh() { refreshes++; }
+
+        @Override public boolean hengst$dropNewest(Component line) {
+            if (line == null || line != newest) return false;
+            drops++;
+            return true;
+        }
+    }
+
+    static String repeat(char c, int n) {
+        StringBuilder sb = new StringBuilder(n);
+        for (int i = 0; i < n; i++) sb.append(c);
+        return sb.toString();
+    }
+
+    @Test void a_stacked_repeat_replaces_only_the_newest_line_and_rebuilds_nothing() {
+        enable("chat");
+        FakeChat chat = new FakeChat();
+        Component msg = Component.literal(repeat('w', 20_000));
+        for (int i = 0; i < 1000; i++) {
+            chat.newest = ModernChat.decorate(core, chat, msg, "Steve");
+        }
+        assertEquals(0, chat.refreshes, "no rebuild of the whole history per stacked line");
+        assertEquals(999, chat.drops);
+        assertTrue(chat.newest.getString().endsWith(" (x1000)"), "the count still runs");
+    }
+
+    @Test void typing_in_the_search_bar_rebuilds_at_most_once_per_tick() {
+        enable("chat");
+        FakeChat chat = new FakeChat();
+        for (String q : new String[] {"f", "fo", "fox", "foxe", "foxes"}) ModernChat.onQuery(core, q);
+        assertEquals(0, chat.refreshes, "no rebuild per keystroke");
+        ModernChat.tick(core, chat);
+        assertEquals(1, chat.refreshes);
+        ModernChat.tick(core, chat);
+        assertEquals(1, chat.refreshes, "nothing changed since");
+        assertFalse(ModernChat.shown(core, Component.literal("the dog")), "the filter already uses the new query");
+    }
+
+    @Test void a_reopened_or_resized_search_bar_shows_the_active_query() {
+        enable("chat");
+        assertEquals("", ModernChat.searchText(core));
+        ModernChat.onQuery(core, "Fox");
+        assertEquals("fox", ModernChat.searchText(core), "field and filter stay in step");
+        ModernChat.onQuery(core, "");
+        assertEquals("", ModernChat.searchText(core));
+    }
+
+    @Test void long_lines_are_read_only_up_to_the_line_limit() {
+        Component big = Component.literal(repeat('a', 50_000)).append(Component.literal(repeat('b', 50_000)));
+        assertEquals(ChatText.MAX_LINE, ModernChat.plainOf(big).length());
+        assertEquals("ab", ModernChat.plainOf(Component.literal("a§cb")));
+    }
+
+    @Test void the_own_name_is_replaced_across_segments_and_in_any_case() {
+        ChatFormatting[] colors = {ChatFormatting.RED, ChatFormatting.GOLD, ChatFormatting.YELLOW,
+            ChatFormatting.GREEN, ChatFormatting.AQUA};
+        String name = "sTeVe";
+        Component msg = Component.literal("<");
+        for (int i = 0; i < 5; i++) {
+            ((net.minecraft.network.chat.MutableComponent) msg).append(
+                    Component.literal(name.substring(i, i + 1)).withStyle(colors[i]));
+        }
+        ((net.minecraft.network.chat.MutableComponent) msg).append(Component.literal("> hi STEVE"));
+        Component out = ModernChat.replaceName(msg, "Steve", "You");
+        assertEquals("<You> hi You", out.getString());
+        boolean red = false;
+        for (Component part : out.toFlatList(Style.EMPTY)) {
+            if (part.getString().equals("You") && part.getStyle().getColor() != null) {
+                red = TextColor.fromLegacyFormat(ChatFormatting.RED).equals(part.getStyle().getColor());
+            }
+        }
+        assertTrue(red, "the nick takes the first letter's style");
+    }
+
+    @Test void a_failing_chat_hook_keeps_the_games_behaviour() {
+        enable("chat");
+        core.chatTweak().setQuery("fox");
+        // No core is installed in unit tests: every guarded hook fails inside and must answer as the game does.
+        assertTrue(ModernChat.onShown(Component.literal("the dog")), "a failure hides nothing");
+        assertEquals(100, ModernChat.onHistory(100), "a failure keeps the game's length");
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> ModernChat.onCleared());
+        assertTrue(HengstModernMod.ENABLED, "a runtime failure does not switch the mod off");
     }
 }

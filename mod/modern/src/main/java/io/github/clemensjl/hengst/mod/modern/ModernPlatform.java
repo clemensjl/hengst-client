@@ -1,5 +1,6 @@
 package io.github.clemensjl.hengst.mod.modern;
 
+import io.github.clemensjl.hengst.mod.common.chat.ChatText;
 import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
@@ -126,7 +127,7 @@ public final class ModernPlatform implements Platform {
      */
     @Override
     public boolean sendChat(String message) {
-        if (message == null || message.isEmpty() || message.charAt(0) == '/') {
+        if (message == null || message.isEmpty() || ChatText.looksLikeCommand(message)) {
             return false;
         }
         Minecraft mc = Minecraft.getInstance();
