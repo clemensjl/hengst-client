@@ -59,7 +59,7 @@ class ChatTextTest {
         assertEquals("<You> hi You", ChatText.replaceName("<Steve> hi Steve", "Steve", "You"));
         assertEquals("Steve2 xSteve", ChatText.replaceName("Steve2 xSteve", "Steve", "You"));
         assertEquals("§aYou§r", ChatText.replaceName("§aSteve§r", "Steve", "You"),
-                "a formatting code before the name is a boundary");
+                "a formatting code at the start does not hide the name");
         assertEquals("You", ChatText.replaceName("steve", "Steve", "You"),
                 "account names are unique ignoring case, so any case is the own name");
     }
@@ -101,6 +101,29 @@ class ChatTextTest {
                 "the codes inside the name stay after the nick, so the text after it keeps its colour");
         assertEquals("<You§l>", ChatText.replaceName("<sT§lEvE>", "Steve", "You"));
         assertEquals("Ste§cve2", ChatText.replaceName("Ste§cve2", "Steve", "You"));
+    }
+
+    @Test void a_formatting_code_is_no_word_boundary_around_the_name() {
+        assertEquals("X§cSteve", ChatText.replaceName("X§cSteve", "Steve", "You"), "a longer name, code before");
+        assertEquals("Steve§c1", ChatText.replaceName("Steve§c1", "Steve", "You"), "a longer name, code after");
+        assertEquals("Steve§a§b_", ChatText.replaceName("Steve§a§b_", "Steve", "You"), "several codes after");
+        assertEquals("x§a§bSte§cve§d2", ChatText.replaceName("x§a§bSte§cve§d2", "Steve", "You"), "both sides");
+        assertEquals("<§aYou§r>", ChatText.replaceName("<§aSteve§r>", "Steve", "You"), "codes around a whole name");
+        assertEquals("§aYou§c!", ChatText.replaceName("§aSteve§c!", "Steve", "You"));
+        assertNull(ChatText.replaceNameAcross(new String[] {"X§c", "Steve"}, "Steve", "You"), "across parts too");
+        assertNull(ChatText.replaceNameAcross(new String[] {"Steve§", "c1"}, "Steve", "You"));
+    }
+
+    @Test void codes_after_a_name_are_read_a_bounded_number_of_times() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 2_000; i++) {
+            sb.append(" Steve");
+            for (int k = 0; k < 50; k++) sb.append("§a");
+            sb.append('x');
+        }
+        Counting text = new Counting(sb.toString());
+        ChatText.findName(text, "Steve");
+        assertTrue(text.reads <= 20L * text.length() + 64, text.reads + " reads for " + text.length());
     }
 
     @Test void replaceNameAcross_replaces_a_name_split_over_parts() {

@@ -207,23 +207,23 @@ public final class ChatText {
 
     /**
      * Start and end (exclusive) of every whole occurrence of the name in the text, as pairs: letters compared ignoring
-     * case (ASCII, the only letters of a valid name), formatting codes inside the name skipped. Whole means: the
-     * visible character before it is not a name character or is a formatting code's, and the character after it is
-     * not a name character. A valid name is expected. Linear: each start position reads at most the name's
-     * characters plus the formatting codes between them.
+     * case (ASCII, the only letters of a valid name), formatting codes inside the name skipped. Whole means: on the
+     * text without formatting codes, the character before it is not a name character and the character after it is
+     * not a name character (a code is no boundary: "X§cSteve" and "Steve§c1" are other names). A valid name is
+     * expected. Linear: each start position reads at most the name's characters plus the formatting codes between
+     * them, and only a match followed directly by codes reads those codes once more.
      */
     static int[] findName(CharSequence text, String name) {
         int n = text.length();
         int m = name.length();
         int[] out = NONE;
         int count = 0;
-        char prev = 0;       // the character before i, unless it belongs to a formatting code
+        char prev = 0;       // the visible character before i (formatting codes skipped)
         boolean code = false; // the character at i is the code letter after a section sign
         for (int i = 0; i < n; i++) {
             char c = text.charAt(i);
             if (code) {
                 code = false;
-                prev = 0; // a code before the name bounds it
                 continue;
             }
             if (c == SECTION) {
@@ -244,7 +244,11 @@ public final class ChatText {
                         break;
                     }
                 }
-                if (k == m && (j >= n || !nameChar(text.charAt(j)))) {
+                int after = j;
+                while (k == m && after + 1 < n && text.charAt(after) == SECTION) {
+                    after += 2; // codes right after the name: the boundary is the next visible character
+                }
+                if (k == m && (after >= n || text.charAt(after) == SECTION || !nameChar(text.charAt(after)))) {
                     if (count + 2 > out.length) {
                         out = java.util.Arrays.copyOf(out, Math.max(8, out.length * 2));
                     }
