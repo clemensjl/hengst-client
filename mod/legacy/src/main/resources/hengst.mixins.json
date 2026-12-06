@@ -8,20 +8,27 @@
     "BlockSwingMixin",
     "BossBarMixin",
     "CameraMixin",
+    "ChunkBordersMixin",
     "CrosshairMixin",
     "FireOverlayMixin",
     "HitboxMixin",
     "HurtTintMixin",
     "InGameHudMixin",
+    "ItemEntityRendererMixin",
     "KeyBindingAccessor",
     "KeyBindingMixin",
+    "LightmapMixin",
     "MinecraftClientMixin",
+    "OutlineMixin",
+    "ParticleManagerMixin",
     "PlayerListHudMixin",
     "PumpkinMixin",
     "ResourceReloadMixin",
     "ScoreboardMixin",
     "ScreenMixin",
-    "StatusBarsMixin"
+    "StatusBarsMixin",
+    "TntRendererMixin",
+    "WorldMixin"
   ],
   "injectors": {
     "defaultRequire": 1

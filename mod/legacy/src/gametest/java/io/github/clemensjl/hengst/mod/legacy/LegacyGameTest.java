@@ -507,6 +507,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         vanillaTweaks(core);
         combatFeatures(core);
         cameraFeatures(core);
+        worldFeatures(core);
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
@@ -2574,6 +2575,169 @@ public final class LegacyGameTest implements ClientModInitializer {
         pitch(0f);
         command("/kill @e[type=!Player]");
         pass("reach: the distance of the last hit from the eyes");
+    }
+
+    // ---- M5: world look (prepared, not yet run in the game) ----
+
+    /**
+     * M5-legacy, single player: each world feature switched on, checked on the game's own state where it has one
+     * (rain gradient, particle count, border state) and on pixels otherwise, then switched off again.
+     */
+    private static void worldFeatures(final HengstCore core) throws Exception {
+        command("/time set 18000");
+        command("/weather clear");
+        command("/effect @p clear");
+        command("/kill @e[type=!Player]");
+        face(0f);
+        pitch(0f);
+        waitTicks(5);
+
+        // 25 fullbright: the night scene gets brighter.
+        double dark = brightness(shot("hengst-m5-night"));
+        setEnabled(core, "fullbright", true);
+        waitTicks(5);
+        double bright = brightness(shot("hengst-m5-fullbright"));
+        check(bright > dark + 10, "fullbright: brightness " + dark + " -> " + bright);
+        setEnabled(core, "fullbright", false);
+        pass("fullbright: the lightmap as with night vision");
+
+        // 33 time: noon on the client while the server stays at night; the sky is brighter.
+        pitch(-60f);
+        waitTicks(3);
+        double nightSky = brightness(shot("hengst-m5-sky-night"));
+        setEnabled(core, "time", true);
+        waitTicks(5);
+        double noonSky = brightness(shot("hengst-m5-sky-noon"));
+        check(noonSky > nightSky + 30, "time: sky brightness " + nightSky + " -> " + noonSky);
+        long serverTime = onClient(() -> MinecraftClient.getInstance().getServer().worlds[0].getTimeOfDay() % 24_000L);
+        check(serverTime > 13_000L && serverTime < 23_000L, "the server keeps its night: " + serverTime);
+        setEnabled(core, "time", false);
+        pitch(0f);
+        command("/time set 6000");
+        pass("time: noon on the client only");
+
+        // 34 weather: thunder on the client, the server's weather stays clear.
+        setEnabled(core, "weather", true);
+        setOption(core, "weather", "weather", "thunder");
+        waitTicks(3);
+        check(onClient(() -> MinecraftClient.getInstance().world.getRainGradient(1f)) == 1f, "client rain 1");
+        check(onClient(() -> MinecraftClient.getInstance().world.getThunderGradient(1f)) == 1f, "client thunder 1");
+        check(!onClient(() -> MinecraftClient.getInstance().getServer().worlds[0].isRaining()),
+                "the server's weather stays clear");
+        setOption(core, "weather", "weather", "clear");
+        setEnabled(core, "weather", false);
+        check(onClient(() -> MinecraftClient.getInstance().world.getRainGradient(1f)) == 0f, "no rain after");
+        pass("weather: thunder on the client only");
+
+        // 32 particles: amount 0 adds none, off they come.
+        setEnabled(core, "particles", true);
+        setOption(core, "particles", "amount", 0);
+        waitTicks(40);
+        int before = particleCount();
+        command("/particle flame ~ ~1 ~2 0.5 0.5 0.5 0 200 force");
+        waitTicks(3);
+        int none = particleCount();
+        check(none <= before, "amount 0: particles " + before + " -> " + none);
+        setEnabled(core, "particles", false);
+        command("/particle flame ~ ~1 ~2 0.5 0.5 0.5 0 200 force");
+        waitTicks(3);
+        int some = particleCount();
+        check(some > none + 50, "off: particles " + some);
+        pass("particles: damped to none, back when off");
+
+        // 29 block outline: red at full opacity around the block in front.
+        command("/setblock ~ ~ ~2 minecraft:stone");
+        pitch(20f);
+        waitTicks(3);
+        setEnabled(core, "block_outline", true);
+        setOption(core, "block_outline", "colour", "red");
+        setOption(core, "block_outline", "opacity", 100);
+        waitTicks(3);
+        int red = countColour(shot("hengst-m5-outline-red"), 0xFF0000);
+        check(red > 20, "red outline pixels: " + red);
+        setOption(core, "block_outline", "colour", "game");
+        setOption(core, "block_outline", "opacity", 40);
+        setEnabled(core, "block_outline", false);
+        command("/setblock ~ ~ ~2 minecraft:air");
+        pitch(0f);
+        pass("block outline: own colour and opacity");
+
+        // 37 TNT countdown: a primed TNT (the fuse is a byte here: at most 127 ticks) shows a green label.
+        setEnabled(core, "tnt_countdown", true);
+        command("/summon PrimedTnt ~ ~ ~4 {Fuse:120}");
+        waitTicks(5);
+        int green = countColour(shot("hengst-m5-tnt"), 0x55FF55);
+        check(green > 10, "green countdown pixels: " + green);
+        setEnabled(core, "tnt_countdown", false);
+        waitTicks(2);
+        int gone = countColour(shot("hengst-m5-tnt-off"), 0x55FF55);
+        check(gone < 3, "no countdown when off: " + gone);
+        command("/kill @e[type=PrimedTnt]");
+        pass("TNT countdown: label from the synced fuse, behind blocks hidden");
+
+        // 31 item physics: a dropped stick looks different lying than bobbing.
+        command("/summon Item ~ ~ ~2 {Item:{id:minecraft:stick,Count:1},PickupDelay:32767}");
+        pitch(30f);
+        waitTicks(10);
+        BufferedImage bobbing = shot("hengst-m5-item-vanilla");
+        setEnabled(core, "item_physics", true);
+        waitTicks(10);
+        BufferedImage lying = shot("hengst-m5-item-physics");
+        int changed = differingPixels(lying, bobbing);
+        check(changed > 30, "a lying item changes the picture: " + changed + " pixels");
+        setEnabled(core, "item_physics", false);
+        command("/kill @e[type=Item]");
+        pitch(0f);
+        pass("item physics: the item rests (look at the screenshots)");
+
+        // 49 chunk borders: own lines (1.8.9 has no F3+G); one press shows them, a second hides them.
+        final int key = featureKey(core, "chunk_borders.toggle");
+        setEnabled(core, "chunk_borders", true);
+        check(!onClient(() -> LegacyWorld.bordersShown(core, false)), "hidden before the press");
+        featureKeyDown(core, key, true);
+        featureKeyDown(core, key, false);
+        waitTicks(2);
+        check(onClient(() -> LegacyWorld.bordersShown(core, false)), "the press shows the borders");
+        shot("hengst-m5-chunk-borders");
+        featureKeyDown(core, key, true);
+        featureKeyDown(core, key, false);
+        waitTicks(2);
+        check(!onClient(() -> LegacyWorld.bordersShown(core, false)), "the second press hides them");
+        setEnabled(core, "chunk_borders", false);
+        pass("chunk borders: own lines on the own key (look at the screenshot)");
+    }
+
+    private static int particleCount() throws Exception {
+        return onClient(() -> Integer.parseInt(MinecraftClient.getInstance().particleManager.getDebugString().trim()));
+    }
+
+    /** Pixels whose colour differs by more than 24 in some channel. */
+    private static int differingPixels(BufferedImage a, BufferedImage b) {
+        int n = 0;
+        for (int y = 0; y < Math.min(a.getHeight(), b.getHeight()); y++) {
+            for (int x = 0; x < Math.min(a.getWidth(), b.getWidth()); x++) {
+                int c = a.getRGB(x, y);
+                int d = b.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > 24) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** Mean of the three channels over the whole image, 0 to 255. */
+    private static double brightness(BufferedImage img) {
+        long sum = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int rgb = img.getRGB(x, y);
+                sum += ((rgb >> 16) & 0xFF) + ((rgb >> 8) & 0xFF) + (rgb & 0xFF);
+            }
+        }
+        return sum / (3.0 * img.getWidth() * img.getHeight());
     }
 
     private static int featureKey(HengstCore core, String id) {

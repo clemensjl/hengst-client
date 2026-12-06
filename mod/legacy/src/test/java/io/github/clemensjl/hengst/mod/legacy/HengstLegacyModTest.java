@@ -356,12 +356,133 @@ class HengstLegacyModTest {
         assertTrue(allocated < 2048, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
     }
 
+    private static final String[] WORLD = {"fullbright", "block_outline", "item_physics", "particles", "time",
+            "weather", "tnt_countdown", "chunk_borders"};
+
+    private static void press(HengstCore core, String id) {
+        int key = keyIndex(core, id);
+        core.onFeatureKey(key, true);
+        core.onFeatureKey(key, false);
+    }
+
+    @Test
+    void world_hooks_answer_the_game_unless_their_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                assertFalse(LegacyWorld.nightVisionOn(c, false));
+                assertTrue(LegacyWorld.nightVisionOn(c, true));
+                assertEquals(0.2f, LegacyWorld.nightVision(c, 0.2f));
+                assertEquals(0x66000000, LegacyWorld.outlineColor(c, 0x66000000));
+                assertEquals(0.5f, LegacyWorld.bobSin(c, 0.5f));
+                assertEquals(90f, LegacyWorld.itemSpin(c, 90f, 1f));
+                assertFalse(LegacyWorld.itemFlat(c, false));
+                assertEquals(3.3f, LegacyWorld.itemLift(c, 3.3f, false, 3f));
+                assertTrue(LegacyWorld.keepParticle(c, false));
+                assertEquals(1234L, LegacyWorld.dayTime(c, 1234L));
+                assertEquals(0.4f, LegacyWorld.rain(c, 0.4f));
+                assertEquals(0.1f, LegacyWorld.thunder(c, 0.1f));
+                assertNull(LegacyWorld.tntLabel(c, 80));
+                LegacyWorld.chunkBorders(c, false);
+                assertFalse(LegacyWorld.bordersShown(c, false));
+            }
+            for (String id : WORLD) setEnabled(core, id, true);
+            core.activeProfile().module("particles").setOption("amount", 0);
+            core.activeProfile().module("weather").setOption("weather", "rain");
+            core.activeProfile().module("fullbright").setOption("strength", 50);
+            core.applyConfigForTest();
+            HengstLegacyMod.ENABLED = false;
+            assertFalse(LegacyWorld.nightVisionOn(core, false), "mod off: the game's values");
+            assertTrue(LegacyWorld.keepParticle(core, false));
+            HengstLegacyMod.ENABLED = true;
+            assertTrue(LegacyWorld.nightVisionOn(core, false), "fullbright makes the lightmap use night vision");
+            assertEquals(0.5f, LegacyWorld.nightVision(core, 0f), 1e-6f);
+            assertEquals(0.8f, LegacyWorld.nightVision(core, 0.8f), "a stronger potion stays");
+            assertEquals(0x66FF0000, LegacyWorld.outlineColor(core, 0x66FF0000));
+            assertEquals(-1f, LegacyWorld.bobSin(core, 0.5f));
+            assertEquals((float) Math.toDegrees(1.0), LegacyWorld.itemSpin(core, 90f, 1f), 1e-4f,
+                    "the hover height (radians) as a fixed angle in degrees");
+            assertTrue(LegacyWorld.itemFlat(core, false));
+            assertFalse(LegacyWorld.itemFlat(core, true));
+            assertEquals(3f + LegacyWorld.FLAT_LIFT, LegacyWorld.itemLift(core, 3.3f, false, 3f), 1e-6f);
+            assertEquals(3.3f, LegacyWorld.itemLift(core, 3.3f, true, 3f), "a block keeps the game's lift");
+            assertFalse(LegacyWorld.keepParticle(core, false));
+            assertTrue(LegacyWorld.keepParticle(core, true), "the pickup animation is not an effect");
+            assertEquals(6_000L, LegacyWorld.dayTime(core, 1234L));
+            assertEquals(1f, LegacyWorld.rain(core, 0f));
+            assertEquals(0f, LegacyWorld.thunder(core, 0.7f));
+            assertEquals("§a4.0", LegacyWorld.tntLabel(core, 80));
+            assertEquals("§e1.5", LegacyWorld.tntLabel(core, 30));
+            assertEquals("§c0.5", LegacyWorld.tntLabel(core, 10));
+            assertEquals("§a60.0+", LegacyWorld.tntLabel(core, 99_999));
+            assertSame(LegacyWorld.tntLabel(core, 80), LegacyWorld.tntLabel(core, 80), "one string per value");
+
+            assertFalse(LegacyWorld.bordersShown(core, false), "hidden until the key is pressed");
+            press(core, "chunk_borders.toggle");
+            LegacyWorld.chunkBorders(core, false);
+            assertTrue(LegacyWorld.bordersShown(core, false));
+            assertFalse(LegacyWorld.bordersShown(core, true), "never drawn while debug info is reduced");
+            LegacyWorld.chunkBorders(core, false);
+            assertTrue(LegacyWorld.bordersShown(core, false), "once per press");
+            press(core, "chunk_borders.toggle");
+            LegacyWorld.chunkBorders(core, true);
+            assertTrue(LegacyWorld.bordersShown(core, false), "a press while reduced is refused");
+            press(core, "chunk_borders.toggle");
+            LegacyWorld.chunkBorders(core, false);
+            assertFalse(LegacyWorld.bordersShown(core, false), "the next press hides them");
+            press(core, "chunk_borders.toggle");
+            LegacyWorld.chunkBorders(core, false);
+            setEnabled(core, "chunk_borders", false);
+            assertFalse(LegacyWorld.bordersShown(core, false), "switched off: not drawn");
+        } finally {
+            for (String id : WORLD) setEnabled(core, id, false);
+            LegacyWorld.chunkBorders(core, false);
+        }
+    }
+
+    @Test
+    void world_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            for (String id : WORLD) setEnabled(core, id, true);
+            for (int i = 0; i < 20_000; i++) worldQueries(core, i);
+            com.sun.management.ThreadMXBean mx =
+                    (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
+            for (int i = 0; i < 20_000; i++) worldQueries(core, i);
+            long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            for (String id : WORLD) setEnabled(core, id, false);
+            LegacyWorld.chunkBorders(core, false);
+        }
+    }
+
+    private static void worldQueries(HengstCore core, int i) {
+        float f = LegacyWorld.nightVision(core, 0f) + LegacyWorld.outlineColor(core, 0x66000000)
+                + LegacyWorld.bobSin(core, 0.5f) + LegacyWorld.itemSpin(core, 1f, 2f)
+                + LegacyWorld.itemLift(core, 0.3f, i % 2 == 0, 0f)
+                + LegacyWorld.dayTime(core, i) + LegacyWorld.rain(core, 0f) + LegacyWorld.thunder(core, 0f);
+        f += LegacyWorld.nightVisionOn(core, false) ? 1 : 0;
+        f += LegacyWorld.keepParticle(core, false) ? 1 : 0;
+        f += LegacyWorld.itemFlat(core, false) ? 1 : 0;
+        f += LegacyWorld.tntLabel(core, i % 81).length();
+        LegacyWorld.chunkBorders(core, false);
+        f += LegacyWorld.bordersShown(core, false) ? 1 : 0;
+        sink += (int) f;
+    }
+
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("AttackMixin", "BlockSwingMixin", "BossBarMixin", "CameraMixin", "CrosshairMixin",
-                "FireOverlayMixin", "HitboxMixin", "HurtTintMixin", "InGameHudMixin", "KeyBindingAccessor",
-                "KeyBindingMixin", "MinecraftClientMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin",
-                "ScoreboardMixin", "ScreenMixin", "StatusBarsMixin"), MixinConfig.clientMixins());
+        assertEquals(Arrays.asList("AttackMixin", "BlockSwingMixin", "BossBarMixin", "CameraMixin",
+                "ChunkBordersMixin", "CrosshairMixin",
+                "FireOverlayMixin", "HitboxMixin", "HurtTintMixin", "InGameHudMixin", "ItemEntityRendererMixin",
+                "KeyBindingAccessor", "KeyBindingMixin", "LightmapMixin", "MinecraftClientMixin", "OutlineMixin",
+                "ParticleManagerMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin",
+                "ScoreboardMixin", "ScreenMixin", "StatusBarsMixin", "TntRendererMixin", "WorldMixin"),
+                MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.legacy.mixin");
     }
 
