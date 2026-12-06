@@ -1,4 +1,4 @@
-import { CheckIcon, EllipsisIcon, FolderOpenIcon, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, EllipsisIcon, FolderOpenIcon, Trash2Icon } from "lucide-react";
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/Badge";
@@ -33,6 +33,8 @@ interface Props {
   running: boolean;
   onSelect: (id: string) => void;
   onOpenFolder: (id: string) => void;
+  /** Opens the backups of a readable instance; `from` is where focus returns. */
+  onBackups: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Asks to delete; `from` is where focus returns when the dialog is left without deleting. */
   onDelete: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Hands the row button and the action button to the view, which moves focus between rows. */
@@ -46,6 +48,7 @@ export function InstanceRow({
   running,
   onSelect,
   onOpenFolder,
+  onBackups,
   onDelete,
   register,
 }: Props) {
@@ -191,6 +194,13 @@ export function InstanceRow({
             <FolderOpenIcon aria-hidden="true" />
             {t("instances.openFolder")}
           </DropdownMenuItem>
+          {/* Actions on a readable instance's own data, one item each, before the separator. */}
+          {readable && (
+            <DropdownMenuItem onClick={() => onBackups(instance, actionRef.current)}>
+              <ArchiveIcon aria-hidden="true" />
+              {t("instances.backups")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           {/* A disabled item stays reachable with the arrow keys (Base UI), so its reason, a
               second line inside it, is read as its description. */}

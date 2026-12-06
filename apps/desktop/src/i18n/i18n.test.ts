@@ -26,6 +26,7 @@ const PREFIXES = [
   "tray.",
   "content.",
   "packs.",
+  "backups.",
   "profile.",
   "companion.",
   "bench.",

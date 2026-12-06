@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useApp, type InstanceFocus } from "@/stores/app";
 import { useCreateDialogHost } from "./CreateDialogHost";
+import { BackupsDialog } from "@/features/backups/BackupsDialog";
 import { DeleteInstanceDialog } from "./DeleteInstanceDialog";
 import { InstanceRow, NARROW_GRID, ROW_GRID } from "./InstanceRow";
 import { effectiveSelection } from "./selection";
@@ -172,6 +173,10 @@ export function InstancesView() {
   const setInstanceFocus = useApp((s) => s.setInstanceFocus);
   const narrow = useNarrow();
   const [deleting, setDeleting] = useState<DeleteRequest | null>(null);
+  const [backups, setBackups] = useState<{
+    instance: InstanceDto;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   // An action on a row that failed (open folder, select); it shows above the list.
   const [actionError, setActionError] = useState<{ error: ErrorDto; folder: boolean } | null>(null);
   const parts = useRef(new Map<string, { row?: HTMLElement; action?: HTMLElement }>());
@@ -277,6 +282,7 @@ export function InstancesView() {
                   running={i.id === active}
                   onSelect={(id) => void select(id)}
                   onOpenFolder={(id) => void openFolder(id)}
+                  onBackups={(instance, returnTo) => setBackups({ instance, returnTo })}
                   onDelete={requestDelete}
                   register={register}
                 />
@@ -294,6 +300,14 @@ export function InstancesView() {
           returnTo={deleting.returnTo}
           after={deleting.after}
           onClosed={() => setDeleting(null)}
+        />
+      )}
+      {backups && (
+        <BackupsDialog
+          key={backups.instance.id}
+          instance={backups.instance}
+          returnTo={backups.returnTo}
+          onClosed={() => setBackups(null)}
         />
       )}
     </>
