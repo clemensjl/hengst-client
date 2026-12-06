@@ -74,6 +74,7 @@ import net.minecraft.client.resource.language.I18n;
 import net.minecraft.client.resource.language.LanguageDefinition;
 import net.minecraft.client.resource.language.LanguageManager;
 import net.minecraft.client.util.ScreenshotUtils;
+import net.minecraft.entity.passive.PigEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.LiteralText;
 import net.minecraft.world.level.LevelGeneratorType;
@@ -504,6 +505,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         infoModules(core);
         itemModules(core);
         vanillaTweaks(core);
+        combatFeatures(core);
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
@@ -2309,6 +2311,194 @@ public final class LegacyGameTest implements ClientModInitializer {
         settle();
         pass("overlays: fire lower with fire_offset and gone with fire_hidden, pumpkin blur only with pumpkin_hidden"
                 + " off (no shield on 1.8.9)");
+    }
+
+    // ---- M3: combo, item counter, hit colour, old animations, toggle sprint (no cooldowns on 1.8.9) ----
+
+    /**
+     * M3 on 1.8.9: each feature switched on, checked through the mod's objects and, where it draws, on the pixels, and
+     * switched off again. Attacks go through the game's own {@code ClientPlayerInteractionManager.attackEntity}.
+     */
+    private static void combatFeatures(final HengstCore core) throws Exception {
+        final int mode = onClient(() -> MinecraftClient.getInstance().interactionManager.getCurrentGameMode().getId());
+        command("/time set 6000");
+        command("/weather clear");
+        command("/kill @e[type=!Player]");
+        face(0f);
+        waitTicks(20);
+        clearChat();
+
+        // 22 cooldowns does not exist here: switched on in the profile, the feature state stays off.
+        onClient(() -> {
+            core.activeProfile().module("cooldowns").setEnabled(true);
+            core.applyConfigForTest();
+            return null;
+        });
+        check(!onClient(() -> FeatureState.on(22)), "cooldowns never runs on 1.8.9");
+        onClient(() -> {
+            core.activeProfile().module("cooldowns").setEnabled(false);
+            core.applyConfigForTest();
+            return null;
+        });
+        pass("cooldowns stays off on 1.8.9");
+
+        // 12 combo: two hits on one pig count 2, three seconds later the combo is gone, own damage ends it.
+        command("/summon Pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(() -> clientBool(() -> pig() != null), 5_000, "the test pig on the client");
+        setEnabled(core, "combo", true);
+        attackPig();
+        attackPig();
+        waitText(core, "combo", equal("Combo: 2"), 1_000, "two hits count 2");
+        shot("hengst-m3-combo-2");
+        waitText(core, "combo", equal(""), 4_000, "the combo ends three seconds after the last hit");
+        command("/gamemode 0");
+        attackPig();
+        waitText(core, "combo", equal("Combo: 1"), 1_000, "a new hit starts at 1");
+        command("/effect @p 7 1 0 true");                            // instant damage: own damage
+        waitText(core, "combo", equal(""), 2_000, "own damage ends the combo");
+        command("/effect @p 6 1 5 true");
+        command("/gamemode " + mode);
+        setEnabled(core, "combo", false);
+        pass("combo: hits counted, ends after 3 s and on own damage");
+
+        // 14 item counter: arrows in two slots, drinkable and splash potions, no totems on this version.
+        command("/clear @p");
+        command("/give @p minecraft:arrow 64");
+        command("/give @p minecraft:arrow 15");
+        command("/give @p minecraft:potion 1 8193");
+        command("/give @p minecraft:potion 2 16385");
+        setEnabled(core, "item_counter", true);
+        waitText(core, "item_counter", equal("Arrows: 79  Potions: 3"), 2_000,
+                "the inventory counted (arrows, every potion, no totem line)");
+        shot("hengst-m3-item-counter");
+        command("/clear @p minecraft:arrow");
+        waitText(core, "item_counter", equal("Potions: 3"), 2_000, "no arrows: left out");
+        setEnabled(core, "item_counter", false);
+        command("/clear @p");
+        pass("item counter: arrows and potions of the whole inventory, kinds with 0 left out");
+
+        // 27 hit colour: the hurt tint follows the option; a hurt pig shows blue instead of red.
+        setEnabled(core, "hit_color", true);
+        setOption(core, "hit_color", "colour", "blue");
+        setOption(core, "hit_color", "opacity", 60);
+        check(onClient(() -> LegacyCombat.hurtTint(core, 0, 1f) == 0f && LegacyCombat.hurtTint(core, 2, 0f) == 1f
+                && Math.abs(LegacyCombat.hurtTint(core, 3, 0.3f) - 0.6f) < 1e-6f), "the tint answers blue at 60 %");
+        command("/kill @e[type=!Player]");
+        command("/summon Pig ~ ~ ~3 {NoAI:1b,Silent:1b,Health:100f,Attributes:[{Name:generic.maxHealth,Base:100}]}");
+        waitUntil(() -> clientBool(() -> pig() != null), 5_000, "the second test pig on the client");
+        clearChat();
+        attackPig();
+        waitUntil(() -> clientBool(() -> pig() != null && pig().hurtTime > 0), 1_000, "the pig is hurt");
+        BufferedImage hurt = shot("hengst-m3-hit-colour-blue");
+        int[] centre = {hurt.getWidth() / 3, hurt.getHeight() / 3, hurt.getWidth() * 2 / 3, hurt.getHeight() * 2 / 3};
+        check(bluePixelsPx(hurt, centre) > redPixelsPx(hurt, centre), "the hurt pig is tinted blue, not red");
+        setEnabled(core, "hit_color", false);
+        check(onClient(() -> LegacyCombat.hurtTint(core, 0, 1f) == 1f), "off: the game's tint");
+        command("/kill @e[type=!Player]");
+        pass("hit colour: the hurt tint follows colour and opacity, the game's again when off");
+
+        // 30 old animations: the blocking pose gets the player's swing (block_hit); the pixels go to the review.
+        command("/give @p minecraft:diamond_sword");
+        setEnabled(core, "old_animations", true);
+        check(onClient(() -> LegacyCombat.blockSwing(core, 0f, 0.5f) == 0.5f), "block_hit passes the swing on");
+        setOption(core, "old_animations", "block_hit", false);
+        check(onClient(() -> LegacyCombat.blockSwing(core, 0f, 0.5f) == 0f), "block_hit off: the game's 0");
+        setOption(core, "old_animations", "block_hit", true);
+        onClient(() -> {
+            MinecraftClient.getInstance().player.swingHand();
+            return null;
+        });
+        mouse(1, true, 0, 0, 0);                                     // right button down: the sword blocks
+        waitTicks(2);
+        shot("hengst-m3-block-hit");
+        mouse(1, false, 0, 0, 0);
+        setEnabled(core, "old_animations", false);
+        command("/clear @p");
+        pass("old animations: block_hit passes the swing to the blocking pose (shot for the review)");
+
+        // 41 toggle sprint and sneak through the mod's own keys on K and J.
+        final KeyBinding sprintKey = onClient(() -> binding("key.hengst.toggle_sprint.sprint"));
+        final KeyBinding sneakKey = onClient(() -> binding("key.hengst.toggle_sprint.sneak"));
+        setEnabled(core, "toggle_sprint", true);
+        try {
+            onClient(() -> {
+                sprintKey.setCode(Keyboard.KEY_J);
+                sneakKey.setCode(Keyboard.KEY_K);
+                KeyBinding.updateKeysByCode();
+                return null;
+            });
+            key(Keyboard.KEY_J, 'j');
+            waitTicks(2);
+            check(onClient(() -> MinecraftClient.getInstance().options.sprintKey.isPressed()),
+                    "toggled sprint holds the sprint key");
+            waitText(core, "toggle_sprint", equal("Sprinting"), 1_000, "the line shows the toggled sprint");
+            key(Keyboard.KEY_J, 'j');
+            waitTicks(2);
+            check(!onClient(() -> MinecraftClient.getInstance().options.sprintKey.isPressed()),
+                    "a second press releases the sprint key");
+            key(Keyboard.KEY_K, 'k');
+            waitTicks(3);
+            check(onClient(() -> MinecraftClient.getInstance().player.isSneaking()), "toggled sneak: the player sneaks");
+            key(Keyboard.KEY_T, 't');
+            waitUntil(() -> MinecraftClient.getInstance().currentScreen instanceof ChatScreen, 3_000, "T opens the chat");
+            waitTicks(2);
+            check(!onClient(() -> MinecraftClient.getInstance().options.sneakKey.isPressed()),
+                    "with chat open the sneak key is let go");
+            key(Keyboard.KEY_ESCAPE, '\0');
+            waitUntil(() -> MinecraftClient.getInstance().currentScreen == null, 3_000, "the chat closed");
+            waitTicks(2);
+            check(onClient(() -> MinecraftClient.getInstance().options.sneakKey.isPressed()),
+                    "chat closed: sneak held again");
+            setEnabled(core, "toggle_sprint", false);
+            waitTicks(2);
+            check(!onClient(() -> MinecraftClient.getInstance().options.sneakKey.isPressed()),
+                    "switched off: the sneak key is let go");
+        } finally {
+            onClient(() -> {
+                sprintKey.setCode(sprintKey.getDefaultCode());
+                sneakKey.setCode(sneakKey.getDefaultCode());
+                KeyBinding.updateKeysByCode();
+                return null;
+            });
+            setEnabled(core, "toggle_sprint", false);
+        }
+        pass("toggle sprint and sneak: the keys hold the game's keys, a screen and the switch-off let go");
+    }
+
+    /** Client thread only: the nearest loaded pig, or null. */
+    private static PigEntity pig() {
+        for (Object e : MinecraftClient.getInstance().world.loadedEntities) {
+            if (e instanceof PigEntity) {
+                return (PigEntity) e;
+            }
+        }
+        return null;
+    }
+
+    /** One attack on the test pig through the game's own attack method. */
+    private static void attackPig() throws Exception {
+        onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            mc.interactionManager.attackEntity(mc.player, pig());
+            return null;
+        });
+        waitTicks(2);
+    }
+
+    private static int bluePixelsPx(BufferedImage img, int[] p) {
+        int n = 0;
+        for (int y = Math.max(0, p[1]); y < Math.min(img.getHeight(), p[3]); y++) {
+            for (int x = Math.max(0, p[0]); x < Math.min(img.getWidth(), p[2]); x++) {
+                int c = img.getRGB(x, y);
+                int r = (c >> 16) & 0xFF;
+                int g = (c >> 8) & 0xFF;
+                int b = c & 0xFF;
+                if (b > 120 && b > r + 40 && b > g + 40) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** Lets the feedback of the last commands arrive, then empties the chat, so it stays out of the screenshots. */

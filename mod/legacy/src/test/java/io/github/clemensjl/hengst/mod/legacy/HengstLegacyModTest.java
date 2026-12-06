@@ -23,6 +23,7 @@ import io.github.clemensjl.hengst.mod.common.platform.TimeSource;
 import io.github.clemensjl.hengst.mod.common.platform.UiKey;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
 import io.github.clemensjl.hengst.mod.common.HengstCore;
+import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.ui.Widget;
 import java.lang.management.ManagementFactory;
@@ -357,9 +358,10 @@ class HengstLegacyModTest {
 
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("BossBarMixin", "CrosshairMixin", "FireOverlayMixin", "InGameHudMixin",
-                "KeyBindingMixin", "MinecraftClientMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin",
-                "ScoreboardMixin", "ScreenMixin", "StatusBarsMixin"), MixinConfig.clientMixins());
+        assertEquals(Arrays.asList("AttackMixin", "BlockSwingMixin", "BossBarMixin", "CrosshairMixin",
+                "FireOverlayMixin", "HurtTintMixin", "InGameHudMixin", "KeyBindingAccessor", "KeyBindingMixin",
+                "MinecraftClientMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin", "ScoreboardMixin",
+                "ScreenMixin", "StatusBarsMixin"), MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.legacy.mixin");
     }
 
@@ -423,8 +425,10 @@ class HengstLegacyModTest {
         HengstLegacyMod.ENABLED = true;
         try {
             for (int round = 0; round < 2; round++) {                // off, then on
-                for (int i = 0; i < 2000; i++) {
-                    tweakQueries(core);                                // warm up
+                // Warm up long enough for the JIT to settle after the switch-on: with 2000 calls round 1 saw a one-off
+                // 2.3 to 3.1 KB depending on which tests ran before (no allocation per call: that would be over 30 KB).
+                for (int i = 0; i < 20000; i++) {
+                    tweakQueries(core);
                 }
                 com.sun.management.ThreadMXBean mx =
                         (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
@@ -445,6 +449,181 @@ class HengstLegacyModTest {
                 core.activeProfile().module(id).setEnabled(false);
             }
             core.applyConfigForTest();
+        }
+    }
+
+    // ----- M3: LegacyCombat -----
+
+    private static void setEnabled(HengstCore core, String id, boolean on) {
+        core.activeProfile().module(id).setEnabled(on);
+        core.applyConfigForTest();
+    }
+
+    @Test
+    void attacks_count_while_the_combo_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        TextHudModule combo = (TextHudModule) core.registry().byId("combo");
+        HengstLegacyMod.ENABLED = true;
+        try {
+            LegacyCombat.attack(core, 7);
+            core.onClientTick();
+            assertEquals("", combo.text(), "combo off: nothing counted");
+            setEnabled(core, "combo", true);
+            LegacyCombat.attack(core, 7);
+            LegacyCombat.attack(core, 7);
+            LegacyCombat.attack(null, 7);
+            core.onClientTick();
+            assertEquals("Combo: 2", combo.text());
+            HengstLegacyMod.ENABLED = false;
+            LegacyCombat.attack(core, 7);
+            HengstLegacyMod.ENABLED = true;
+            core.onClientTick();
+            assertEquals("Combo: 2", combo.text(), "the mod switched off counts nothing");
+        } finally {
+            setEnabled(core, "combo", false);
+        }
+    }
+
+    @Test
+    void toggled_keys_are_held_and_released_once(@TempDir Path dir) {
+        UiScreen[] opened = new UiScreen[1];
+        HengstCore core = HengstCore.start(workingPlatform(dir, opened), TimeSource.SYSTEM);
+        FakeKey sprint = new FakeKey("key.test.legacy.sprint", 240);
+        FakeKey sneak = new FakeKey("key.test.legacy.sneak", 241);
+        final List<String> writes = new ArrayList<>();
+        LegacyCombat.DownWriter writer = (b, down) -> writes.add(b.getTranslationKey() + "=" + down);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            assertTrue(writes.isEmpty(), "feature off: the keys are not touched");
+            setEnabled(core, "toggle_sprint", true);
+            int index = keyIndex(core, "toggle_sprint.sneak");
+            core.onFeatureKey(index, true);
+            core.onFeatureKey(index, false);
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            assertEquals(Arrays.asList("key.test.legacy.sneak=true", "key.test.legacy.sneak=true"), writes,
+                    "held every tick");
+            writes.clear();
+            opened[0] = OTHER_SCREEN;
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            assertEquals(Arrays.asList("key.test.legacy.sneak=false"), writes, "a screen releases it once");
+            writes.clear();
+            opened[0] = null;
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            setEnabled(core, "toggle_sprint", false);
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            LegacyCombat.keys(core, sprint, sneak, writer);
+            assertEquals(Arrays.asList("key.test.legacy.sneak=true", "key.test.legacy.sneak=false"), writes,
+                    "switched off: released once, then left alone");
+        } finally {
+            setEnabled(core, "toggle_sprint", false);
+        }
+    }
+
+    private static int keyIndex(HengstCore core, String id) {
+        for (int i = 0; i < core.keySpecs().size(); i++) {
+            if (core.keySpecs().get(i).id().equals(id)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no key " + id);
+    }
+
+    @Test
+    void hurt_tint_and_block_swing_answer_with_the_game_unless_active(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        float[] game = {1f, 0f, 0f, 0.3f};
+        for (boolean enabled : new boolean[] {true, false}) {
+            HengstLegacyMod.ENABLED = enabled;
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                for (int i = 0; i < 4; i++) {
+                    assertEquals(game[i], LegacyCombat.hurtTint(c, i, game[i]));
+                }
+                assertEquals(0f, LegacyCombat.blockSwing(c, 0f, 0.5f));
+            }
+        }
+        HengstLegacyMod.ENABLED = true;
+        try {
+            setEnabled(core, "hit_color", true);
+            for (int i = 0; i < 4; i++) {
+                assertEquals(game[i], LegacyCombat.hurtTint(core, i, game[i]), 1e-6f, "defaults: the game's tint");
+            }
+            core.activeProfile().module("hit_color").setOption("colour", "aqua");
+            core.activeProfile().module("hit_color").setOption("opacity", 80);
+            core.applyConfigForTest();
+            assertEquals(0f, LegacyCombat.hurtTint(core, 0, 1f));
+            assertEquals(1f, LegacyCombat.hurtTint(core, 1, 0f));
+            assertEquals(1f, LegacyCombat.hurtTint(core, 2, 0f));
+            assertEquals(0.8f, LegacyCombat.hurtTint(core, 3, 0.3f), 1e-6f);
+
+            setEnabled(core, "old_animations", true);
+            assertEquals(0.5f, LegacyCombat.blockSwing(core, 0f, 0.5f), "block_hit on: the player's swing");
+            core.activeProfile().module("old_animations").setOption("block_hit", false);
+            core.applyConfigForTest();
+            assertEquals(0f, LegacyCombat.blockSwing(core, 0f, 0.5f), "block_hit off: the game's 0");
+        } finally {
+            setEnabled(core, "hit_color", false);
+            setEnabled(core, "old_animations", false);
+        }
+    }
+
+    @Test
+    void the_m3_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        FakeKey sprint = new FakeKey("key.test.legacy.sprint2", 242);
+        FakeKey sneak = new FakeKey("key.test.legacy.sneak2", 243);
+        LegacyCombat.DownWriter writer = (b, down) -> sink += down ? 1 : 0;
+        HengstLegacyMod.ENABLED = true;
+        try {
+            for (String id : new String[] {"combo", "toggle_sprint", "hit_color", "old_animations"}) {
+                core.activeProfile().module(id).setEnabled(true);
+            }
+            core.activeProfile().module("toggle_sprint").setOption("always_sprint", true);
+            core.applyConfigForTest();
+            for (int i = 0; i < 3000; i++) {
+                combatQueries(core, sprint, sneak, writer);
+            }
+            com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
+            for (int i = 0; i < 3000; i++) {
+                combatQueries(core, sprint, sneak, writer);
+            }
+            long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            for (String id : new String[] {"combo", "toggle_sprint", "hit_color", "old_animations"}) {
+                core.activeProfile().module(id).setEnabled(false);
+            }
+            core.applyConfigForTest();
+            LegacyCombat.keys(core, sprint, sneak, writer); // releases the forced key: no state left for other tests
+        }
+    }
+
+    private static void combatQueries(HengstCore core, KeyBinding sprint, KeyBinding sneak,
+            LegacyCombat.DownWriter writer) {
+        LegacyCombat.attack(core, 3);
+        LegacyCombat.keys(core, sprint, sneak, writer);
+        sink += (int) (LegacyCombat.hurtTint(core, 0, 1f) + LegacyCombat.hurtTint(core, 3, 0.3f));
+        sink += (int) LegacyCombat.blockSwing(core, 0f, 0.5f);
+    }
+
+    @Test
+    void inventory_counts_one_item_over_the_slots() {
+        // Items without the game's registry: two distinct item objects stand in for arrows and something else.
+        net.minecraft.item.Item arrow = new net.minecraft.item.Item();
+        net.minecraft.item.Item other = new net.minecraft.item.Item();
+        net.minecraft.item.ItemStack[] slots = new net.minecraft.item.ItemStack[36];
+        slots[0] = new net.minecraft.item.ItemStack(arrow, 64);
+        slots[9] = new net.minecraft.item.ItemStack(other, 12);
+        slots[35] = new net.minecraft.item.ItemStack(arrow, 5);
+        assertEquals(69, LegacyItems.count(slots, arrow));
+        assertEquals(12, LegacyItems.count(slots, other));
+        assertEquals(0, LegacyItems.count(new net.minecraft.item.ItemStack[36], arrow));
+        LegacyItems none = new LegacyItems(() -> null);
+        for (int kind = 0; kind < 3; kind++) {
+            assertEquals(0, none.inventoryCount(kind));
         }
     }
 

@@ -266,6 +266,13 @@ public final class LegacyPlatform implements Platform {
             ClientPlayerEntity p = MinecraftClient.getInstance().player;
             return p != null && p.vehicle instanceof LivingEntity;
         }
+
+        /** {@code LivingEntity.hurtTime} of the local player (a public field); 0 without a player. */
+        @Override
+        public int playerHurtTime() {
+            ClientPlayerEntity p = MinecraftClient.getInstance().player;
+            return p == null ? 0 : p.hurtTime;
+        }
     }
 
     private static final class Input implements InputView {

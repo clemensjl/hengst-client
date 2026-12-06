@@ -74,6 +74,7 @@ public final class HengstLegacyMod implements ClientModInitializer {
         // player list, see the mixin).
         boolean hooked = registerHooks(() -> {
             ClientTickEvents.END_CLIENT_TICK.register(HengstLegacyMod::onEndTick);
+            LegacyCombat.register();
             // Legacy Fabric API injects this at the HEAD of MinecraftClient.stop(), which run() calls on the client
             // thread when the game loop ends (window closed, quit button), before Display.destroy and System.exit.
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstLegacyMod::onStopping);

@@ -9,7 +9,9 @@ import net.minecraft.client.resource.language.I18n;
 import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 
 /**
  * The core's view of the player's equipment and effects on 1.8.9. The handles are the game's own {@link ItemStack}
@@ -47,6 +49,31 @@ final class LegacyItems implements ItemView {
     @Override
     public Object offHand() {
         return null;
+    }
+
+    /**
+     * 14: items of a kind in the main inventory ({@code PlayerInventory.main}, hotbar included; empty slots are null).
+     * Arrows are the one arrow item, potions every potion item (drinkable and splash are one item here); totems do not
+     * exist in this version. Array reads only.
+     */
+    @Override
+    public int inventoryCount(int kind) {
+        PlayerEntity p = player.get();
+        if (p == null || (kind != ARROWS && kind != POTIONS)) {
+            return 0;
+        }
+        return count(p.inventory.main, kind == ARROWS ? Items.ARROW : Items.POTION);
+    }
+
+    /** The summed stack sizes of one item in the slots; null slots skipped. */
+    static int count(ItemStack[] slots, Item item) {
+        int n = 0;
+        for (ItemStack s : slots) {
+            if (s != null && s.getItem() == item) {
+                n += s.count;
+            }
+        }
+        return n;
     }
 
     /** {@code getDamage} is also the metadata of items that cannot be damaged (wool colour): only for damageable ones. */
