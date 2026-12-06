@@ -474,9 +474,9 @@ class HengstModernModTest {
             assertTrue(ModernTweaks.drawCameraOverlay(core,
                     net.minecraft.resources.Identifier.withDefaultNamespace("textures/misc/powder_snow_outline.png")));
             assertEquals(0.1f, ModernTweaks.fireOffset(core), 1e-6f);
-            core.activeProfile().module("overlays").setOption("fire_offset", 0.5);
+            core.activeProfile().module("overlays").setOption("fire_offset", 0.2);
             core.applyConfigForTest();
-            assertEquals(0.2f, ModernTweaks.fireOffset(core), 1e-6f, "a stored 0.5 is limited to the maximum 0.2");
+            assertEquals(0.15f, ModernTweaks.fireOffset(core), 1e-6f, "a stored 0.2 is limited to the maximum 0.15");
             assertTrue(ModernTweaks.drawVanillaCrosshair(core, null,
                     net.minecraft.resources.Identifier.withDefaultNamespace("hud/crosshair_attack_indicator_full")),
                     "only the crosshair sprite is the tweak's");

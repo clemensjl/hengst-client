@@ -23,10 +23,11 @@ import java.util.List;
 public final class OverlaysTweak extends VanillaTweak {
     public static final int NUMBER = 38;
     /**
-     * Measured on 1.21.11 at FOV 70 (fire pixels in the strip above the hotbar): 0.1 keeps about a tenth of the fire,
-     * 0.2 a sliver, from 0.3 on none; the range ends at 0.2 so the fire stays the game's warning of own damage.
+     * Measured at FOV 70 (fire pixels in the strip above the hotbar): on 1.21.11 0.1 keeps about a tenth of the fire,
+     * 0.2 a sliver, from 0.3 on none; on 1.8.9 at 0.2 the fire lies at the hotbar and is gone in some flame frames.
+     * The range ends at 0.15 on every version so the fire stays the game's warning of own damage.
      */
-    public static final OptionSpec FIRE_OFFSET = OptionSpec.floatRange("fire_offset", 0.1f, 0f, 0.2f, 0.05f);
+    public static final OptionSpec FIRE_OFFSET = OptionSpec.floatRange("fire_offset", 0.1f, 0f, 0.15f, 0.05f);
     public static final OptionSpec FIRE_HIDDEN = OptionSpec.toggle("fire_hidden", false);
     public static final OptionSpec PUMPKIN_HIDDEN = OptionSpec.toggle("pumpkin_hidden", true);
     /**

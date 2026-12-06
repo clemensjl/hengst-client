@@ -625,17 +625,17 @@ class HengstLegacyModTest {
         core.activeProfile().module("boss_bar").setEnabled(true);
         core.activeProfile().module("boss_bar").setOption("hidden", true);
         core.activeProfile().module("overlays").setEnabled(true);
-        core.activeProfile().module("overlays").setOption("fire_offset", 0.2);
+        core.activeProfile().module("overlays").setOption("fire_offset", 0.15);
         core.applyConfigForTest();
         try {
             assertEquals(0xA0000000, LegacyTweaks.scoreboardBackground(core, 1342177280), "alpha 0x50 doubled");
             assertEquals("", LegacyTweaks.scoreText(core, "§c42"));
             assertTrue(LegacyTweaks.bossBarHidden(core));
             assertFalse(LegacyTweaks.drawPumpkin(core), "pumpkin_hidden default on");
-            assertEquals(-0.5f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f);
-            core.activeProfile().module("overlays").setOption("fire_offset", 0.5);
+            assertEquals(-0.45f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f);
+            core.activeProfile().module("overlays").setOption("fire_offset", 0.2);
             core.applyConfigForTest();
-            assertEquals(-0.5f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f, "a stored 0.5 is limited to 0.2");
+            assertEquals(-0.45f, LegacyTweaks.fireTranslateY(core, -0.3f), 1e-6f, "a stored 0.2 is limited to 0.15");
         } finally {
             for (String id : new String[] {"scoreboard", "boss_bar", "overlays"}) {
                 core.activeProfile().module(id).setEnabled(false);
