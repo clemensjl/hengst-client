@@ -209,6 +209,21 @@ fn profile_from(raw: RawProfile) -> Result<SkinProfile> {
     })
 }
 
+/// Whether `base` names this computer: `localhost` or a loopback address.
+fn loopback(base: &str) -> bool {
+    let Some(host) = reqwest::Url::parse(base)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+    else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    bare.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// The profile API of the game's services at a base URL (`AuthEndpoints::minecraft`).
 pub struct Skins {
     http: reqwest::Client,
@@ -217,16 +232,20 @@ pub struct Skins {
 
 impl Skins {
     pub fn new(base: impl Into<String>) -> Skins {
+        let base = base.into();
         Skins {
             http: reqwest::Client::builder()
                 .user_agent(USER_AGENT)
+                // The token travels only over TLS; plain http only to this computer (mocked
+                // services in tests). A refused URL fails before any connection or lookup.
+                .https_only(!loopback(&base))
                 // The token must never follow a redirect.
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(15))
                 .read_timeout(Duration::from_secs(30))
                 .build()
                 .expect("static reqwest configuration is valid"),
-            base: base.into(),
+            base,
         }
     }
 

@@ -274,3 +274,25 @@ async fn failures_map_to_clear_errors_without_the_token() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_service_is_reached_only_over_https_except_on_this_computer() {
+    // Plain http to any other host is refused before a request is made.
+    for base in ["http://example.invalid", "http://192.0.2.1:8080"] {
+        let started = std::time::Instant::now();
+        let err = Skins::new(base).profile(&account()).await.unwrap_err();
+        let shown = format!("{err} {err:?}");
+        assert!(!shown.contains(TOKEN), "{shown}");
+        assert!(
+            matches!(&err, Error::Http { source, .. } if source.is_builder()),
+            "{base}: {shown}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+    // Loopback stays allowed (the tests' mock services run there).
+    let server = server_with_profile().await;
+    let port = server.address().port();
+    for base in [server.uri(), format!("http://localhost:{port}")] {
+        Skins::new(base).profile(&account()).await.unwrap();
+    }
+}
