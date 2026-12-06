@@ -74,6 +74,7 @@ import net.minecraft.client.resource.language.I18n;
 import net.minecraft.client.resource.language.LanguageDefinition;
 import net.minecraft.client.resource.language.LanguageManager;
 import net.minecraft.client.util.ScreenshotUtils;
+import net.minecraft.client.util.Window;
 import net.minecraft.entity.passive.PigEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.LiteralText;
@@ -508,6 +509,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         combatFeatures(core);
         cameraFeatures(core);
         worldFeatures(core);
+        renderFeatures(core);
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
@@ -2705,6 +2707,94 @@ public final class LegacyGameTest implements ClientModInitializer {
         check(!onClient(() -> LegacyWorld.bordersShown(core, false)), "the second press hides them");
         setEnabled(core, "chunk_borders", false);
         pass("chunk borders: own lines on the own key (look at the screenshot)");
+    }
+
+    // ---- M7: render effects (prepared, not yet run in the game) ----
+
+    /**
+     * M7-legacy, single player: GUI scale and the own menu blur behind the pause menu, the motion blur framebuffer, the
+     * glint colour on a held sword.
+     */
+    private static void renderFeatures(final HengstCore core) throws Exception {
+        command("/time set 6000");
+        command("/weather clear");
+        command("/kill @e[type=!Player]");
+        face(0f);
+        pitch(0f);
+        waitTicks(5);
+
+        // 48 GUI scale: every new Window uses the mod's value; the option keeps the player's.
+        final int playerOption = onClient(() -> MinecraftClient.getInstance().options.guiScale);
+        final int gameFactor = onClient(() -> new Window(MinecraftClient.getInstance()).getScaleFactor());
+        final int target = gameFactor == 1 ? 2 : 1;
+        setEnabled(core, "menu_blur", true);
+        setOption(core, "menu_blur", "gui_scale", Integer.toString(target));
+        waitTicks(2);
+        check(onClient(() -> new Window(MinecraftClient.getInstance()).getScaleFactor()) == target,
+                "GUI scale " + target);
+        check(onClient(() -> MinecraftClient.getInstance().options.guiScale) == playerOption,
+                "the GUI scale option keeps the player's value");
+        setOption(core, "menu_blur", "gui_scale", "game");
+        waitTicks(2);
+        check(onClient(() -> new Window(MinecraftClient.getInstance()).getScaleFactor()) == gameFactor,
+                "the game's GUI scale is back");
+
+        // 48 menu blur: the pause menu over a blurred world at 10, over a sharp one at 0.
+        command("/setblock ~ ~ ~3 minecraft:gold_block");
+        command("/setblock ~1 ~ ~3 minecraft:diamond_block");
+        setOption(core, "menu_blur", "blur", 0);
+        key(Keyboard.KEY_ESCAPE, (char) 0);
+        waitUntil(() -> MinecraftClient.getInstance().currentScreen instanceof GameMenuScreen, 3_000, "pause menu");
+        settle();
+        BufferedImage sharp = shot("hengst-m7-menu-sharp");
+        setOption(core, "menu_blur", "blur", 10);
+        settle();
+        BufferedImage blurred = shot("hengst-m7-menu-blur");
+        check(differingPixels(sharp, blurred) > 200, "the world behind the menu is blurred");
+        onClient(() -> {
+            MinecraftClient.getInstance().setScreen(null);
+            return null;
+        });
+        settle();
+        setEnabled(core, "menu_blur", false);
+        pass("GUI scale and menu blur: the mod's values while on (look at the screenshots)");
+
+        // 28 motion blur: a still scene stays sharp, a turning one smears; off, the own framebuffer is freed.
+        BufferedImage still = shot("hengst-m7-still");
+        setEnabled(core, "motion_blur", true);
+        setOption(core, "motion_blur", "strength", "high");
+        waitTicks(20);
+        int stillDiff = differingPixels(still, shot("hengst-m7-still-blur"));
+        check(stillDiff < 2000, "a still scene stays sharp under motion blur: " + stillDiff + " pixels differ");
+        for (int i = 0; i < 6; i++) {
+            face(15f * (i + 1));
+        }
+        shot("hengst-m7-turning-blur"); // look at it: smeared edges
+        setEnabled(core, "motion_blur", false);
+        face(0f);
+        waitTicks(5);
+        int afterDiff = differingPixels(still, shot("hengst-m7-still-off"));
+        check(afterDiff < 2000, "off: the picture is the game's again: " + afterDiff + " pixels differ");
+        pass("motion blur: still scene sharp, switched off cleanly");
+
+        // 40 glint colour: an enchanted sword in hand looks different in red than in the game's purple.
+        command("/give @p minecraft:diamond_sword 1 0 {ench:[{id:16,lvl:1}]}");
+        onClient(() -> {
+            MinecraftClient.getInstance().player.inventory.selectedSlot = 0;
+            return null;
+        });
+        waitTicks(5);
+        BufferedImage purple = shot("hengst-m7-glint-game");
+        setEnabled(core, "glint_color", true);
+        setOption(core, "glint_color", "colour", "red");
+        waitTicks(5);
+        BufferedImage red = shot("hengst-m7-glint-red");
+        check(differingPixels(purple, red) > 30, "the glint changed its colour");
+        setEnabled(core, "glint_color", false);
+        command("/clear @p");
+        command("/setblock ~ ~ ~3 minecraft:air");
+        command("/setblock ~1 ~ ~3 minecraft:air");
+        pass("glint colour: red instead of purple (look at the screenshots)");
     }
 
     private static int particleCount() throws Exception {
