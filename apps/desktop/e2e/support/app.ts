@@ -276,6 +276,32 @@ function seedCrash(home: string) {
   );
 }
 
+/** The Prism Launcher instance of the import spec, outside the data folder (which is refused). */
+export const PRISM_NAME = "E2E Prism";
+export const prismDir = (home: string) => `${home}-prism`;
+
+/**
+ * The import spec: the game seed plus, next to the data folder, a Prism Launcher instance as
+ * Prism leaves it (9.9 without a loader, JVM arguments, an account file and a log).
+ */
+function seedPrism(home: string) {
+  seedGame({ devAccount: true })(home);
+  const dir = prismDir(home);
+  mkdirSync(join(dir, "minecraft", "config"), { recursive: true });
+  mkdirSync(join(dir, "minecraft", "logs"), { recursive: true });
+  writeFileSync(
+    join(dir, "instance.cfg"),
+    `name=${PRISM_NAME}\nJvmArgs=-Dfoo=bar\nOverrideMemory=true\nMaxMemAlloc=3072\n`,
+  );
+  writeFileSync(
+    join(dir, "mmc-pack.json"),
+    JSON.stringify({ components: [{ uid: "net.minecraft", version: "9.9" }] }),
+  );
+  writeFileSync(join(dir, "minecraft", "config", "e2e.txt"), "from prism");
+  writeFileSync(join(dir, "minecraft", "launcher_accounts.json"), "{}");
+  writeFileSync(join(dir, "minecraft", "logs", "latest.log"), "log\n");
+}
+
 /** Points the next file dialog (open or save) at `path` (`e2e_hook.rs` reads and removes it). */
 export function pickPath(path: string) {
   const home = process.env.HENGST_E2E_HOME!;
@@ -295,6 +321,7 @@ const SETUPS: Record<string, SpecSetup> = {
   "content.e2e.ts": { scenario: "ok", seed: seedModsInstance },
   "profile.e2e.ts": { scenario: "ok", seed: seedProfiles },
   "pack.e2e.ts": { scenario: "ok", seed: seedPack },
+  "import.e2e.ts": { scenario: "ok", seed: seedPrism },
   "companion.e2e.ts": { scenario: "ok", seed: seedCompanion, companion: true },
   "bench.e2e.ts": { scenario: "ok", seed: seedBench, companion: true },
   // Signs in E2EPlayer (a Microsoft account, so the token in the game's arguments is a real

@@ -41,44 +41,62 @@ async function show(setup?: (b: ReturnType<typeof contentBackend>) => void) {
   return b;
 }
 
-/** The header's first button: "Import modpack" (its label changes while the file dialog is open). */
+/** The header's first button: the "Import" menu (its label changes while the file dialog is open). */
 const importButton = () => within(screen.getByTestId("header")).getAllByRole("button")[0];
 const dialog = () => screen.getByRole("dialog");
 
-async function openPreview(b: ReturnType<typeof contentBackend>) {
+/** "Import", then its item "Modpack file (.mrpack)…". */
+async function chooseFile() {
   fireEvent.click(importButton());
+  const menu = await screen.findByRole("menu");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Modpack file (.mrpack)…" }));
+}
+
+async function openPreview(b: ReturnType<typeof contentBackend>) {
+  await chooseFile();
   await waitFor(() => expect(b.count("pack_choose")).toBe(1));
   return screen.findByRole("dialog");
 }
 
 describe("Import modpack", () => {
-  it("is a secondary action next to Create instance", async () => {
+  it("is a secondary menu next to Create instance, with the pack file first", async () => {
     await show();
     const header = within(screen.getByTestId("header")).getAllByRole("button");
-    expect(header.map((x) => x.textContent)).toEqual(["Import modpack", "Create instance"]);
+    expect(header.map((x) => x.textContent)).toEqual(["Import", "Create instance"]);
     expect(importButton().getAttribute("data-variant")).toBe("secondary");
+    fireEvent.click(importButton());
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((x) => x.textContent),
+    ).toEqual(["Modpack file (.mrpack)…", "From another launcher…"]);
   });
 
   it("a closed file dialog does nothing", async () => {
     const b = await show();
-    fireEvent.click(importButton());
+    await chooseFile();
     await waitFor(() => expect(b.count("pack_choose")).toBe(1));
     await act(async () => {});
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("a double click opens one file dialog, and the button says it waits", async () => {
+  it("while the file dialog is open the menu says it waits and does not open", async () => {
     const gate = deferred();
     const b = await show((b) => {
       b.chooseGate = gate.promise;
     });
-    fireEvent.click(importButton());
-    fireEvent.click(importButton());
+    await chooseFile();
     await waitFor(() => expect(b.count("pack_choose")).toBe(1));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     expect(importButton().getAttribute("aria-disabled")).toBe("true");
     expect(importButton().textContent).toBe("Choosing file…");
+    fireEvent.click(importButton());
+    await act(async () => {});
+    expect(screen.queryByRole("menu")).toBeNull();
     gate.resolve();
-    await waitFor(() => expect(importButton().textContent).toBe("Import modpack"));
+    await waitFor(() => expect(importButton().textContent).toBe("Import"));
+    expect(b.count("pack_choose")).toBe(1);
   });
 
   it("the preview names the pack, its versions, loader, files and size", async () => {
@@ -194,7 +212,7 @@ describe("Import modpack", () => {
       const b = await show((b) => {
         b.chooseFails = err(code, params);
       });
-      fireEvent.click(importButton());
+      await chooseFile();
       expect(await screen.findByText(title)).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
       b.chooseFails = null;
@@ -237,6 +255,23 @@ describe("Import modpack", () => {
     );
     fireEvent.click(importButton());
     await act(async () => {});
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(b.count("pack_choose")).toBe(0);
+  });
+
+  it("the narrow layout shows Import as an icon with its name", async () => {
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(width < 880px)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      await show();
+      expect(importButton().getAttribute("aria-label")).toBe("Import");
+      expect(importButton().textContent).toBe("");
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
   });
 });

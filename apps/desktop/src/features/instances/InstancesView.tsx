@@ -19,7 +19,8 @@ import { CrashDialog } from "@/features/crash/CrashDialog";
 import { DeleteInstanceDialog } from "./DeleteInstanceDialog";
 import { InstanceRow, NARROW_GRID, ROW_GRID } from "./InstanceRow";
 import { effectiveSelection } from "./selection";
-import { ImportPackButton, LazyImportPackHost } from "@/features/packs/ImportPackButton";
+import { ImportMenu, LazyLauncherImportHost } from "@/features/import/ImportMenu";
+import { LazyImportPackHost } from "@/features/packs/ImportPackButton";
 
 /** Below 880 CSS px (zoom or a narrow work area): the narrow layout of DESIGN.md 7.3. */
 const useNarrow = () => useMediaQuery("(width < 880px)");
@@ -49,7 +50,7 @@ export function InstancesHeaderAction() {
   if (narrow) {
     return (
       <>
-        <ImportPackButton narrow />
+        <ImportMenu narrow />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -71,7 +72,7 @@ export function InstancesHeaderAction() {
   }
   return (
     <>
-      <ImportPackButton />
+      <ImportMenu />
       <Button ref={setCreateButton} variant="primary" onClick={openCreate}>
         <PlusIcon aria-hidden="true" />
         {label}
@@ -139,7 +140,7 @@ function EmptyState() {
       <h2 className="text-heading">{t("instances.empty.title")}</h2>
       <p className="text-small text-muted-foreground">{t("instances.empty.body")}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <ImportPackButton />
+        <ImportMenu />
         <Button ref={setCreateButton} variant="primary" onClick={openCreate}>
           <PlusIcon aria-hidden="true" />
           {t("instances.create")}
@@ -266,6 +267,7 @@ export function InstancesView() {
         )}
         {create.failure}
         <LazyImportPackHost />
+        <LazyLauncherImportHost />
         {incomplete && (
           <p className="flex items-center gap-2 text-small text-muted-foreground">
             <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />

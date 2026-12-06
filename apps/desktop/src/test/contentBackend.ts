@@ -11,6 +11,12 @@ import type { CompanionStatusDto } from "@/ipc/bindings/CompanionStatusDto";
 import type { ContentEvent } from "@/ipc/bindings/ContentEvent";
 import type { ContentVersionDto } from "@/ipc/bindings/ContentVersionDto";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
+import type { ImportChoice } from "@/ipc/bindings/ImportChoice";
+import type { ImportEvent } from "@/ipc/bindings/ImportEvent";
+import type { ImportPreviewDto } from "@/ipc/bindings/ImportPreviewDto";
+import type { ImportSourceDto } from "@/ipc/bindings/ImportSourceDto";
+import type { LoaderRequestDto } from "@/ipc/bindings/LoaderRequestDto";
+import type { LoaderVersionsDto } from "@/ipc/bindings/LoaderVersionsDto";
 import type { InstallPlanDto } from "@/ipc/bindings/InstallPlanDto";
 import type { InstalledItemDto } from "@/ipc/bindings/InstalledItemDto";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
@@ -23,7 +29,7 @@ import type { ProfilesDto } from "@/ipc/bindings/ProfilesDto";
 import type { ProjectHitDto } from "@/ipc/bindings/ProjectHitDto";
 import type { SearchResultDto } from "@/ipc/bindings/SearchResultDto";
 import type { UpdateCandidateDto } from "@/ipc/bindings/UpdateCandidateDto";
-import { companionPlanFor, instance } from "./instancesBackend";
+import { companionPlanFor, instance, LOADERS, MANIFEST } from "./instancesBackend";
 
 export { companionPlanFor, deferred, err, instance } from "./instancesBackend";
 
@@ -88,6 +94,37 @@ export const preview = (extra: Partial<PackPreviewDto> = {}): PackPreviewDto => 
   ...extra,
 });
 
+export const source = (extra: Partial<ImportSourceDto> = {}): ImportSourceDto => ({
+  sourceId: "src1",
+  format: "prism",
+  folderName: "Prism World",
+  profiles: [],
+  ...extra,
+});
+
+export const importPreview = (extra: Partial<ImportPreviewDto> = {}): ImportPreviewDto => ({
+  previewId: "ip1",
+  format: "prism",
+  name: "Prism World",
+  game: "1.21.11",
+  loader: { kind: "fabric", displayName: "Fabric", version: "0.17.3" },
+  memoryMb: 4096,
+  gameDir: "C:\\Games\\Prism\\instances\\Prism World\\minecraft",
+  files: 2,
+  bytes: 3 * 1024 * 1024,
+  skipped: [],
+  dropped: [],
+  ...extra,
+});
+
+/** The arguments of one `import_preview`. */
+export interface PreviewArgs {
+  sourceId: string;
+  profile: string | null;
+  game: string | null;
+  loader: LoaderRequestDto | null;
+}
+
 interface Channel<E> {
   onmessage?: (e: E) => void;
 }
@@ -103,6 +140,7 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
   const updates: Channel<ContentEvent>[] = [];
   const imports: Channel<PackEvent>[] = [];
   const benches: Channel<BenchEvent>[] = [];
+  const launcherImports: Channel<ImportEvent>[] = [];
   let nextOp = 1;
   const b = {
     calls,
@@ -199,6 +237,25 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
     /** What `bench_offer` answers: not measurable unless a test says otherwise. */
     benchOffer: (_instance: string): BenchOfferDto => ({ kind: "unsupported" }),
     benchStartFails: null as ErrorDto | null,
+    /** What `import_choose` answers. */
+    folder: { kind: "source", source: source() } as ImportChoice,
+    folderFails: null as ErrorDto | null,
+    /** Held until resolved: `import_choose` answers only then. */
+    folderGate: null as Promise<void> | null,
+    /** What `import_preview` answers; a thrown `ErrorDto` is a refusal. */
+    importPreview: (_args: PreviewArgs): ImportPreviewDto => importPreview(),
+    /** Held until resolved: `import_preview` answers only then. */
+    previewGate: null as Promise<void> | null,
+    importStartFails: null as ErrorDto | null,
+    launcherImport: (n = launcherImports.length - 1) => launcherImports[n],
+    gameVersions: MANIFEST,
+    loaderVersions: (_kind: string, _game: string): LoaderVersionsDto => ({
+      versions: [
+        { id: "0.17.3", stable: true },
+        { id: "0.17.2", stable: true },
+      ],
+      recommended: "0.17.3",
+    }),
     bench: (n = benches.length - 1) => benches[n],
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
@@ -285,6 +342,27 @@ export function contentBackend(instances: InstanceDto[] = [fabric("mods", { sele
         return nextOp++;
       case "bench_cancel":
         return b.cancelAnswer;
+      case "game_versions":
+        return b.gameVersions;
+      case "loader_kinds":
+        return LOADERS;
+      case "loader_versions":
+        return b.loaderVersions(args.kind as string, args.game as string);
+      case "import_choose":
+        if (b.folderGate) await b.folderGate;
+        if (b.folderFails) throw b.folderFails;
+        return b.folder;
+      case "import_preview":
+        if (b.previewGate) await b.previewGate;
+        return b.importPreview(args as unknown as PreviewArgs);
+      case "import_start":
+        if (b.importStartFails) throw b.importStartFails;
+        launcherImports.push(args.channel as Channel<ImportEvent>);
+        return nextOp++;
+      case "import_cancel":
+        return b.cancelAnswer;
+      case "import_discard":
+        return true;
       default:
         return;
     }

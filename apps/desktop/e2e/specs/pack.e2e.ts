@@ -17,7 +17,8 @@ describe("modpack import", () => {
 
   it("previews the pack chosen in the (stand-in) file dialog", async () => {
     pickPack();
-    await (await byRole("button", "Import modpack", undefined, "header")).click();
+    await (await byRole("button", "Import", undefined, "header")).click();
+    await (await byRole("menuitem", "Modpack file (.mrpack)…")).click();
     await expect(dialog()).toBeDisplayed({ wait: 15_000 });
     expect(await dialogName()).toBe("Import modpack");
     await expect(dialog()).toHaveText(expect.stringContaining(PACK_NAME));
