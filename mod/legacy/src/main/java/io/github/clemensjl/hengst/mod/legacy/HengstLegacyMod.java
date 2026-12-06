@@ -144,6 +144,7 @@ public final class HengstLegacyMod implements ClientModInitializer {
             HUD_CANVAS.begin(mc.textRenderer, LegacyInput.guiSize(mc.width, scale),
                     LegacyInput.guiSize(mc.height, scale));
             GlStateManager.disableDepthTest();
+            LegacyMap.frameDelta(tickDelta);                        // M8: the camera of this frame for the markers
             core.onHudRender(HUD_CANVAS, tickDelta);
             if (HUD_CANVAS.endPass()) {
                 GlStateManager.clear(256);                        // the items' depth, see LegacyCanvas.item

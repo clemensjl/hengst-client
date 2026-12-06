@@ -1,13 +1,16 @@
 package io.github.clemensjl.hengst.mod.legacy;
 
 import io.github.clemensjl.hengst.mod.common.chat.ChatText;
+import io.github.clemensjl.hengst.mod.common.platform.DynamicImage;
 import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
 import io.github.clemensjl.hengst.mod.common.platform.ItemView;
+import io.github.clemensjl.hengst.mod.common.platform.MapView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,7 +18,10 @@ import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.resource.ResourcePackLoader;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.entity.player.ClientPlayerEntity;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
@@ -139,6 +145,30 @@ public final class LegacyPlatform implements Platform {
         }
         player.sendChatMessage(message);
         return true;
+    }
+
+    // ----- M8 -----
+
+    private final LegacyMap map = new LegacyMap();
+
+    @Override
+    public MapView map() {
+        return map;
+    }
+
+    @Override
+    public DynamicImage createImage(int width, int height) {
+        return new LegacyImage(width, height);
+    }
+
+    @Override
+    public Path screenshotsDir() {
+        return screenshotsDir(MinecraftClient.getInstance().runDirectory);
+    }
+
+    /** The game's own screenshot folder ({@code ScreenshotUtils} writes to "screenshots") below the instance. */
+    static Path screenshotsDir(File runDirectory) {
+        return runDirectory == null ? null : runDirectory.toPath().resolve("screenshots");
     }
 
     private static final class Game implements GameView {
@@ -307,6 +337,71 @@ public final class LegacyPlatform implements Platform {
         public int playerHurtTime() {
             ClientPlayerEntity p = MinecraftClient.getInstance().player;
             return p == null ? 0 : p.hurtTime;
+        }
+
+        // ----- M8 -----
+
+        /** The ids of the newer versions for the vanilla dimensions ({@link LegacyMap#dimensionId}). */
+        @Override
+        public String dimensionId() {
+            ClientWorld world = MinecraftClient.getInstance().world;
+            return world == null || world.dimension == null ? null : LegacyMap.dimensionId(world.dimension.getType());
+        }
+
+        /** The integrated server's level name, which is the save folder's name (IntegratedServer sets it so). */
+        @Override
+        public String singleplayerWorld() {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            IntegratedServer server = mc.isInSingleplayer() ? mc.getServer() : null;
+            return server == null ? null : server.getLevelName();
+        }
+
+        /** Only first person; third person (also freelook) has no camera position the core can follow. */
+        @Override
+        public boolean cameraDetached() {
+            GameOptions o = MinecraftClient.getInstance().options;
+            return o == null || LegacyMap.detached(o.perspective);
+        }
+
+        private static Entity camera() {
+            return MinecraftClient.getInstance().getCameraEntity();
+        }
+
+        /** The camera entity between its last two ticks at the HUD frame's tick delta, at eye height. */
+        @Override
+        public double cameraX() {
+            Entity e = camera();
+            return e == null ? playerX() : LegacyMap.lerp(e.prevX, e.x, LegacyMap.frameDelta());
+        }
+
+        @Override
+        public double cameraY() {
+            Entity e = camera();
+            return e == null ? playerY() + 1.62 : LegacyMap.lerp(e.prevY, e.y, LegacyMap.frameDelta()) + e.getEyeHeight();
+        }
+
+        @Override
+        public double cameraZ() {
+            Entity e = camera();
+            return e == null ? playerZ() : LegacyMap.lerp(e.prevZ, e.z, LegacyMap.frameDelta());
+        }
+
+        @Override
+        public float cameraYaw() {
+            Entity e = camera();
+            return e == null ? playerYaw() : (float) LegacyMap.lerp(e.prevYaw, e.yaw, LegacyMap.frameDelta());
+        }
+
+        @Override
+        public float cameraPitch() {
+            Entity e = camera();
+            return e == null ? playerPitch() : (float) LegacyMap.lerp(e.prevPitch, e.pitch, LegacyMap.frameDelta());
+        }
+
+        /** The world FOV of the last frame as the zoom hook saw it. */
+        @Override
+        public float fovDegrees() {
+            return LegacyMap.fov(LegacyCamera.lastWorldFov());
         }
     }
 
