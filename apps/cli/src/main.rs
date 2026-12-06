@@ -2670,7 +2670,9 @@ mod tests {
 
     #[test]
     fn import_previews_asks_and_copies_a_prism_instance() {
-        let (d, paths, _) = temp_home();
+        let (_d, paths, _) = temp_home();
+        // Outside the data folder: nothing in it is ever imported.
+        let d = tempfile::tempdir().unwrap();
         let src = d.path().join("prism");
         std::fs::create_dir_all(src.join("minecraft/mods")).unwrap();
         std::fs::write(
@@ -2719,7 +2721,9 @@ mod tests {
 
     #[test]
     fn import_lists_official_profiles_and_needs_a_game_for_a_plain_folder() {
-        let (d, paths, _) = temp_home();
+        let (_d, paths, _) = temp_home();
+        // Outside the data folder: nothing in it is ever imported.
+        let d = tempfile::tempdir().unwrap();
         let official = d.path().join("official");
         std::fs::create_dir_all(&official).unwrap();
         std::fs::write(

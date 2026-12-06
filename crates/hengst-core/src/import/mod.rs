@@ -34,7 +34,7 @@
 //!   the trash fails.
 
 use crate::instances::{
-    check_id, create_locked, delete, instance_dir, is_link, load, open_plain, validate_name,
+    check_id, create_locked, delete_locked, instance_dir, is_link, load, open_plain, validate_name,
     Instance, InstanceLoader, NewInstance,
 };
 use crate::loaders::LoaderKind;
@@ -670,7 +670,20 @@ fn excluded(top: bool, name: &str) -> bool {
 /// Whether `dir` is too broad to be a game folder: a drive root, the user profile or a folder
 /// above it, `%APPDATA%`, `%LOCALAPPDATA%`, a program or system folder (or inside Windows), or
 /// the launcher's own data folder or one above it (the copy would land in what is copied).
+/// Also refused: `AppData` with `Roaming`, `Local` and `LocalLow` themselves (not the folders
+/// in them, where other launchers keep their instances), `Documents`, `Desktop`, `Downloads`,
+/// the OneDrive roots (`OneDrive`, `OneDrive - <organisation>`) with the same three folders in
+/// them, and everything inside the launcher's data folder (its own instances and backups).
 fn too_broad(dir: &Path, paths: &Paths) -> bool {
+    too_broad_with(dir, paths, &|name| std::env::var_os(name))
+}
+
+/// `too_broad` with the environment variables from `env` (tests give their own).
+pub(crate) fn too_broad_with(
+    dir: &Path,
+    paths: &Paths,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> bool {
     // Compared without regard to case, as Windows does; the components drop trailing separators.
     let norm = |p: &Path| {
         std::path::absolute(p)
@@ -684,15 +697,19 @@ fn too_broad(dir: &Path, paths: &Paths) -> bool {
         return true;
     }
     let var = |name: &str| {
-        std::env::var_os(name)
+        env(name)
             .filter(|v| !v.is_empty())
             .and_then(|v| norm(Path::new(&v)))
     };
     let above = |p: Option<PathBuf>| p.is_some_and(|p| p.starts_with(&dir));
-    if above(var("USERPROFILE")) || above(norm(paths.root())) {
+    if above(var("USERPROFILE")) {
         return true;
     }
-    if [
+    // The data folder, a folder above it, and everything in it.
+    if norm(paths.root()).is_some_and(|root| root.starts_with(&dir) || dir.starts_with(&root)) {
+        return true;
+    }
+    let mut exact: Vec<PathBuf> = [
         "APPDATA",
         "LOCALAPPDATA",
         "ProgramData",
@@ -702,8 +719,45 @@ fn too_broad(dir: &Path, paths: &Paths) -> bool {
         "PUBLIC",
     ]
     .iter()
-    .any(|name| var(name).as_ref() == Some(&dir))
-    {
+    .filter_map(|name| var(name))
+    .collect();
+    // `AppData` and the three folders in it, below the profile and wherever the variables
+    // point.
+    let profile = var("USERPROFILE");
+    let appdata = ["APPDATA", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(|name| var(name)?.parent().map(Path::to_path_buf))
+        .chain(profile.as_ref().map(|p| p.join("appdata")));
+    for a in appdata.collect::<Vec<_>>() {
+        exact.extend(["roaming", "local", "locallow"].map(|n| a.join(n)));
+        exact.push(a);
+    }
+    // The OneDrive roots: the variables, and `OneDrive` or `OneDrive - <organisation>` in the
+    // profile (the dialog may name one the variables do not).
+    let onedrive_name = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "onedrive" || n.starts_with("onedrive - "))
+    };
+    let mut roots: Vec<PathBuf> = ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"]
+        .iter()
+        .filter_map(|name| var(name))
+        .collect();
+    if let Some(profile) = &profile {
+        roots.extend(
+            [Some(dir.as_path()), dir.parent()]
+                .into_iter()
+                .flatten()
+                .filter(|p| p.parent() == Some(profile.as_path()) && onedrive_name(p))
+                .map(Path::to_path_buf),
+        );
+        roots.push(profile.clone());
+    }
+    for root in roots {
+        exact.extend(["documents", "desktop", "downloads"].map(|n| root.join(n)));
+        exact.push(root);
+    }
+    if exact.contains(&dir) {
         return true;
     }
     ["SystemRoot", "windir"]
@@ -899,16 +953,20 @@ pub(crate) fn import_seam(
     )?;
     seam(&inst);
     let done = copy(&inst.dir, &items, cancel);
-    drop(lock);
     match done {
-        Ok(()) => load(paths, &inst.id),
+        Ok(()) => {
+            drop(lock);
+            load(paths, &inst.id)
+        }
         Err(e) => {
             // The error of the import counts. The new instance goes to the trash; if that fails,
-            // its folder (only copies, made by this import) is removed for good.
-            let _ = delete(paths, &inst.id, trash);
+            // its folder (only copies, made by this import) is removed for good. The lock is let
+            // go only after that, so nothing starts from or changes the half copied folder.
+            let _ = delete_locked(paths, &inst.id, trash);
             if instance_dir(paths, &inst.id).is_ok() {
                 let _ = std::fs::remove_dir_all(&inst.dir);
             }
+            drop(lock);
             Err(e)
         }
     }

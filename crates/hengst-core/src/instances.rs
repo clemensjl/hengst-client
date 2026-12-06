@@ -839,6 +839,15 @@ fn judge_aftermath(
 /// still preparing holds no run lock yet and is for the caller to know.
 pub fn delete(paths: &Paths, id: &str, trash: &dyn Fn(&Path) -> Result<()>) -> Result<()> {
     let _lock = lock_existing(paths, id)?;
+    delete_locked(paths, id, trash)
+}
+
+/// `delete` for a caller that already holds the instance lock (an import that failed).
+pub(crate) fn delete_locked(
+    paths: &Paths,
+    id: &str,
+    trash: &dyn Fn(&Path) -> Result<()>,
+) -> Result<()> {
     #[cfg(windows)]
     if crate::runlock::is_running(paths, id)? {
         return Err(Error::InstanceRunning { id: id.to_string() });

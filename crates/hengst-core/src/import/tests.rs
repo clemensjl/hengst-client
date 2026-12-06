@@ -729,6 +729,74 @@ fn drives_user_and_system_folders_and_the_data_folder_are_refused_as_game_folder
 }
 
 #[test]
+fn folders_between_the_profile_and_appdata_user_folders_onedrive_and_the_data_folder_are_too_broad()
+{
+    let (d, paths, _) = home();
+    let profile = d.path().join("Users").join("alex");
+    let env = {
+        let profile = profile.clone();
+        let windows = d.path().join("Windows");
+        move |name: &str| -> Option<std::ffi::OsString> {
+            let p = match name {
+                "USERPROFILE" => profile.clone(),
+                "APPDATA" => profile.join("AppData").join("Roaming"),
+                "LOCALAPPDATA" => profile.join("AppData").join("Local"),
+                "OneDrive" | "OneDriveCommercial" => profile.join("OneDrive - Contoso"),
+                "OneDriveConsumer" => profile.join("OneDrive"),
+                "SystemRoot" | "windir" => windows.clone(),
+                _ => return None,
+            };
+            Some(p.into_os_string())
+        }
+    };
+    let broad = |rel: &str| too_broad_with(&profile.join(rel), &paths, &env);
+    for rel in [
+        "AppData",
+        "appdata",
+        "AppData\\Roaming",
+        "AppData\\Local",
+        "AppData\\LocalLow",
+        "APPDATA\\LOCALLOW\\",
+        "Documents",
+        "Desktop",
+        "Downloads",
+        "OneDrive",
+        "OneDrive - Contoso",
+        "OneDrive - Another Org",
+        "OneDrive\\Documents",
+        "OneDrive - Contoso\\Desktop",
+        "OneDrive - Another Org\\Downloads",
+    ] {
+        assert!(broad(rel), "{rel}");
+    }
+    for rel in [
+        "AppData\\Roaming\\.minecraft",
+        "AppData\\Roaming\\PrismLauncher\\instances\\Pack",
+        "AppData\\Local\\Packages\\Game",
+        "AppData\\LocalLow\\Game",
+        "Documents\\Minecraft",
+        "OneDrive - Contoso\\Games\\mc",
+        "OneDriveBackup",
+        "Games\\mc",
+    ] {
+        assert!(!broad(rel), "{rel}");
+    }
+    // The launcher's own data folder and everything in it.
+    for dir in [
+        paths.root().to_path_buf(),
+        paths.root().join("instances"),
+        paths.root().join("instances").join("1.21.11"),
+        paths.root().join("backups").join("x"),
+    ] {
+        assert!(too_broad_with(&dir, &paths, &env), "{}", dir.display());
+    }
+    // Without the variables only the fixed rules apply.
+    assert!(!too_broad_with(&profile.join("Documents"), &paths, &|_| {
+        None
+    }));
+}
+
+#[test]
 fn the_new_instance_is_locked_while_its_files_are_copied() {
     let (_d, paths, src) = home();
     prism(&src);
@@ -764,6 +832,42 @@ fn the_new_instance_is_locked_while_its_files_are_copied() {
         .unwrap()
         .is_some());
     assert_eq!(load(&paths, &inst.id).unwrap().config.memory_mb, Some(6144));
+}
+
+#[test]
+fn a_failed_import_keeps_the_instance_locked_until_its_folder_is_gone() {
+    let (_d, paths, src) = home();
+    prism(&src);
+    let source = Source::Prism(src.clone());
+    let p = preview(&paths, &source).unwrap();
+    let cancel = CancelFlag::new();
+    cancel.cancel();
+    let locked = std::cell::Cell::new(None);
+    let err = import(
+        &paths,
+        &source,
+        &p,
+        &|dir: &Path| {
+            let id = dir.file_name().unwrap().to_str().unwrap();
+            locked.set(Some(
+                crate::instances::try_lock_instance(&paths, id)
+                    .unwrap()
+                    .is_none(),
+            ));
+            std::fs::remove_dir_all(dir)?;
+            Ok(())
+        },
+        &cancel,
+        7,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Cancelled), "{err:?}");
+    assert_eq!(
+        locked.get(),
+        Some(true),
+        "locked while it goes to the trash"
+    );
+    assert!(crate::instances::list(&paths).unwrap().items.is_empty());
 }
 
 #[test]
