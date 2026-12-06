@@ -1191,28 +1191,40 @@ public final class LegacyGameTest implements ClientModInitializer {
             }
         }
         check(measureError == null, "dispatch threw " + measureError);
-        // The focus-loss branch, which a window that keeps its focus never takes: 100 losses to warm up, 300 measured.
+        // The focus-loss branch, which a window that keeps its focus never takes: 1000 losses to warm up, 300 measured.
+        // With 100 the agent-desktop runs showed one 56-byte allocation at loss 361 every time, a compiler transition of
+        // this loop, not the steady state; the mod's calls here touch only arrays and fields.
+        final StringBuilder warmLog = new StringBuilder(256);
         long[] flips = onClient(() -> {
             HengstCore core = HengstLegacyMod.core();
             KeyBinding[] bindings = LegacyKeys.bindings();
             long id = Thread.currentThread().getId();
             long cost = -THREADS.getThreadAllocatedBytes(id);
             cost += THREADS.getThreadAllocatedBytes(id);
-            long[] out = new long[2];
-            for (int i = 0; i < 400; i++) {
+            long[] out = new long[3];
+            out[2] = -1;
+            for (int i = 0; i < 1300; i++) {
                 long a = THREADS.getThreadAllocatedBytes(id);
                 LegacyKeys.tick(core, bindings, false);
                 LegacyKeys.tick(core, bindings, true);
                 long used = Math.max(0, THREADS.getThreadAllocatedBytes(id) - a - cost);
-                if (i >= 100) {
+                if (i >= 1000) {
                     out[0] += used;
                     out[1] += used != 0 ? 1 : 0;
+                    if (used != 0 && out[2] < 0) {
+                        out[2] = i;
+                    }
+                } else if (used != 0) {
+                    warmLog.append(' ').append(i).append(':').append(used);
                 }
             }
             LegacyKeys.tick(core, bindings, Display.isActive());
             return out;
         });
-        check(flips[0] == 0, "300 focus losses and returns allocated " + flips[0] + " bytes in " + flips[1] + " calls");
+        LOGGER.info("[hengst-gametest] INFO focus-loss warm-up allocations [loss:bytes]:{}",
+                warmLog.length() == 0 ? " none" : warmLog);
+        check(flips[0] == 0, "300 focus losses and returns allocated " + flips[0] + " bytes in " + flips[1] + " calls"
+                + " (first at loss " + flips[2] + ")");
         check(windows[1][2] == 0 && windows[1][0] == 0, "LegacyKeys.tick allocated " + windows[1][0]
                 + " bytes in the second window of 300 ticks, in " + windows[1][2] + " calls");
         pass("the mod's per-tick key dispatch allocates nothing in the second window of 300 ticks (first window "
@@ -1994,8 +2006,15 @@ public final class LegacyGameTest implements ClientModInitializer {
         pass("armour: rows 82 (yellow, 49%) and 429 (100%), items and text drawn (pixels), no box without equipment");
 
         // Potion effects: Speed II for 30 s (id 1, amplifier 1), Night Vision for 1000000 s (id 16): permanent.
-        command("/effect @p 1 30 1");
-        command("/effect @p 16 1000000 0");
+        // hideParticles: the effects' swirls right in front of the camera would land in the pixel comparisons.
+        command("/effect @p 1 30 1 true");
+        command("/effect @p 16 1000000 0 true");
+        // The command lines in the chat overlap the effects' box on the left; the F1 baselines show no chat.
+        waitTicks(2);
+        onClient(() -> {
+            MinecraftClient.getInstance().inGameHud.getChatHud().clear();
+            return null;
+        });
         setEnabled(core, "potion_effects", true);
         waitUntil(() -> rowCountOnClient(core, "potion_effects") == 2, 3_000, "effects show two rows");
         String[] rows = onClient(() -> new String[] {potions(core).rowName(0), potions(core).rowTime(0),
@@ -2081,16 +2100,21 @@ public final class LegacyGameTest implements ClientModInitializer {
         final int mode = onClient(() -> MinecraftClient.getInstance().interactionManager.getCurrentGameMode().getId());
         command("/time set 6000");
         command("/weather clear");
+        // Animals of the test world wander through the view and into the pixel boxes.
+        command("/kill @e[type=!Player]");
         face(0f);
-        settle();
+        // The first-person hand lags behind the turn; let it settle. The command lines of the chat reach far right.
+        waitTicks(20);
+        clearChat();
 
         // 17 scoreboard: the sidebar's box against a baseline without it, smaller at scale 0.5, lower with offset_y.
-        int[] right = {w * 2 / 3, 0, w, h};
+        // Above the hand, which sways in the bottom right.
+        int[] right = {w * 2 / 3, 0, w, h * 2 / 3 + 8};
         BufferedImage noSidebar = shot("hengst-m2-scoreboard-none");
         command("/scoreboard objectives add t dummy");
         command("/scoreboard objectives setdisplay sidebar t");
         command("/scoreboard players set a t 42");
-        settle();
+        clearChat();
         BufferedImage sidebar = shot("hengst-m2-scoreboard-vanilla");
         int[] vanillaBox = diffBox(sidebar, noSidebar, right, "vanilla sidebar");
         int[] numbers = {vanillaBox[2] - (vanillaBox[2] - vanillaBox[0]) / 4, vanillaBox[1], vanillaBox[2], vanillaBox[3]};
@@ -2145,6 +2169,10 @@ public final class LegacyGameTest implements ClientModInitializer {
         checkDiffers(shot("hengst-m2-bossbar-off"), noBar, top, "boss bar back when the tweak is off");
         command("/kill @e[type=WitherBoss]");
         waitUntil(() -> BossBar.framesToLive <= 0, 10_000, "boss bar expired after the wither is gone");
+        // Back to the test world's peaceful: on easy, slimes spawn on the flat world and kill the player in the later
+        // survival measurements.
+        command("/difficulty 0");
+        command("/kill @e[type=!Player]");
         pass("boss bar: hidden as without one, back when off");
 
         // 19 tab ping: single player shows no player list; holding Tab must draw and throw nothing.
@@ -2170,7 +2198,8 @@ public final class LegacyGameTest implements ClientModInitializer {
             MinecraftClient.getInstance().player.getHungerManager().setSaturationLevelClient(5.4f);
             return null;
         });
-        waitTicks(3);
+        // The chat's dark background reaches over the number and dims its gold.
+        clearChat();
         int[] satRect = {w / 2 + 92, h - 39, w / 2 + 92 + 22, h - 29};
         BufferedImage noSat = shot("hengst-m2-saturation-none");
         setEnabled(core, "saturation", true);
@@ -2215,15 +2244,18 @@ public final class LegacyGameTest implements ClientModInitializer {
         // 38 overlays: fire with fire resistance (effect 12), pumpkin.
         // Fire-orange pixels in the strip below the horizon and above the hotbar, left of the hand: smoke and flame
         // particles make a baseline comparison unreliable, the overlay's orange is not found elsewhere in the view.
+        // 1.8.9 puts out a burning player in creative and then draws no fire, so this part runs in survival (fire
+        // resistance keeps the damage away); the strip ends above the hearts, whose red would count as fire.
         int[] fireArea = {w / 8, h / 2, w * 5 / 8, h - 40};
-        command("/effect @p 12 1000000 0");
-        settle();
+        command("/gamemode 0");
+        command("/effect @p 12 1000000 0 true");
+        clearChat();
         check(firePixels("hengst-m2-fire-none", fireArea) == 0, "no fire-orange pixels before the fire");
         setEnabled(core, "overlays", true);
         setOption(core, "overlays", "fire_offset", 0.0);
         command("/setblock ~ ~ ~ fire");
         waitUntil(() -> MinecraftClient.getInstance().player.isOnFire(), 3_000, "player burning");
-        settle();
+        clearChat();
         int fire = firePixels("hengst-m2-fire", fireArea);
         check(fire > 0, "fire drawn with fire_offset 0");
         // Fire pixels in the strip per offset step over the option's range 0.05 to 0.2.
@@ -2231,7 +2263,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         for (int i = 0; i < lowered.length; i++) {
             setOption(core, "overlays", "fire_offset", (i + 1) * 0.05);
             command("/setblock ~ ~ ~ fire");
-            settle();
+            clearChat();
             check(onClient(() -> MinecraftClient.getInstance().player.isOnFire()), "still burning for the lowered fire");
             lowered[i] = firePixels("hengst-m2-fire-" + (i + 1) * 5, fireArea);
         }
@@ -2244,23 +2276,25 @@ public final class LegacyGameTest implements ClientModInitializer {
         setOption(core, "overlays", "fire_offset", 0.0);
         setOption(core, "overlays", "fire_hidden", true);
         command("/setblock ~ ~ ~ fire");
-        settle();
+        clearChat();
         check(onClient(() -> MinecraftClient.getInstance().player.isOnFire()), "still burning for the hidden check");
         int hidden = firePixels("hengst-m2-fire-hidden", fireArea);
         check(hidden == 0, "fire hidden with fire resistance: fire pixels " + hidden);
         setOption(core, "overlays", "fire_hidden", false);
         setOption(core, "overlays", "fire_offset", 0.1);
         command("/setblock ~ ~ ~ air");
-        command("/effect @p clear");
+        // Creative puts the burning player out at once (see above); survival kept burning past 10 s here.
+        command("/gamemode 1");
         waitUntil(() -> !MinecraftClient.getInstance().player.isOnFire(), 10_000, "fire out");
+        command("/effect @p clear");
 
         // The pumpkin blur is nearly black at the screen's edge; smoke of the put-out fire may still drift there, so
         // the check counts near-black pixels instead of comparing with a baseline.
         int[] edge = {0, h / 4, w / 10, h / 2 + 20};
-        settle();
+        clearChat();
         double darkBefore = darkFraction(shot("hengst-m2-pumpkin-none"), edge);
         command("/replaceitem entity @p slot.armor.head minecraft:pumpkin");
-        settle();
+        clearChat();
         double darkHidden = darkFraction(shot("hengst-m2-pumpkin-hidden"), edge);
         check(darkHidden < 0.05, "pumpkin_hidden (default): no blur at the edge, dark fraction " + darkHidden
                 + " (before " + darkBefore + ")");
@@ -2275,6 +2309,16 @@ public final class LegacyGameTest implements ClientModInitializer {
         settle();
         pass("overlays: fire lower with fire_offset and gone with fire_hidden, pumpkin blur only with pumpkin_hidden"
                 + " off (no shield on 1.8.9)");
+    }
+
+    /** Lets the feedback of the last commands arrive, then empties the chat, so it stays out of the screenshots. */
+    private static void clearChat() throws Exception {
+        waitTicks(3);
+        onClient(() -> {
+            MinecraftClient.getInstance().inGameHud.getChatHud().clear();
+            return null;
+        });
+        settle();
     }
 
     /** Puts the server's player on the nearest entity of the type (1.8.9 has no /ride), waits until the client rides. */
