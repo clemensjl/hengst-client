@@ -499,7 +499,14 @@ async fn no_dto_or_event_contains_a_token() {
         format!("{{ \"notes\": \"{FAKE}\" "),
     )
     .unwrap();
-    let state = AppState::new(paths.clone(), Endpoints::default());
+    let mut state = AppState::new(paths.clone(), Endpoints::default());
+    // A restore below moves the previous state here, never to the real Recycle Bin.
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    state.trasher = Arc::new(move |p: &std::path::Path| {
+        std::fs::rename(p, bin.join(p.file_name().unwrap()))?;
+        Ok(())
+    });
 
     let mut seen: Vec<String> = Vec::new();
     let list = instances_list_impl(&state).await.unwrap().instances;
@@ -583,6 +590,39 @@ async fn no_dto_or_event_contains_a_token() {
     .await
     .unwrap_err();
     seen.push(serde_json::to_string(&refused).unwrap());
+    // Backups of the instance with the fake token: the events, the list and a restore.
+    {
+        use hengst_desktop_lib::commands::backups;
+        use hengst_desktop_lib::dto::backups::BackupEvent;
+        let events: Arc<Mutex<Vec<BackupEvent>>> = Arc::default();
+        let sink = events.clone();
+        backups::create(
+            &state,
+            "9.9".into(),
+            Arc::new(move |e| sink.lock().unwrap().push(e)),
+        )
+        .await
+        .unwrap();
+        let start = Instant::now();
+        while !matches!(
+            events.lock().unwrap().last(),
+            Some(BackupEvent::Created { .. } | BackupEvent::Failed { .. })
+        ) {
+            assert!(start.elapsed() < Duration::from_secs(30), "no end");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for e in events.lock().unwrap().iter() {
+            seen.push(serde_json::to_string(e).unwrap());
+        }
+        let list = backups::list(&state, "9.9".into()).await.unwrap();
+        assert_eq!(list.len(), 1, "the backup is covered");
+        seen.push(serde_json::to_string(&list).unwrap());
+        let restored = backups::restore(&state, "9.9".into(), list[0].name.clone(), false)
+            .await
+            .unwrap();
+        assert!(!restored.reset.is_empty(), "the Java path is covered");
+        seen.push(serde_json::to_string(&restored).unwrap());
+    }
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

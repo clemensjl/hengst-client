@@ -158,6 +158,11 @@ const ALL_CODES = [
   "gpuPreference",
   "companionManualCopy",
   "companionUnsupported",
+  "backupInvalid",
+  "backupTooLarge",
+  "backupNotFound",
+  "backupOtherInstance",
+  "notEnoughSpace",
 ];
 
 describe("wire codes and copy groups", () => {
@@ -440,5 +445,15 @@ describe("outcomes that do not claim that nothing was deleted", () => {
     expect(describeError(pending, en).body).toBe(
       "An earlier delete has not finished. Restart the app and check the folder and the Recycle Bin.",
     );
+  });
+
+  it("missing space names both amounts in the number format of the language", () => {
+    const space = dto("notEnoughSpace", { neededMb: "12288", freeMb: "1500" });
+    expect(describeError(space, en).body).toContain("12,288 MB");
+    expect(describeError(space, en).body).toContain("1,500 MB");
+    expect(describeError(space, de).body).toContain("12.288 MB");
+    // Not numbers: left out, never shown raw.
+    const odd = describeError(dto("notEnoughSpace", { neededMb: "x" }), en).body;
+    expect(odd).not.toContain("x MB");
   });
 });

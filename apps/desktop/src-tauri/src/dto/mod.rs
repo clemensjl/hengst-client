@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod app;
+pub mod backups;
 pub mod bench;
 pub mod companion;
 pub mod content;
@@ -116,4 +117,8 @@ pub const ALL_TYPES: &[Export] = &[
     bench::BenchEnvironmentDto::export_all,
     bench::BenchReportDto::export_all,
     bench::BenchEvent::export_all,
+    backups::BackupDto::export_all,
+    backups::BackupEvent::export_all,
+    backups::BackupResetDto::export_all,
+    backups::RestoredDto::export_all,
 ];

@@ -84,6 +84,8 @@ pub enum ContentOp {
     Pack,
     /// A measurement (`bench.rs`) in its benchmark instances.
     Bench,
+    /// Backing up or restoring an instance (`commands/backups.rs`).
+    Backup,
 }
 
 /// A `.mrpack` the user picked in the dialog, kept for `pack_install`. The path never leaves

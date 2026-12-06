@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod app;
+pub mod backups;
 pub mod bench;
 pub mod companion;
 pub mod content;

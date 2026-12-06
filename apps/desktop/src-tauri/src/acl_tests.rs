@@ -101,6 +101,11 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::packs::pack_install,
             crate::commands::packs::pack_cancel,
             crate::commands::packs::pack_discard,
+            crate::commands::backups::backups_list,
+            crate::commands::backups::backup_create,
+            crate::commands::backups::backup_cancel,
+            crate::commands::backups::backup_restore,
+            crate::commands::backups::backup_delete,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -502,6 +507,69 @@ fn pack_commands_take_no_path_and_only_the_main_window_may_call_them() {
     );
     assert_eq!(cancelled.unwrap(), serde_json::json!(false));
     for cmd in ["pack_install", "pack_cancel", "pack_discard"] {
+        let err = call(&app, "other", cmd).unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
+    }
+}
+
+/// The backup commands take an instance id and a backup name from the list, never a path; only
+/// the main window may call them.
+#[test]
+fn backup_commands_take_no_path_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    for (cmd, body, code) in [
+        (
+            "backups_list",
+            serde_json::json!({ "instance": "..\\x" }),
+            "instanceNotFound",
+        ),
+        (
+            "backup_restore",
+            serde_json::json!({ "instance": "9.9", "name": "C:\\Users\\x\\a.zip", "otherInstance": false }),
+            "invalidInput",
+        ),
+        (
+            "backup_delete",
+            serde_json::json!({ "instance": "9.9", "name": "..\\..\\instances\\9.9" }),
+            "invalidInput",
+        ),
+        (
+            "backup_delete",
+            serde_json::json!({ "instance": "9.9", "name": "backup-1.zip" }),
+            "backupNotFound",
+        ),
+        (
+            "backup_create",
+            serde_json::json!({ "instance": "missing", "channel": "__CHANNEL__:1" }),
+            "instanceNotFound",
+        ),
+    ] {
+        let err = call_with(&app, "main", cmd, InvokeBody::Json(body)).unwrap_err();
+        assert_eq!(err["code"], code, "{cmd}: {err}");
+    }
+    // A path is not an argument at all.
+    let err = call_with(
+        &app,
+        "main",
+        "backup_restore",
+        InvokeBody::Json(serde_json::json!({ "path": "C:\\x.zip", "otherInstance": true })),
+    )
+    .unwrap_err();
+    assert!(err.get("code").is_none(), "an argument error: {err}");
+    let cancelled = call_with(
+        &app,
+        "main",
+        "backup_cancel",
+        InvokeBody::Json(serde_json::json!({ "op": 5 })),
+    );
+    assert_eq!(cancelled.unwrap(), serde_json::json!(false));
+    for cmd in [
+        "backups_list",
+        "backup_create",
+        "backup_cancel",
+        "backup_restore",
+        "backup_delete",
+    ] {
         let err = call(&app, "other", cmd).unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
     }

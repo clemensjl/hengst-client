@@ -78,6 +78,11 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   companionManualCopy: keys("companionManualCopy"),
   companionUnsupported: keys("companionUnsupported"),
   gpuPreference: keys("gpuPreference"),
+  backupInvalid: keys("backupInvalid"),
+  backupTooLarge: keys("backupTooLarge"),
+  backupNotFound: keys("backupNotFound"),
+  backupOtherInstance: keys("backupOtherInstance"),
+  notEnoughSpace: keys("notEnoughSpace"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];
@@ -95,6 +100,9 @@ const COPY_PARAMS = [
   "limit",
   "host",
 ] as const;
+
+/** Params that are whole numbers; the copy shows them in the UI language (DESIGN.md 3.3). */
+const NUMBER_PARAMS = ["neededMb", "freeMb"] as const;
 
 /**
  * Where an error shows up, for codes whose wording depends on it: `errors.<code>.<context>.title`
@@ -116,10 +124,15 @@ export function describeError(
   t: TFunction,
   context?: ErrorContext,
 ): { title: string; body: string; actionLabel?: string } {
-  const values: Record<string, string> = {};
+  const values: Record<string, string | number> = {};
   for (const key of COPY_PARAMS) {
     const value = dto.params[key];
     if (value !== undefined) values[key] = value;
+  }
+  // As numbers: the copy formats them in the language it is shown in (`{{neededMb, number}}`).
+  for (const key of NUMBER_PARAMS) {
+    const value = Number(dto.params[key]);
+    if (dto.params[key] !== undefined && Number.isFinite(value)) values[key] = value;
   }
   // A code this bundle does not know (a newer backend) shows the internal copy.
   const code = dto.code in errorKeys ? dto.code : "internal";

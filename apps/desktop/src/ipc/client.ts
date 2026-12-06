@@ -1,6 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AccountsDto } from "./bindings/AccountsDto";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { BackupDto } from "./bindings/BackupDto";
+import type { BackupEvent } from "./bindings/BackupEvent";
 import type { BenchEvent } from "./bindings/BenchEvent";
 import type { BenchOfferDto } from "./bindings/BenchOfferDto";
 import type { CategoryDto } from "./bindings/CategoryDto";
@@ -42,6 +44,7 @@ import type { PlayEvent } from "./bindings/PlayEvent";
 import type { ProfileIdDto } from "./bindings/ProfileIdDto";
 import type { ProfilePlanDto } from "./bindings/ProfilePlanDto";
 import type { ProfilesDto } from "./bindings/ProfilesDto";
+import type { RestoredDto } from "./bindings/RestoredDto";
 import type { SettingsDto } from "./bindings/SettingsDto";
 import type { SettingsPatch } from "./bindings/SettingsPatch";
 import type { StopResult } from "./bindings/StopResult";
@@ -380,4 +383,29 @@ export const api = {
   },
   /** `true` if the measurement was running; its current game ends and it reports `cancelled`. */
   benchCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("bench_cancel", { op })),
+  /** The instance's own backups, newest first. No path travels: a backup is its `name`. */
+  backupsList: (instance: string): Promise<BackupDto[]> =>
+    guard(invoke<BackupDto[]>("backups_list", { instance })),
+  /**
+   * Backs the instance up; `onEvent` gets `started` with the operation id first (it can arrive
+   * before this resolves), then one of `created`, `failed`, `cancelled`. `instanceRunning` while
+   * its game runs, `busy` while another operation runs on it.
+   */
+  backupCreate: (instance: string, onEvent: (e: BackupEvent) => void): Promise<number> => {
+    const channel = new Channel<BackupEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("backup_create", { instance, channel }));
+  },
+  /** `true` if the backup was running; it ends with `cancelled` and leaves no file. */
+  backupCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("backup_cancel", { op })),
+  /**
+   * Replaces the instance with its backup `name` (from `backupsList`); the previous state goes to
+   * the Recycle Bin. `otherInstance` only after the user confirmed restoring a backup of an
+   * earlier instance (`backupOtherInstance` otherwise).
+   */
+  backupRestore: (instance: string, name: string, otherInstance: boolean): Promise<RestoredDto> =>
+    guard(invoke<RestoredDto>("backup_restore", { instance, name, otherInstance })),
+  /** Deletes the backup file `name` for good; the instance is not touched. */
+  backupDelete: (instance: string, name: string): Promise<void> =>
+    guard(invoke<void>("backup_delete", { instance, name })),
 };

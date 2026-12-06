@@ -127,6 +127,18 @@ pub enum ErrorCode {
     CompanionManualCopy,
     /// This build has no Hengst mod for `params.loader` on game version `params.game`.
     CompanionUnsupported,
+    /// The backup is damaged, unsafe, of another instance or from a newer build; nothing was
+    /// changed. The reason is in the detail only.
+    BackupInvalid,
+    /// The backup (or the instance to back up) is larger than the launcher accepts.
+    BackupTooLarge,
+    /// The named backup is not one of the instance's own (any more).
+    BackupNotFound,
+    /// The backup was made of an earlier instance with the same id; restoring it needs
+    /// `otherInstance`.
+    BackupOtherInstance,
+    /// The drive lacks space: `params.neededMb` and `params.freeMb` (whole MiB).
+    NotEnoughSpace,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

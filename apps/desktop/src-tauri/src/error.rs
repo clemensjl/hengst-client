@@ -167,14 +167,20 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         // The shipped manifest is checked by a test; a plan that is not the manifest's jar is
         // refused with it too (no command makes one).
         Error::CompanionData(_) => (ErrorCode::Internal, None),
+        // The reason of an invalid backup is the core's fixed English text: in the detail only.
+        Error::BackupInvalid(_) => (ErrorCode::BackupInvalid, None),
+        Error::BackupTooLarge => (ErrorCode::BackupTooLarge, None),
+        // The name is the web view's own argument (from `backups_list`): no param needed.
+        Error::BackupNotFound { .. } => (ErrorCode::BackupNotFound, None),
+        Error::BackupOtherInstance { .. } => (ErrorCode::BackupOtherInstance, None),
+        Error::NotEnoughSpace { needed_mb, free_mb } => {
+            put("neededMb", needed_mb.to_string());
+            put("freeMb", free_mb.to_string());
+            (ErrorCode::NotEnoughSpace, None)
+        }
         // Phase 8: the app has no view for these yet (the CLI has); codes of their own come with
         // the views.
-        Error::BackupInvalid(_)
-        | Error::BackupTooLarge
-        | Error::BackupNotFound { .. }
-        | Error::BackupOtherInstance { .. }
-        | Error::NotEnoughSpace { .. }
-        | Error::ImportInvalid(_)
+        Error::ImportInvalid(_)
         | Error::ImportTooLarge
         | Error::ServerListInvalid(_)
         | Error::ServerAddressInvalid
@@ -1089,18 +1095,20 @@ mod mapping_tests {
                 None,
                 &[],
             ),
+            // The reason of an invalid backup stays in the detail; the name of a backup is the
+            // web view's own argument and needs no param.
             row(
                 Error::BackupInvalid("the backup contains a link".into()),
-                ErrorCode::Internal,
+                ErrorCode::BackupInvalid,
                 None,
                 &[],
             ),
-            row(Error::BackupTooLarge, ErrorCode::Internal, None, &[]),
+            row(Error::BackupTooLarge, ErrorCode::BackupTooLarge, None, &[]),
             row(
                 Error::BackupNotFound {
                     name: "backup-1.zip".into(),
                 },
-                ErrorCode::Internal,
+                ErrorCode::BackupNotFound,
                 None,
                 &[],
             ),
@@ -1108,7 +1116,7 @@ mod mapping_tests {
                 Error::BackupOtherInstance {
                     name: "backup-1.zip".into(),
                 },
-                ErrorCode::Internal,
+                ErrorCode::BackupOtherInstance,
                 None,
                 &[],
             ),
@@ -1117,9 +1125,9 @@ mod mapping_tests {
                     needed_mb: 2048,
                     free_mb: 10,
                 },
-                ErrorCode::Internal,
+                ErrorCode::NotEnoughSpace,
                 None,
-                &[],
+                &[("freeMb", "10"), ("neededMb", "2048")],
             ),
             row(
                 Error::ImportInvalid("the source changed".into()),
@@ -1542,10 +1550,15 @@ mod mapping_tests {
             ErrorCode::GpuPreference => "gpuPreference",
             ErrorCode::CompanionManualCopy => "companionManualCopy",
             ErrorCode::CompanionUnsupported => "companionUnsupported",
+            ErrorCode::BackupInvalid => "backupInvalid",
+            ErrorCode::BackupTooLarge => "backupTooLarge",
+            ErrorCode::BackupNotFound => "backupNotFound",
+            ErrorCode::BackupOtherInstance => "backupOtherInstance",
+            ErrorCode::NotEnoughSpace => "notEnoughSpace",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 72] = [
+    const ALL_CODES: [ErrorCode; 77] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1618,6 +1631,11 @@ mod mapping_tests {
         ErrorCode::GpuPreference,
         ErrorCode::CompanionManualCopy,
         ErrorCode::CompanionUnsupported,
+        ErrorCode::BackupInvalid,
+        ErrorCode::BackupTooLarge,
+        ErrorCode::BackupNotFound,
+        ErrorCode::BackupOtherInstance,
+        ErrorCode::NotEnoughSpace,
     ];
 
     #[test]

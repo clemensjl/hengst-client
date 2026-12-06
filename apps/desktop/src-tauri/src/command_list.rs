@@ -58,7 +58,12 @@ macro_rules! with_commands {
             companion::companion_plan,
             bench::bench_offer,
             bench::bench_start,
-            bench::bench_cancel
+            bench::bench_cancel,
+            backups::backups_list,
+            backups::backup_create,
+            backups::backup_cancel,
+            backups::backup_restore,
+            backups::backup_delete
         )
     };
 }
