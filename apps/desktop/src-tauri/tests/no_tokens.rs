@@ -623,6 +623,35 @@ async fn no_dto_or_event_contains_a_token() {
         assert!(!restored.reset.is_empty(), "the Java path is covered");
         seen.push(serde_json::to_string(&restored).unwrap());
     }
+    // The crash analysis of the instance, whose files quote the fake token in the shapes the
+    // game and the launchers write it, and the exported report.
+    {
+        use hengst_desktop_lib::commands::crash;
+        let folder = paths.instance("9.9");
+        std::fs::create_dir_all(folder.join("logs")).unwrap();
+        std::fs::create_dir_all(folder.join("crash-reports")).unwrap();
+        std::fs::write(
+            folder.join("logs").join("latest.log"),
+            format!("[main/INFO]: --accessToken {FAKE} --version 9.9\n[main/ERROR]: java.lang.OutOfMemoryError: --accessToken {FAKE}"),
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("crash-reports").join("crash-2026-12-06_14.05.11-client.txt"),
+            format!("---- Minecraft Crash Report ----\nDescription: session token:{FAKE}:aabb\n\njava.lang.IllegalStateException: token:{FAKE}:aabb"),
+        )
+        .unwrap();
+        let report = crash::analyze(&state, "9.9".into()).await.unwrap();
+        assert_eq!(report.sources.len(), 2, "the crash files are covered");
+        seen.push(serde_json::to_string(&report).unwrap());
+        let out = dir.path().join("crash-report.txt");
+        let saved = crash::export_to(&state, "9.9".into(), Some(out.clone()), 1)
+            .await
+            .unwrap();
+        seen.push(serde_json::to_string(&saved).unwrap());
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.contains("Out of memory"), "the report is covered");
+        seen.push(text);
+    }
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

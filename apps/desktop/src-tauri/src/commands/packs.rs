@@ -68,15 +68,16 @@ fn sha256_of(file: &Path) -> hengst_core::Result<[u8; 32]> {
     Ok(hasher.finalize().into())
 }
 
-/// The path the `e2e` harness put into `<root>/e2e-pick.txt` instead of the dialog.
+/// The path the `e2e` harness put into `<root>/e2e-pick.txt` instead of the dialog (also the
+/// target of `crash_export`'s save dialog).
 #[cfg(feature = "e2e")]
-fn e2e_pick(root: &Path) -> Option<PathBuf> {
+pub(crate) fn e2e_pick(root: &Path) -> Option<PathBuf> {
     crate::e2e_hook::take_pick(root)
 }
 
 /// Any other build never reads the pick file.
 #[cfg(not(feature = "e2e"))]
-fn e2e_pick(_root: &Path) -> Option<PathBuf> {
+pub(crate) fn e2e_pick(_root: &Path) -> Option<PathBuf> {
     None
 }
 

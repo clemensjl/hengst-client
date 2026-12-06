@@ -48,7 +48,8 @@ pub fn take(root: &Path) -> Option<Request> {
 }
 
 /// The file that stands in for the `.mrpack` dialog: `<root>/e2e-pick.txt` holding the path of
-/// the pack. WebDriver cannot drive the native file dialog.
+/// the pack (or, for "Save report…" of the crash analysis, the path to write). WebDriver cannot
+/// drive the native file dialog.
 pub const PICK_FILE: &str = "e2e-pick.txt";
 
 /// The path in the pick file, which is removed; `None` when there is none (then the real dialog

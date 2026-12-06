@@ -5,8 +5,8 @@
 //! Security notes (the reviewer's checklist):
 //! - Files are chosen from directory listings only (fixed name patterns, the `MAX_LISTED`
 //!   greatest matching names of at most `MAX_SCANNED` entries per folder), never from anything a
-//!   log says. Names with control or bidi characters or over `SOURCE_NAME_CHARS` characters are
-//!   skipped. Folders and files that are links or reparse points are not read
+//!   log says. Names with control, bidi or invisible characters or over `SOURCE_NAME_CHARS`
+//!   characters are skipped. Folders and files that are links or reparse points are not read
 //!   (`symlink_metadata` before, `open_plain` on the handle).
 //! - Bounded reads: at most `REPORT_BYTES` from the start of a crash report or JVM crash file and
 //!   the last `LOG_BYTES` of the log; invalid UTF-8 is replaced.
@@ -18,8 +18,9 @@
 //!   percent-encoded), then values after `--accessToken`, the token in `token:<token>:<uuid>`
 //!   session arguments, JWT-shaped strings, the launcher's data folder (`<data>`, wherever it
 //!   lies), the user profile folder (`USERPROFILE`), any `X:\Users\<name>`, `/home/<name>` or
-//!   `/Users/<name>`, and the account name (`USERNAME`) as a path part are replaced; control and
-//!   bidi characters are removed and the text is cut to `EVIDENCE_CHARS` characters.
+//!   `/Users/<name>`, and the account name (`USERNAME`) as a path part are replaced; control,
+//!   bidi and invisible characters are removed (`crate::text`) and the text is cut to
+//!   `EVIDENCE_CHARS` characters.
 
 use crate::game::Redactor;
 use crate::instances::{instance_dir, is_link, open_plain};
@@ -338,24 +339,14 @@ fn redact(text: &str, hide: &Hide) -> String {
     s
 }
 
-/// Control and bidi characters: never shown.
+/// Control, bidi and invisible characters: never shown (`crate::text::hidden`).
 fn hidden_char(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
-        )
+    crate::text::hidden(c)
 }
 
-/// Without control and bidi characters, trimmed, at most `max` characters.
+/// Without hidden characters, trimmed, at most `max` characters (`crate::text::plain`).
 fn cut(text: &str, max: usize) -> String {
-    text.chars()
-        .filter(|c| !hidden_char(*c))
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(max)
-        .collect()
+    crate::text::plain(text, max)
 }
 
 /// A mod name or id from a log, reduced to letters, digits and `space _ . + - ( )`.

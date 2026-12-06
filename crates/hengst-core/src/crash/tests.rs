@@ -241,6 +241,25 @@ fn evidence_is_cut_and_has_no_control_characters() {
     assert!(!shown.chars().any(char::is_control), "{shown:?}");
 }
 
+/// The shared filter of `crate::text`: invisible characters (zero width, separators, BOM) go too,
+/// in the evidence, the description and mod names.
+#[test]
+fn invisible_characters_are_removed_like_in_other_foreign_text() {
+    let shown = first("java.lang.OutOfMemoryError: Ja\u{200B}va\u{2028} he\u{FEFF}ap\u{2060}")
+        .evidence
+        .unwrap();
+    assert_eq!(shown, "java.lang.OutOfMemoryError: Java heap");
+    let findings = analyze_text(
+        "---- Minecraft Crash Report ----\nDescription: Ticking\u{200D} entity\u{2029}",
+    );
+    assert_eq!(
+        findings[0].cause,
+        Cause::Unknown {
+            description: Some("Ticking entity".into())
+        }
+    );
+}
+
 // Files of an instance
 
 fn instance() -> (tempfile::TempDir, Paths, String, std::path::PathBuf) {

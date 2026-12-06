@@ -63,7 +63,9 @@ macro_rules! with_commands {
             backups::backup_create,
             backups::backup_cancel,
             backups::backup_restore,
-            backups::backup_delete
+            backups::backup_delete,
+            crash::crash_analyze,
+            crash::crash_export
         )
     };
 }

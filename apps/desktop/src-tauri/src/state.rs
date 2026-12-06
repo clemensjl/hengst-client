@@ -37,6 +37,8 @@ pub struct AppState {
     pub instance_lock: Arc<tokio::sync::Mutex<()>>,
     /// The `.mrpack` file dialog: one at a time.
     pub pack_dialog: JavaDialog,
+    /// The save dialog of a crash report: one at a time.
+    pub crash_dialog: JavaDialog,
     /// The instance the app is preparing or running. A game of an earlier session of the app is not
     /// in here; its run lock (`hengst_core::runlock`) covers it in `play` and `instance_delete`. A
     /// game the CLI started is invisible to the app and not covered. Only `game` changes it, together with its state; a start sets it
@@ -125,6 +127,7 @@ impl AppState {
             operations: Operations::default(),
             instance_lock: Arc::new(tokio::sync::Mutex::new(())),
             pack_dialog: JavaDialog::default(),
+            crash_dialog: JavaDialog::default(),
             active_instance,
             trasher: Arc::new(crate::recycle::move_to_recycle_bin),
             java_dialog: JavaDialog::default(),

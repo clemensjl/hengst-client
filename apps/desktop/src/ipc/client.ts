@@ -12,6 +12,8 @@ import type { CompanionStatusDto } from "./bindings/CompanionStatusDto";
 import type { ContentEvent } from "./bindings/ContentEvent";
 import type { ContentQueryDto } from "./bindings/ContentQueryDto";
 import type { ContentVersionDto } from "./bindings/ContentVersionDto";
+import type { CrashExportResult } from "./bindings/CrashExportResult";
+import type { CrashReportDto } from "./bindings/CrashReportDto";
 import type { CreateInstanceRequest } from "./bindings/CreateInstanceRequest";
 import type { InstallPlanDto } from "./bindings/InstallPlanDto";
 import type { InstalledItemDto } from "./bindings/InstalledItemDto";
@@ -408,4 +410,13 @@ export const api = {
   /** Deletes the backup file `name` for good; the instance is not touched. */
   backupDelete: (instance: string, name: string): Promise<void> =>
     guard(invoke<void>("backup_delete", { instance, name })),
+  /** The causes in the instance's newest crash files. No path travels in; sources are file names. */
+  crashAnalyze: (instance: string): Promise<CrashReportDto> =>
+    guard(invoke<CrashReportDto>("crash_analyze", { instance })),
+  /**
+   * "Save report…": Rust opens the save dialog, analyzes again and writes the report there. The
+   * answer is `saved` or `cancelled`, never the path; `busy` while a save dialog is open.
+   */
+  crashExport: (instance: string): Promise<CrashExportResult> =>
+    guard(invoke<CrashExportResult>("crash_export", { instance })),
 };

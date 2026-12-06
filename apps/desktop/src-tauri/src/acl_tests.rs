@@ -106,6 +106,7 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::backups::backup_cancel,
             crate::commands::backups::backup_restore,
             crate::commands::backups::backup_delete,
+            crate::commands::crash::crash_analyze,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -572,6 +573,43 @@ fn backup_commands_take_no_path_and_only_the_main_window_may_call_them() {
     ] {
         let err = call(&app, "other", cmd).unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
+    }
+}
+
+/// The crash analysis takes an instance id, never a path; only the main window may call it.
+/// `crash_export` (generic over the runtime, as `pack_choose`) is granted to the main window by
+/// the same capability; its checks are in `commands::crash::tests`.
+#[test]
+fn crash_commands_take_no_path_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    for instance in ["..\\x", "C:\\Users\\x\\instances\\9.9", "missing"] {
+        let err = call_with(
+            &app,
+            "main",
+            "crash_analyze",
+            InvokeBody::Json(serde_json::json!({ "instance": instance })),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "instanceNotFound", "{instance}: {err}");
+    }
+    let err = call_with(
+        &app,
+        "main",
+        "crash_analyze",
+        InvokeBody::Json(serde_json::json!({ "path": "C:\\x" })),
+    )
+    .unwrap_err();
+    assert!(err.get("code").is_none(), "an argument error: {err}");
+    let err = call(&app, "other", "crash_analyze").unwrap_err();
+    assert!(err.to_string().contains("not allowed"), "{err}");
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    let granted = capability["permissions"].as_array().unwrap();
+    for permission in ["allow-crash-analyze", "allow-crash-export"] {
+        assert!(
+            granted.iter().any(|p| p == permission),
+            "{permission} is not granted"
+        );
     }
 }
 
