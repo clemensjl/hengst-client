@@ -281,6 +281,13 @@ Hier wird nicht gebaut, bis eine Antwort da ist.
 3. **mclo.gs als Dienst:** Der Upload sendet Logs an einen Dienst Dritter (Betreiber Aternos GmbH, Deutschland). Soll er in v0.9 enthalten sein, und muss die Datenschutzerklärung der künftigen Projektseite ihn nennen (legal-at)?
 4. **`modrinth://` überhaupt anbieten?** Der Plan baut es als Schalter, standardmäßig aus. Falls Modrinth das Übernehmen ihres Schemas durch Dritte nicht wünscht, entfällt es ganz.
 
+### Entscheidungen des Koordinators (06.12.2026)
+
+- **Skin-Vorschau (Frage 1):** flach in 2D, Vorder- und Rückseite, keine 3D-Renders und keine neue Frontend-Abhängigkeit. Grund: DESIGN.md verbietet Skin-Renders in der Oberfläche.
+- **Log-Upload zu mclo.gs (Frage 3, Task 8.6):** nicht in Phase 8. Der Absturzbericht lässt sich stattdessen geschwärzt in eine Datei exportieren. Grund: der Datenschutz beim Senden an einen Dritten ist ungeklärt.
+- **Deep Links (Frage 4, Task 8.10):** `hengst://` und `modrinth://` sind auf Phase 9 verschoben, zusammen mit dem Installer; in Phase 8 wird dazu nichts gebaut. Grund: das Registrieren eines Protokolls ist ein Eingriff in die Windows-Registry und gehört zum Installer.
+- **Übersetzungsplattform (Frage 2):** vertagt. In Phase 8 nur die technische Grundlage (alle Texte über die Sprachdateien, Prüfung auf fehlende Schlüssel). Grund: beide Plattformen brauchen ein Konto des Inhabers, die Grundlage ist davon unabhängig.
+
 ---
 
 ## Stand der Umsetzung
