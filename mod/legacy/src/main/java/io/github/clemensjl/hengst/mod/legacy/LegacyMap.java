@@ -5,6 +5,7 @@ import java.util.function.IntUnaryOperator;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.player.ClientPlayerEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.chunk.Chunk;
 
@@ -14,7 +15,7 @@ import net.minecraft.world.chunk.Chunk;
  * <p>Surface: only chunks the client holds ({@code ClientChunkProvider.getChunk} hands out an empty chunk for every
  * other one, so {@code Chunk.isEmpty()} is the loaded check; {@code chunkExists} is always true on the client), the top
  * from the chunk's height map, the colour from {@code Block.getMaterialColor} as the game's maps use it. No entities,
- * nothing below the surface. One instance; nothing is allocated per column.
+ * below the top only in the Nether, at the player's level ({@link #column}). One instance; nothing is allocated per column.
  */
 final class LegacyMap implements MapView {
     /** Blocks without a map colour skipped below the top before a column stays dark. */
@@ -44,7 +45,10 @@ final class LegacyMap implements MapView {
         columnX = x;
         columnZ = z;
         try {
-            return surface(chunk.getHighestBlockY(x & 15, z & 15), colourAt);
+            ClientPlayerEntity p = MinecraftClient.getInstance().player;
+            boolean sliced = p != null && w.dimension != null && ceiling(w.dimension.getType());
+            int playerY = sliced ? (int) Math.floor(p.y) : 0;
+            return column(sliced, chunk.getHighestBlockY(x & 15, z & 15), playerY, colourAt);
         } finally {
             world = null;
         }
@@ -110,6 +114,34 @@ final class LegacyMap implements MapView {
      */
     static double cameraCoord(double feet, double eye, double offset, int perspective) {
         return perspective == 0 ? feet + eye : feet + offset;
+    }
+
+    /** Blocks below the player's head the Nether map looks for a floor before a column stays dark. */
+    static final int SLICE_DEPTH = 32;
+
+    /** Only the Nether (type -1) has a ceiling; the overworld and the End are mapped from the top, as before. */
+    static boolean ceiling(int dimensionType) {
+        return dimensionType == -1;
+    }
+
+    /**
+     * The minimap column. Without a ceiling the top surface ({@link #surface(int, IntUnaryOperator)}), wherever the
+     * player is, so the overworld never shows caves. Under a ceiling the level of the player: from the head block
+     * ({@code playerY + 1}, never above the top block) down at most {@link #SLICE_DEPTH} blocks, never below 0, the
+     * first block with a map colour (a wall at head height, else the floor); {@link MapView#UNLOADED} if none.
+     */
+    static long column(boolean ceiling, int top, int playerY, IntUnaryOperator colourAt) {
+        if (!ceiling) {
+            return surface(top, colourAt);
+        }
+        int start = Math.min(playerY + 1, top - 1);
+        for (int y = start; y >= 0 && y >= start - SLICE_DEPTH; y--) {
+            int c = colourAt.applyAsInt(y);
+            if (c != 0) {
+                return MapView.pack(y, c);
+            }
+        }
+        return UNLOADED;
     }
 
     static float fov(float lastWorldFov) {

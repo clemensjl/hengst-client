@@ -23,6 +23,32 @@ class ModernMapTest {
         assertEquals(MapView.UNLOADED, ModernMap.surface(-64, -64, y -> 0x7FB238));
     }
 
+    static final int ROOF = 0x700200;
+    static final int FLOOR = 0xFF0000;
+    static final int WALL = 0x707070;
+
+    /** A Nether column: roof 120 to 127, a cave from 60 to 119, floor at 59 and below. */
+    static int nether(int y) {
+        return y >= 120 && y <= 127 ? ROOF : y <= 59 ? FLOOR : 0;
+    }
+
+    @Test
+    void under_a_ceiling_the_map_shows_the_players_level_instead_of_the_roof() {
+        assertEquals(MapView.pack(127, ROOF), ModernMap.column(false, 128, 0, 60, ModernMapTest::nether),
+                "without a ceiling the top, wherever the player is: no cave view");
+        assertEquals(ModernMap.surface(128, 0, ModernMapTest::nether),
+                ModernMap.column(false, 128, 0, 60, ModernMapTest::nether));
+        assertEquals(MapView.pack(59, FLOOR), ModernMap.column(true, 128, 0, 60, ModernMapTest::nether),
+                "the floor the player stands on");
+        assertEquals(MapView.pack(61, WALL),
+                ModernMap.column(true, 128, 0, 60, y -> y == 61 ? WALL : nether(y)), "a wall at head height");
+        assertEquals(MapView.pack(127, ROOF), ModernMap.column(true, 128, 0, 130, ModernMapTest::nether),
+                "on top of the roof: the roof");
+        assertEquals(MapView.UNLOADED, ModernMap.column(true, 128, 0, 100, y -> y < 40 ? FLOOR : 0),
+                "a drop deeper than the slice stays dark");
+        assertEquals(MapView.UNLOADED, ModernMap.column(true, 128, 0, 0, y -> y < 0 ? FLOOR : 0), "never below minY");
+    }
+
     @Test
     void the_screenshot_folder_is_the_games_own_below_the_instance() {
         File game = new File("instance");

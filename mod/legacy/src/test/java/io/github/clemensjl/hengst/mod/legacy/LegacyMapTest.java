@@ -74,6 +74,21 @@ class LegacyMapTest {
     }
 
     @Test
+    void only_the_nether_is_mapped_at_the_players_level() {
+        assertTrue(LegacyMap.ceiling(-1));
+        assertFalse(LegacyMap.ceiling(0), "the overworld never gets a cave view");
+        assertFalse(LegacyMap.ceiling(1));
+        assertFalse(LegacyMap.ceiling(7));
+        // roof 120 to 127, a cave from 60 to 119, floor at 59 and below
+        java.util.function.IntUnaryOperator nether = y -> y >= 120 && y <= 127 ? 0x700200 : y <= 59 ? 0xFF0000 : 0;
+        assertEquals(MapView.pack(127, 0x700200), LegacyMap.column(false, 128, 60, nether), "the top, as before");
+        assertEquals(MapView.pack(59, 0xFF0000), LegacyMap.column(true, 128, 60, nether));
+        assertEquals(MapView.pack(127, 0x700200), LegacyMap.column(true, 128, 130, nether), "on the roof");
+        assertEquals(MapView.UNLOADED, LegacyMap.column(true, 128, 100, y -> y < 40 ? 1 : 0), "deeper than the slice");
+        assertEquals(MapView.UNLOADED, LegacyMap.column(true, 128, 0, y -> y < 0 ? 1 : 0));
+    }
+
+    @Test
     void the_marker_fov_is_the_last_world_fov_or_the_default() {
         assertEquals(70f, LegacyMap.fov(Float.NaN));
         assertEquals(70f, LegacyMap.fov(-1f));

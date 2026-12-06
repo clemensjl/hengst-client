@@ -23,7 +23,8 @@ import java.util.List;
  *
  * <ul>
  *   <li>Fair by construction: it reads only {@link MapView}, the top surface of chunks the client holds. No entities,
- *       no players, nothing below the surface (no cave view); in the Nether that is the roof.</li>
+ *       no players. In a dimension without a ceiling the top surface, never a cave view; in a dimension with a ceiling
+ *       (the Nether) the adapters map the level of the player instead of the roof.</li>
  *   <li>Cost: at most {@link #BUDGET} columns per client tick (a full picture every {@link #TICKS_PER_SCAN} ticks), at
  *       most one texture upload per tick, nothing in the frame but one image and a few rectangles; no allocation after
  *       the texture exists. Moving shifts the picture instead of reading it again. No thread.</li>
