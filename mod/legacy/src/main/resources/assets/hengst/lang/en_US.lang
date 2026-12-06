@@ -4,4 +4,6 @@ key.hengst.stopwatch.toggle=Stopwatch start/stop
 key.hengst.stopwatch.reset=Stopwatch reset
 key.hengst.toggle_sprint.sprint=Toggle sprint
 key.hengst.toggle_sprint.sneak=Toggle sneak
+key.hengst.zoom.hold=Zoom (hold)
+key.hengst.freelook.hold=Freelook (hold)
 key.categories.hengst=Hengst

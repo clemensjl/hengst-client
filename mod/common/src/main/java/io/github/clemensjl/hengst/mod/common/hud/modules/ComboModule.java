@@ -84,6 +84,14 @@ public final class ComboModule extends TextHudModule {
         }
     }
 
+    /** A lock (spec 9) or any other stop ends the combo. */
+    @Override
+    public void onGateChanged(boolean active) {
+        if (!active) {
+            count = 0;
+        }
+    }
+
     @Override
     public void tick(HudContext ctx, ModuleConfig cfg) {
         GameView game = ctx.platform().game();

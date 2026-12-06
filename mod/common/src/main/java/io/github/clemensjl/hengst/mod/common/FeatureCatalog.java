@@ -5,7 +5,12 @@ import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.FreelookTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitboxTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.StaticFovTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ZoomTweak;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OldAnimationsTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
@@ -53,6 +58,7 @@ public final class FeatureCatalog {
         all.add(new ServerAddressModule());
         all.add(new MemoryModule());
         all.add(new ComboModule());
+        all.add(new ReachModule());
         all.add(new ItemCounterModule());
         all.add(new SpeedModule());
         all.add(new ResourcePackModule());
@@ -62,10 +68,14 @@ public final class FeatureCatalog {
         all.add(new SaturationTweak());
         all.add(new StopwatchModule());
         all.add(new CooldownsModule());
+        all.add(new ZoomTweak());
+        all.add(new FreelookTweak());
         all.add(new CrosshairTweak());
         all.add(new HitColorTweak());
         all.add(new OldAnimationsTweak());
+        all.add(new HitboxTweak());
         all.add(new OverlaysTweak());
+        all.add(new StaticFovTweak());
         all.add(new ToggleSprintModule());
         return all;
     }

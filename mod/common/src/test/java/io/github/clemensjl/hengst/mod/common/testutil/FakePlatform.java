@@ -164,6 +164,13 @@ public final class FakePlatform implements Platform, GameView, InputView {
         return playerYaw;
     }
 
+    public float playerPitch;
+
+    @Override
+    public float playerPitch() {
+        return playerPitch;
+    }
+
     @Override
     public boolean hudHidden() {
         return hudHidden;

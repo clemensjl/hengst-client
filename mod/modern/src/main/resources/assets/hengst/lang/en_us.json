@@ -5,5 +5,7 @@
   "key.hengst.stopwatch.reset": "Stopwatch reset",
   "key.hengst.toggle_sprint.sprint": "Toggle sprint",
   "key.hengst.toggle_sprint.sneak": "Toggle sneak",
+  "key.hengst.zoom.hold": "Zoom (hold)",
+  "key.hengst.freelook.hold": "Freelook (hold)",
   "key.category.hengst.main": "Hengst"
 }

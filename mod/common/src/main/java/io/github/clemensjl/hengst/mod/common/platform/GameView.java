@@ -15,6 +15,14 @@ public interface GameView {
 
     float playerYaw();
 
+    /**
+     * The player's pitch in degrees (-90 looking up to 90 looking down), 0 without a player. Read when freelook starts;
+     * must not allocate. The default is 0.
+     */
+    default float playerPitch() {
+        return 0f;
+    }
+
     /** F1. */
     boolean hudHidden();
 

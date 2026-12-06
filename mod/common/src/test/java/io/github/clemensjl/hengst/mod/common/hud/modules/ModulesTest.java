@@ -69,6 +69,7 @@ class ModulesTest {
         assertIdentity(new ComboModule(), "combo", 12);
         assertIdentity(new ItemCounterModule(), "item_counter", 14);
         assertIdentity(new ToggleSprintModule(), "toggle_sprint", 41);
+        assertIdentity(new ReachModule(), "reach", 13);
         // cooldowns (22) is modern only: CooldownsModuleTest
     }
 
@@ -679,7 +680,7 @@ class ModulesTest {
             new CoordinatesModule(), new DirectionModule(), new SpeedModule(), new KeystrokesModule(),
             new ClockModule(), new MemoryModule(), new PingModule(), new ServerAddressModule(), new StopwatchModule(),
             new ArmorModule(), new PotionEffectsModule(), new ResourcePackModule(), new ComboModule(),
-            new ItemCounterModule(), new CooldownsModule(), new ToggleSprintModule()};
+            new ItemCounterModule(), new CooldownsModule(), new ToggleSprintModule(), new ReachModule()};
         FakeCanvas canvas = new FakeCanvas();
         io.github.clemensjl.hengst.mod.common.layout.MutableRect[] rects =
                 new io.github.clemensjl.hengst.mod.common.layout.MutableRect[all.length];
@@ -702,6 +703,9 @@ class ModulesTest {
                 for (int h = 0; h < 999; h++) {
                     ((ComboModule) all[i]).onAttack(1, time.now);
                 }
+            }
+            if (all[i] instanceof ReachModule) { // the longest value the core lets through: "Reach: 64.00"
+                ((ReachModule) all[i]).onReach(64.0, time.now);
             }
             if (all[i] instanceof ToggleSprintModule) { // the longest line of both languages: always sprint
                 c.setOption("always_sprint", true);

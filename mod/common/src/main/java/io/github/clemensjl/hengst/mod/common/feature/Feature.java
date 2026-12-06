@@ -79,4 +79,14 @@ public abstract class Feature {
      * from before the change: do not read it here.
      */
     public void onConfigChanged(ModuleConfig cfg) {}
+
+    /**
+     * Whether the feature runs flipped in a configuration pass: switched on or off, a server lock (spec 9) set or
+     * lifted on joining, leaving or switching servers, or the version support. Called on the client thread after
+     * {@link FeatureState} was published, so {@code active} equals {@code FeatureState.on(number())}; never twice with
+     * the same value in a row. A feature that holds something while it runs (a toggled key, a running stopwatch, a
+     * decoupled camera) lets go here when {@code active} is false. The default does nothing. An exception is logged
+     * once and stops nothing.
+     */
+    public void onGateChanged(boolean active) {}
 }

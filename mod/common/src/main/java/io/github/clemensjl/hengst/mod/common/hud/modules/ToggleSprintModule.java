@@ -107,6 +107,15 @@ public final class ToggleSprintModule extends TextHudModule {
         }
     }
 
+    /** A lock (spec 9) drops both toggles: after leaving the server the player toggles again. */
+    @Override
+    public void onGateChanged(boolean active) {
+        if (!active) {
+            sprintToggled = false;
+            sneakToggled = false;
+        }
+    }
+
     /** Whether the module holds sprint now (a toggle or "always"); the core adds the world and screen checks. */
     public boolean sprintHeld() {
         return alwaysSprint || sprintToggled;

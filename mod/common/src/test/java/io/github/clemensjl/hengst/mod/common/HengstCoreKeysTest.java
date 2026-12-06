@@ -357,10 +357,14 @@ class HengstCoreKeysTest {
         assertEquals("key.hengst.stopwatch.reset", core.keySpecs().get(3).translationKey());
         assertEquals(DefaultKey.NONE, core.keySpecs().get(2).defaultKey());
         assertEquals(DefaultKey.NONE, core.keySpecs().get(3).defaultKey());
-        assertEquals(4, keyIndex("toggle_sprint.sprint")); // M3, feature 41: after the stopwatch (21)
-        assertEquals(5, keyIndex("toggle_sprint.sneak"));
-        assertEquals("key.hengst.toggle_sprint.sprint", core.keySpecs().get(4).translationKey());
-        assertEquals(6, core.keySpecs().size());
+        assertEquals(4, keyIndex("zoom.hold")); // M4, features 23 and 24: after the stopwatch (21)
+        assertEquals(5, keyIndex("freelook.hold"));
+        assertEquals("key.hengst.zoom.hold", core.keySpecs().get(4).translationKey());
+        assertEquals("key.hengst.freelook.hold", core.keySpecs().get(5).translationKey());
+        assertEquals(6, keyIndex("toggle_sprint.sprint")); // M3, feature 41: after them
+        assertEquals(7, keyIndex("toggle_sprint.sneak"));
+        assertEquals("key.hengst.toggle_sprint.sprint", core.keySpecs().get(6).translationKey());
+        assertEquals(8, core.keySpecs().size());
     }
 
     @Test void one_press_through_the_core_toggles_once() {

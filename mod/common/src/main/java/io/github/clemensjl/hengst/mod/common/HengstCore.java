@@ -19,12 +19,21 @@ import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
 import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.FreelookTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitboxTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OldAnimationsTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.StaticFovTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ZoomTweak;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
+import io.github.clemensjl.hengst.mod.common.restrict.Lockable;
+import io.github.clemensjl.hengst.mod.common.restrict.OwnServerLocks;
+import io.github.clemensjl.hengst.mod.common.restrict.ServerRestrictions;
+import io.github.clemensjl.hengst.mod.common.ui.LockView;
 import io.github.clemensjl.hengst.mod.common.hud.CpsCounter;
 import io.github.clemensjl.hengst.mod.common.hud.FrameCounter;
 import io.github.clemensjl.hengst.mod.common.hud.HudContext;
@@ -110,6 +119,8 @@ public final class HengstCore {
     private static final int MAX_KINDS = 4;
     // Key handler failures remembered at once (feature and exception class); further ones stay silent until a success.
     private static final int MAX_KEY_FAILURES = 8;
+    // The largest reach (blocks) the display takes; vanilla attacks reach about 3 to 6.
+    private static final double MAX_REACH = 64.0;
 
     private final Platform platform;
     private final TimeSource time;
@@ -178,12 +189,25 @@ public final class HengstCore {
     private final ToggleSprintModule toggleSprint;
     // The tweaks that run now, rebuilt with every configuration pass; ticked by onClientTick.
     private VanillaTweak[] activeTweaks = new VanillaTweak[0];
+    // M4: the reach display and the camera tweaks the adapters ask.
+    private final ReachModule reach;
+    private final ZoomTweak zoom;
+    private final FreelookTweak freelook;
+    private final HitboxTweak hitboxes;
+    private final StaticFovTweak staticFov;
+    // Server locks (spec 9): the shipped list as passed to start, and the player's own switches from settings.json.
+    private final RestrictionPolicy listPolicy;
+    private final OwnServerLocks ownLocks;
+    // Which features ran after the last configuration pass, for Feature.onGateChanged.
+    private boolean[] lastOn = new boolean[0];
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
         this.platform = platform;
         this.time = time;
-        gate = new FeatureGate(platform.version(), policy);
+        this.listPolicy = policy;
+        // The shipped list (binding) or the player's own switch for this server; both can only switch features off.
+        gate = new FeatureGate(platform.version(), (f, server) -> policy.restricted(f, server) || ownLocked(f, server));
         for (Feature f : FeatureCatalog.create()) {
             registry.register(f);
         }
@@ -197,10 +221,16 @@ public final class HengstCore {
         oldAnimations = (OldAnimationsTweak) registry.byId("old_animations");
         combo = (ComboModule) registry.byId("combo");
         toggleSprint = (ToggleSprintModule) registry.byId("toggle_sprint");
+        reach = (ReachModule) registry.byId("reach");
+        zoom = (ZoomTweak) registry.byId("zoom");
+        freelook = (FreelookTweak) registry.byId("freelook");
+        hitboxes = (HitboxTweak) registry.byId("hitboxes");
+        staticFov = (StaticFovTweak) registry.byId("static_fov");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
         settings = settingsStore.load();
+        ownLocks = OwnServerLocks.fromJson(settings.extra(OwnServerLocks.KEY), platform::logWarning);
         profileName = settings.activeProfile();
         profile = profileStore.load(profileName);
         boolean firstStart = ProfileStore.sameName(profileName, ProfileStore.DEFAULT)
@@ -259,7 +289,8 @@ public final class HengstCore {
 
     /** See the class comment for when to call it. Throws only if the platform itself fails. */
     public static HengstCore start(Platform platform, TimeSource time) {
-        return start(platform, time, Clock.systemDefaultZone());
+        return start(platform, time, Clock.systemDefaultZone(), WallClock.SYSTEM,
+                ServerRestrictions.loadShipped(platform::logWarning));
     }
 
     static HengstCore start(Platform platform, TimeSource time, Clock clock) {
@@ -381,6 +412,7 @@ public final class HengstCore {
                 FeatureState.withdraw(broken);
             }
         }
+        notifyGateChanges(all);
         // After the state: a tweak ticks exactly while FeatureState says it runs (a lock included).
         List<VanillaTweak> on = new ArrayList<VanillaTweak>();
         for (Feature f : all) {
@@ -392,6 +424,40 @@ public final class HengstCore {
         if (!failed) {
             configLogged.clear();
         }
+    }
+
+    /**
+     * Tells every feature whose published state flipped since the last pass (spec 7.3, defined in M4). Before the first
+     * pass every feature counts as off, so a feature that is on from the start hears {@code true} once.
+     */
+    private void notifyGateChanges(List<Feature> all) {
+        int max = 0;
+        for (Feature f : all) {
+            max = Math.max(max, f.number());
+        }
+        boolean[] now = new boolean[max + 1];
+        for (Feature f : all) {
+            if (f.number() < 0) {
+                continue;
+            }
+            boolean on = FeatureState.on(f.number());
+            now[f.number()] = on;
+            boolean before = f.number() < lastOn.length && lastOn[f.number()];
+            if (on != before) {
+                try {
+                    f.onGateChanged(on);
+                } catch (RuntimeException | LinkageError e) {
+                    configFailure("the gate change of " + f.id(), e);
+                }
+            }
+        }
+        lastOn = now;
+    }
+
+    /** The player's own lock for this server (settings.json); false before settings are read. */
+    private boolean ownLocked(Feature f, String server) {
+        OwnServerLocks own = ownLocks;
+        return own != null && own.restricted(f, server);
     }
 
     /** Logs a failure of {@link #applyConfig} once per step or feature and exception class until a clean pass. */
@@ -876,6 +942,81 @@ public final class HengstCore {
     }
 
     /**
+     * 13: the distance in blocks from the player's eyes to the point where the crosshair met the attacked entity, from
+     * the same attack hook as {@link #onAttack}, client thread. Taken only while the reach display runs and only if
+     * finite and from 0 to 64; anything else is dropped. Allocation free.
+     */
+    public void onReach(double distance) {
+        if (!FeatureState.on(ReachModule.NUMBER) || !(distance >= 0.0 && distance <= MAX_REACH)) {
+            return;
+        }
+        reach.onReach(distance, time.nanoTime());
+    }
+
+    /** 23 for the adapters' FOV and mouse hooks. */
+    public ZoomTweak zoomTweak() {
+        return zoom;
+    }
+
+    /** 24 for the adapters' camera and mouse hooks. */
+    public FreelookTweak freelookTweak() {
+        return freelook;
+    }
+
+    /** 36 for the adapters' hitbox hooks. */
+    public HitboxTweak hitboxTweak() {
+        return hitboxes;
+    }
+
+    /** 39 for the adapters' FOV modifier hook. */
+    public StaticFovTweak staticFovTweak() {
+        return staticFov;
+    }
+
+    /**
+     * The server locks as the settings show them, for the server the core knows from the last tick. Client thread.
+     * Package-private: the settings get it, tests use it.
+     */
+    LockView lockView() {
+        return new LockView() {
+            @Override
+            public String server() {
+                return ownLocks.hostOf(lastServer);
+            }
+
+            @Override
+            public boolean lockable(Feature f) {
+                return Lockable.is(f.id());
+            }
+
+            @Override
+            public boolean listLocked(Feature f) {
+                return lastServer != null && listPolicy.restricted(f, lastServer);
+            }
+
+            @Override
+            public boolean ownLocked(Feature f) {
+                return ownLocks.restricted(f, lastServer);
+            }
+
+            @Override
+            public void setOwnLocked(Feature f, boolean locked) {
+                String host = server();
+                if (host == null) {
+                    throw new IllegalStateException("not on a server");
+                }
+                if (!Lockable.is(f.id())) {
+                    throw new IllegalArgumentException("not lockable: " + f.id());
+                }
+                if (ownLocks.set(host, f.id(), locked)) {
+                    settings.setExtra(OwnServerLocks.KEY, ownLocks.toJson());
+                    settingsDirty = true;
+                }
+            }
+        };
+    }
+
+    /**
      * 41: whether the adapter keeps the game's sprint key held down this tick. True only while toggle sprint is on, in a
      * world without an open screen, and sprint is toggled or always on. When it turns false the adapter gives the key
      * back its physical state. Asked every client tick; allocation free.
@@ -1043,6 +1184,7 @@ public final class HengstCore {
                 this::saveForModel,
                 platform::logWarning);
         model.setSettingsLoadFailedCheck(settingsStore::settingsLoadFailed);
+        model.setLocks(lockView());
         Session session = new Session(null);
         session.delegate = new ScreenClose(model::saveIfDirty, this::applyConfig, platform, "the settings");
         show(session, new SettingsScreen(model, ctx.i18n(), session));

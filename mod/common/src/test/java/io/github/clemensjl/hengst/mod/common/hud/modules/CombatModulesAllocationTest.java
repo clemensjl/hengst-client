@@ -39,6 +39,7 @@ class CombatModulesAllocationTest {
     HudContext ctx;
     ComboModule combo;
     ToggleSprintModule toggle;
+    ReachModule reach;
     HudRenderer renderer;
     CountingCanvas canvas;
 
@@ -67,9 +68,11 @@ class CombatModulesAllocationTest {
         reg.register(new ItemCounterModule());
         reg.register(new CooldownsModule());
         reg.register(toggle);
+        reach = new ReachModule();
+        reg.register(reach);
         Profile p = new Profile();
-        Anchor[] places = {Anchor.TOP_LEFT, Anchor.TOP_RIGHT, Anchor.CENTER, Anchor.BOTTOM_LEFT};
-        String[] ids = {"combo", "item_counter", "cooldowns", "toggle_sprint"};
+        Anchor[] places = {Anchor.TOP_LEFT, Anchor.TOP_RIGHT, Anchor.CENTER, Anchor.BOTTOM_LEFT, Anchor.BOTTOM_RIGHT};
+        String[] ids = {"combo", "item_counter", "cooldowns", "toggle_sprint", "reach"};
         for (int i = 0; i < ids.length; i++) {
             ModuleConfig c = p.module(ids[i]);
             c.setEnabled(true);
@@ -90,6 +93,7 @@ class CombatModulesAllocationTest {
     void steady_state_frames_ticks_and_hits_allocate_nothing() {
         for (int i = 0; i < 3000; i++) {
             combo.onAttack(9, time.now);
+            reach.onReach(3.25, time.now); // M4: the same value, so the shown text stays
             renderer.tick(ctx);
             renderer.render(canvas, ctx);
         }
@@ -103,6 +107,7 @@ class CombatModulesAllocationTest {
         before = allocated();
         for (int i = 0; i < n; i++) {
             combo.onAttack(9, time.now);
+            reach.onReach(3.25, time.now);
         }
         long hitBytes = allocated() - before;
         // A combo that keeps its count: the hits stop, the time stays inside the 3 s window.

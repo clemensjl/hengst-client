@@ -201,6 +201,21 @@ public final class SettingsScreen implements UiScreen {
         hintDirty = true;
         List<Widget> out = new ArrayList<Widget>();
         final Feature f = model.selected();
+        if (f != null && model.canLockHere(f)) {
+            // The player's own off switch for this server (spec 9.2): only stricter, stored in settings.json.
+            out.add(new ToggleWidget(i18n.get("hengst.lock.own"), new BooleanSupplier() {
+                @Override
+                public boolean getAsBoolean() {
+                    return model.ownLocked(f);
+                }
+            }, new Consumer<Boolean>() {
+                @Override
+                public void accept(Boolean b) {
+                    model.setOwnLocked(f, b);
+                    hintDirty = true;
+                }
+            }));
+        }
         if (f != null) {
             final String id = f.id();
             // Background, shadow and colour style the HUD text; a feature that is not a HUD module has no use for them,
@@ -376,7 +391,16 @@ public final class SettingsScreen implements UiScreen {
         hintDirty = false;
         Feature f = model.selected();
         String key = f == null ? null : f.hintKey();
+        String lockHost = f == null ? null : model.lockReason(f);
         hintLines = key == null ? NO_LINES : TextFit.wrap(c, i18n.get(key), optW);
+        if (lockHost != null) {
+            // The reason on lines of its own above the hint; the host is inserted by replace, never as a format string.
+            String[] reason = TextFit.wrap(c, i18n.get("hengst.lock.reason", lockHost), optW);
+            String[] both = new String[reason.length + hintLines.length];
+            System.arraycopy(reason, 0, both, 0, reason.length);
+            System.arraycopy(hintLines, 0, both, reason.length, hintLines.length);
+            hintLines = both;
+        }
         int hintH = hintLines.length == 0 ? 0 : hintLines.length * lineHeight + GAP;
         // The crosshair shows a preview of its options between the hint and the option rows.
         boolean preview = f instanceof CrosshairTweak;
@@ -566,7 +590,9 @@ public final class SettingsScreen implements UiScreen {
             toggle.h = h;
             toggle.render(c, mx, my);
             String s = fitted(c, name, w - TOGGLE_W - 6);
-            c.text(s, x + TOGGLE_W + 4, y + (h - c.fontHeight()) / 2, TEXT, true);
+            // A feature a server lock switches off is greyed; the reason stands above its options.
+            int colour = model.lockReason(feature) != null ? NOTICE : TEXT;
+            c.text(s, x + TOGGLE_W + 4, y + (h - c.fontHeight()) / 2, colour, true);
         }
 
         @Override

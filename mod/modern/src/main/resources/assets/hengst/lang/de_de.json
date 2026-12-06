@@ -5,5 +5,7 @@
   "key.hengst.stopwatch.reset": "Stoppuhr zurücksetzen",
   "key.hengst.toggle_sprint.sprint": "Sprinten umschalten",
   "key.hengst.toggle_sprint.sneak": "Schleichen umschalten",
+  "key.hengst.zoom.hold": "Zoom (halten)",
+  "key.hengst.freelook.hold": "Freelook (halten)",
   "key.category.hengst.main": "Hengst"
 }
