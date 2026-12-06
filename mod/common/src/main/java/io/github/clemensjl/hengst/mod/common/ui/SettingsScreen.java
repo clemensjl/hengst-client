@@ -1,6 +1,7 @@
 package io.github.clemensjl.hengst.mod.common.ui;
 
 import io.github.clemensjl.hengst.mod.common.I18n;
+import io.github.clemensjl.hengst.mod.common.chat.ChatText;
 import io.github.clemensjl.hengst.mod.common.config.ModuleConfig;
 import io.github.clemensjl.hengst.mod.common.config.ProfileStore;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
@@ -66,6 +67,11 @@ public final class SettingsScreen implements UiScreen {
     private final String confirmLabel;
     private final Set<String> unsupportedWarned = new HashSet<String>();
     private ButtonWidget deleteButton;
+    // M6: the search field (bottom left, beside Done), its query, and the text fields of the selected feature's options.
+    private static final int MAX_SEARCH = 32;
+    private final TextFieldWidget search;
+    private String query = "";
+    private final List<TextFieldWidget> optionFields = new ArrayList<TextFieldWidget>();
     private boolean confirmDelete;
     private boolean closed;
 
@@ -104,11 +110,26 @@ public final class SettingsScreen implements UiScreen {
                 close();
             }
         });
+        // M6: the search below the feature list filters it by the shown name (a literal, case-insensitive contains).
+        this.search = new TextFieldWidget("", i18n.get("hengst.search"), MAX_SEARCH, "", new Consumer<String>() {
+            @Override
+            public void accept(String s) {
+                query = s.trim().toLowerCase(Locale.ROOT);
+                buildFeatureRows();
+            }
+        });
+        buildFeatureRows();
+        refresh();
+        model.warnLoadProblems();
+    }
+
+    /** The feature list under the current search query; a group heading only above a group with a match. */
+    private void buildFeatureRows() {
         List<Widget> rows = new ArrayList<Widget>();
         for (FeatureGroup group : FeatureGroup.values()) {
             boolean headed = false;
             for (Feature f : model.features()) {
-                if (f.group() != group) {
+                if (f.group() != group || !matchesSearch(f)) {
                     continue;
                 }
                 if (!headed) {
@@ -119,8 +140,12 @@ public final class SettingsScreen implements UiScreen {
             }
         }
         featureList.setWidgets(rows, ROW);
-        refresh();
-        model.warnLoadProblems();
+        featureList.reset();
+    }
+
+    private boolean matchesSearch(Feature f) {
+        return query.isEmpty() || ChatText.containsIgnoreCase(i18n.get("hengst.feature." + f.id()), query)
+                || ChatText.containsIgnoreCase(f.id(), query);
     }
 
     /** Rebuilds everything that depends on the active profile. */
@@ -199,6 +224,7 @@ public final class SettingsScreen implements UiScreen {
 
     private void buildOptions() {
         hintDirty = true;
+        optionFields.clear();
         List<Widget> out = new ArrayList<Widget>();
         final Feature f = model.selected();
         if (f != null && model.canLockHere(f)) {
@@ -354,6 +380,19 @@ public final class SettingsScreen implements UiScreen {
                                 model.markChanged();
                             }
                         });
+            case TEXT: {
+                // The field keeps what is typed; the store gets it cleaned (no codes, trimmed, bounded) on every change.
+                TextFieldWidget field = new TextFieldWidget(label, "", spec.maxLength(),
+                        (String) model.config(id).option(spec), new Consumer<String>() {
+                            @Override
+                            public void accept(String s) {
+                                model.config(id).setOption(spec.key(), spec.coerce(s));
+                                model.markChanged();
+                            }
+                        });
+                optionFields.add(field);
+                return field;
+            }
             default:
                 if (unsupportedWarned.add(spec.kind().name())) {
                     model.log("Settings screen: option kind " + spec.kind() + " of " + id + "." + spec.key() + " is not supported");
@@ -374,6 +413,10 @@ public final class SettingsScreen implements UiScreen {
         done.h = DONE_H;
         done.x = sw - MARGIN - done.w;
         done.y = sh - MARGIN - DONE_H;
+        search.x = MARGIN;
+        search.y = done.y;
+        search.w = Math.max(0, Math.min(160, done.x - GAP - MARGIN));
+        search.h = DONE_H;
         // Bottom up: Done button, the failure sentence above it, the legal notice above that, then the lists.
         warnY = done.y - 2 - warnLines.length * lineHeight;
         noticeY = warnY - noticeLines.length * lineHeight;
@@ -461,12 +504,20 @@ public final class SettingsScreen implements UiScreen {
             c.text(warnLines[k], MARGIN, warnY + k * lineHeight, WARNING, true);
         }
         done.render(c, mx, my);
+        search.render(c, mx, my);
     }
 
     @Override
     public boolean mouseClicked(int mx, int my, int button) {
         if (confirmDelete && !deleteButton.inside(mx, my)) {
             cancelConfirm();
+        }
+        // One focused text field at most: a click takes the focus from every field it is not inside.
+        for (int i = 0; i < optionFields.size(); i++) {
+            optionFields.get(i).setFocused(false);
+        }
+        if (search.mouseClicked(mx, my, button)) {
+            return true;
         }
         for (int i = 0; i < header.size(); i++) {
             if (header.get(i).mouseClicked(mx, my, button)) {
@@ -508,11 +559,40 @@ public final class SettingsScreen implements UiScreen {
         if (confirmDelete) {
             cancelConfirm();
         }
+        TextFieldWidget field = focusedField();
+        if (field != null) {
+            // Escape first leaves the field; the next one closes the screen.
+            if (key == UiKey.ESCAPE) {
+                field.setFocused(false);
+                return true;
+            }
+            if (field.keyPressed(key)) {
+                return true;
+            }
+        }
         if (key == UiKey.ESCAPE) {
             close();
             return true;
         }
         return false;
+    }
+
+    @Override
+    public boolean charTyped(char c) {
+        TextFieldWidget field = focusedField();
+        return field != null && field.charTyped(c);
+    }
+
+    private TextFieldWidget focusedField() {
+        if (search.focused()) {
+            return search;
+        }
+        for (int i = 0; i < optionFields.size(); i++) {
+            if (optionFields.get(i).focused()) {
+                return optionFields.get(i);
+            }
+        }
+        return null;
     }
 
     @Override
@@ -544,6 +624,10 @@ public final class SettingsScreen implements UiScreen {
         return done;
     }
 
+    TextFieldWidget searchField() {
+        return search;
+    }
+
     /** A group heading in the feature list: text only, no fill, not clickable. */
     private static final class GroupRow extends Widget {
         private final String name;
@@ -555,6 +639,11 @@ public final class SettingsScreen implements UiScreen {
         @Override
         public void render(Canvas c, int mx, int my) {
             c.text(fitted(c, name, w - 6), x + 4, y + (h - c.fontHeight()) / 2, GROUP_TEXT, true);
+        }
+
+        @Override
+        public String toString() {
+            return "group " + name;
         }
     }
 
@@ -613,6 +702,11 @@ public final class SettingsScreen implements UiScreen {
             buildOptions();
             optionList.reset();
             return true;
+        }
+
+        @Override
+        public String toString() {
+            return "feature " + feature.id();
         }
     }
 }

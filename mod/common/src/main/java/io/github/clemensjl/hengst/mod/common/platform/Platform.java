@@ -43,4 +43,13 @@ public interface Platform {
      * re-entrantly.
      */
     void closeScreen();
+
+    /**
+     * M6: sends one chat message as the player (never a command: the core refuses texts that start with a slash, the
+     * adapter uses the game's chat path, not its command path). Client thread. True if the game took it; false without
+     * a connection. The default sends nothing.
+     */
+    default boolean sendChat(String message) {
+        return false;
+    }
 }

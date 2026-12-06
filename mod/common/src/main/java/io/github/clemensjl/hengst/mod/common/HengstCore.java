@@ -42,6 +42,11 @@ import io.github.clemensjl.hengst.mod.common.hud.HudRenderer;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ToggleSprintModule;
+import io.github.clemensjl.hengst.mod.common.chat.AutoGgTriggers;
+import io.github.clemensjl.hengst.mod.common.chat.AutoTextFeature;
+import io.github.clemensjl.hengst.mod.common.chat.ChatTweak;
+import io.github.clemensjl.hengst.mod.common.chat.NametagTweak;
+import io.github.clemensjl.hengst.mod.common.chat.NickHiderTweak;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
@@ -114,7 +119,8 @@ public final class HengstCore {
     private static final int SITE_BENCH = 12;
     private static final int SITE_TWEAK_TICK = 13;
     private static final int SITE_TWEAK_RENDER = 14;
-    private static final int SITES = 15;
+    private static final int SITE_CHAT = 15;
+    private static final int SITES = 16;
     private static final int MAX_CONFIG_KINDS = 32;
     private static final int MAX_KINDS = 4;
     // Key handler failures remembered at once (feature and exception class); further ones stay silent until a success.
@@ -202,6 +208,11 @@ public final class HengstCore {
     private final OwnServerLocks ownLocks;
     // Which features ran after the last configuration pass, for Feature.onGateChanged.
     private boolean[] lastOn = new boolean[0];
+    // M6: chat, auto text, nametags and the nick hider, for the adapters' chat and name hooks.
+    private final ChatTweak chat;
+    private final AutoTextFeature autoText;
+    private final NametagTweak nametags;
+    private final NickHiderTweak nickHider;
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -228,6 +239,13 @@ public final class HengstCore {
         freelook = (FreelookTweak) registry.byId("freelook");
         hitboxes = (HitboxTweak) registry.byId("hitboxes");
         staticFov = (StaticFovTweak) registry.byId("static_fov");
+        chat = (ChatTweak) registry.byId("chat");
+        autoText = (AutoTextFeature) registry.byId("auto_text");
+        nametags = (NametagTweak) registry.byId("nametags");
+        nickHider = (NickHiderTweak) registry.byId("nick_hider");
+        // The only way out for chat messages; the feature decides what and when (its rules: AutoTextFeature).
+        autoText.setOutput(platform::sendChat);
+        autoText.setTriggers(AutoGgTriggers.loadShipped(platform::logWarning));
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -1004,6 +1022,44 @@ public final class HengstCore {
         return staticFov;
     }
 
+    /** 42 for the adapters' chat hooks (time stamp, stacking, search, history). */
+    public ChatTweak chatTweak() {
+        return chat;
+    }
+
+    /** 46; the adapters pass server lines through {@link #onServerChat}. */
+    public AutoTextFeature autoText() {
+        return autoText;
+    }
+
+    /** 35 for the adapters' nametag hook. */
+    public NametagTweak nametagTweak() {
+        return nametags;
+    }
+
+    /** 47 for the adapters' chat, tab list and nametag hooks. */
+    public NickHiderTweak nickHider() {
+        return nickHider;
+    }
+
+    /**
+     * 46: a chat line the server sent (modern: system lines only; 1.8.9: every line the chat shows), client thread.
+     * Only decides whether AutoGG fires on the server the core knows from the last tick; the line itself is never
+     * stored or sent. One volatile read while auto text is off. A failure is logged once and stops nothing.
+     */
+    public void onServerChat(String line) {
+        if (!FeatureState.on(AutoTextFeature.NUMBER) || line == null) {
+            return;
+        }
+        try {
+            String server = lastTarget != null ? lastTarget : lastServer;
+            autoText.onServerLine(line, server, time.nanoTime());
+            ok(SITE_CHAT);
+        } catch (RuntimeException e) {
+            failure(SITE_CHAT, "a chat line", e);
+        }
+    }
+
     /**
      * The server locks as the settings show them, for the server the core knows from the last tick. Client thread.
      * Package-private: the settings get it, tests use it.
@@ -1516,6 +1572,18 @@ public final class HengstCore {
                 ok(SITE_SCREEN);
             } catch (RuntimeException e) {
                 failure(SITE_SCREEN, "closing a screen", e);
+            }
+        }
+
+        @Override
+        public boolean charTyped(char c) {
+            try {
+                boolean r = screen.charTyped(c);
+                ok(SITE_SCREEN);
+                return r;
+            } catch (RuntimeException e) {
+                failure(SITE_SCREEN, "a typed character on a screen", e);
+                return false;
             }
         }
     }

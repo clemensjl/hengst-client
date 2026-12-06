@@ -324,7 +324,7 @@ class HengstCoreAllocationTest {
 
     @Test void feature_keys_allocate_nothing() {
         core = start(); platform.inWorld = true;
-        CountingKeyFeature f = new CountingKeyFeature("counting", 47, 1);
+        CountingKeyFeature f = new CountingKeyFeature("counting", 91, 1);
         core.activeProfile().module("counting").setEnabled(true);
         int hold = core.keySpecs().size();
         core.registerForTest(f);
@@ -358,8 +358,8 @@ class HengstCoreAllocationTest {
      */
     @Test void high_key_indexes_off_features_and_screen_releases_allocate_nothing() {
         core = start(); platform.inWorld = true;
-        CountingKeyFeature pad = new CountingKeyFeature("pad", 46, 130);
-        CountingKeyFeature on = new CountingKeyFeature("counting", 47, 2);
+        CountingKeyFeature pad = new CountingKeyFeature("pad", 90, 130);
+        CountingKeyFeature on = new CountingKeyFeature("counting", 91, 2);
         CountingKeyFeature off = new CountingKeyFeature("off", 48, 2);
         core.activeProfile().module("pad").setEnabled(true);
         core.activeProfile().module("counting").setEnabled(true);

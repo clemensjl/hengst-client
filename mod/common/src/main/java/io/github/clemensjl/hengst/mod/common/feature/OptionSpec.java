@@ -1,7 +1,12 @@
 package io.github.clemensjl.hengst.mod.common.feature;
 
+import io.github.clemensjl.hengst.mod.common.chat.ChatText;
+
 public final class OptionSpec {
-    public enum Kind { TOGGLE, INT_RANGE, FLOAT_RANGE, CHOICE }
+    public enum Kind { TOGGLE, INT_RANGE, FLOAT_RANGE, CHOICE, TEXT }
+
+    /** The longest text a {@link Kind#TEXT} option may have. */
+    public static final int MAX_TEXT = 256;
 
     private final String key;
     private final Kind kind;
@@ -13,8 +18,16 @@ public final class OptionSpec {
     private final double decMin;
     private final double decStep;
     private final String[] values;
+    // TEXT only: the longest stored text.
+    private final int maxLength;
 
     private OptionSpec(String key, Kind kind, Object def, float min, float max, float step, String[] values) {
+        this(key, kind, def, min, max, step, values, 0);
+    }
+
+    private OptionSpec(String key, Kind kind, Object def, float min, float max, float step, String[] values,
+            int maxLength) {
+        this.maxLength = maxLength;
         this.key = key;
         this.kind = kind;
         this.def = def;
@@ -61,6 +74,22 @@ public final class OptionSpec {
         return new OptionSpec(key, Kind.CHOICE, def, 0f, 0f, 0f, values.clone());
     }
 
+    /**
+     * A text the player types (M6): stored and read through {@link ChatText#clean}, so without formatting codes and
+     * control characters, trimmed and at most {@code maxLength} (1 to {@link #MAX_TEXT}) characters. The text is only
+     * ever shown or sent as it is; it is never a pattern, format string, path or command.
+     */
+    public static OptionSpec text(String key, String def, int maxLength) {
+        requireKey(key);
+        if (maxLength < 1 || maxLength > MAX_TEXT) {
+            throw new IllegalArgumentException("option " + key + ": max length must be 1 to " + MAX_TEXT);
+        }
+        if (def == null || !def.equals(ChatText.clean(def, maxLength))) {
+            throw new IllegalArgumentException("option " + key + ": default is not a clean text of at most " + maxLength);
+        }
+        return new OptionSpec(key, Kind.TEXT, def, 0f, 0f, 0f, new String[0], maxLength);
+    }
+
     private static void requireKey(String key) {
         if (key == null || key.isEmpty()) {
             throw new IllegalArgumentException("option key must not be null or empty");
@@ -102,6 +131,17 @@ public final class OptionSpec {
 
     public String[] values() {
         return values.clone();
+    }
+
+    /** TEXT: the longest stored text; 0 for the other kinds. */
+    public int maxLength() {
+        return maxLength;
+    }
+
+    /** TEXT: the raw value cleaned and cut if it is a String, else the default. Allocates for a value that needs it. */
+    public String coerceText(Object raw) {
+        requireKind(Kind.TEXT);
+        return raw instanceof String ? ChatText.clean((String) raw, maxLength) : (String) def;
     }
 
     private void requireKind(Kind expected) {
@@ -193,6 +233,8 @@ public final class OptionSpec {
                 // The default path (missing key, wrong type, NaN) returns the preallocated default.
                 return ((Float) def).floatValue() == f ? def : (Object) f;
             }
+            case TEXT:
+                return coerceText(raw);
             default:
                 return values[coerceChoice(raw)];
         }
