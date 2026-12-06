@@ -1,32 +1,39 @@
 package io.github.clemensjl.hengst.mod.modern;
 
 import io.github.clemensjl.hengst.mod.common.chat.ChatText;
+import io.github.clemensjl.hengst.mod.common.platform.DynamicImage;
 import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
 import io.github.clemensjl.hengst.mod.common.platform.ItemView;
+import io.github.clemensjl.hengst.mod.common.platform.MapView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.language.LanguageManager;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.server.packs.repository.Pack;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -140,6 +147,39 @@ public final class ModernPlatform implements Platform {
         }
         connection.sendChat(message);
         return true;
+    }
+
+    // ----- M8 -----
+
+    private final ModernMap map = new ModernMap();
+
+    @Override
+    public MapView map() {
+        return map;
+    }
+
+    @Override
+    public DynamicImage createImage(int width, int height) {
+        return new ModernImage(width, height);
+    }
+
+    @Override
+    public Path screenshotsDir() {
+        return screenshotsDir(Minecraft.getInstance().gameDirectory);
+    }
+
+    /** The game's own screenshot folder ({@code Screenshot.SCREENSHOT_DIR}) below the instance; null without one. */
+    static Path screenshotsDir(File gameDirectory) {
+        return gameDirectory == null ? null : gameDirectory.toPath().resolve("screenshots");
+    }
+
+    /** The save folder's name from the world path ({@code LevelResource.ROOT} is "."); null for none. */
+    static String saveFolder(Path worldPath) {
+        if (worldPath == null) {
+            return null;
+        }
+        Path name = worldPath.normalize().getFileName();
+        return name == null || name.toString().isEmpty() ? null : name.toString();
     }
 
     /** 26.x keeps the current screen on Gui, 1.21.11 on Minecraft. */
@@ -400,6 +440,68 @@ public final class ModernPlatform implements Platform {
         public int playerHurtTime() {
             LocalPlayer p = Minecraft.getInstance().player;
             return p == null ? 0 : p.hurtTime;
+        }
+
+        // ----- M8 -----
+
+        /** "minecraft:overworld" and so on; asked only when the world changed (allocates). */
+        @Override
+        public String dimensionId() {
+            ClientLevel level = Minecraft.getInstance().level;
+            return level == null ? null : level.dimension().identifier().toString();
+        }
+
+        /** The save folder of the integrated server's world (also when opened to LAN); null on a server. */
+        @Override
+        public String singleplayerWorld() {
+            IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
+            return server == null ? null : saveFolder(server.getWorldPath(LevelResource.ROOT));
+        }
+
+        private static Camera camera() {
+            //? if >=26.1 {
+            Camera camera = Minecraft.getInstance().gameRenderer.mainCamera();
+            //?} else {
+            /*Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+            *///?}
+            return camera != null && camera.isInitialized() ? camera : null;
+        }
+
+        /** The frame's camera, also in third person and freelook; the player's eyes before the first frame. */
+        @Override
+        public double cameraX() {
+            Camera c = camera();
+            return c == null ? playerX() : c.position().x;
+        }
+
+        @Override
+        public double cameraY() {
+            Camera c = camera();
+            return c == null ? playerY() + 1.62 : c.position().y;
+        }
+
+        @Override
+        public double cameraZ() {
+            Camera c = camera();
+            return c == null ? playerZ() : c.position().z;
+        }
+
+        @Override
+        public float cameraYaw() {
+            Camera c = camera();
+            return c == null ? playerYaw() : c.yRot();
+        }
+
+        @Override
+        public float cameraPitch() {
+            Camera c = camera();
+            return c == null ? playerPitch() : c.xRot();
+        }
+
+        /** The world FOV of the last frame as the zoom hook saw it (zoom, sprint and effects included). */
+        @Override
+        public float fovDegrees() {
+            return ModernMap.fov(ModernCamera.lastWorldFov());
         }
     }
 

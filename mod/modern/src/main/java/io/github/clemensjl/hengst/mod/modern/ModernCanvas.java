@@ -1,6 +1,7 @@
 package io.github.clemensjl.hengst.mod.modern;
 
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
+import io.github.clemensjl.hengst.mod.common.platform.DynamicImage;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
@@ -110,6 +111,16 @@ public final class ModernCanvas implements Canvas {
     public void effectIcon(Object effect, int x, int y) {
         g.blitSprite(RenderPipelines.GUI_TEXTURED, sprite(((MobEffectInstance) effect).getEffect()), x, y,
                 EFFECT_ICON_SIZE, EFFECT_ICON_SIZE);
+    }
+
+    /** M8: the whole texture scaled into the rectangle; nothing for a released or foreign image. */
+    @Override
+    public void image(DynamicImage image, int x, int y, int w, int h) {
+        if (image instanceof ModernImage && ((ModernImage) image).open()) {
+            int tw = image.width();
+            int th = image.height();
+            g.blit(RenderPipelines.GUI_TEXTURED, ((ModernImage) image).id(), x, y, 0f, 0f, w, h, tw, th, tw, th);
+        }
     }
 
     private Identifier sprite(Holder<MobEffect> effect) {
