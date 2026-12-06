@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
@@ -12,8 +14,9 @@ import java.util.Locale;
 /**
  * File names and paths for the files the mod writes itself (M8: waypoint files). Server names, world names and
  * dimensions come from outside and never become part of a name: a file is named by a hash of them. Every name is
- * checked against a narrow pattern, and every path must stay directly inside its fixed folder; a symbolic link is
- * never followed. Any thread.
+ * checked against a narrow pattern, and every path must stay directly inside its fixed folder. A folder or file the
+ * mod creates or writes is refused if it is a link of any kind ({@link #linked}: symbolic link, NTFS junction or other
+ * reparse point, or a real place outside its parent); folders above the given base are not checked. Any thread.
  */
 public final class SafeFiles {
     /** The longest file name the mod uses. */
@@ -81,10 +84,38 @@ public final class SafeFiles {
         if (!base.equals(p.getParent())) {
             throw new IOException("refused path outside its folder");
         }
-        if (Files.isSymbolicLink(base) || Files.isSymbolicLink(p)) {
-            throw new IOException("refused symbolic link");
+        if (linked(base) || linked(p)) {
+            throw new IOException("refused link");
         }
         return p;
+    }
+
+    /**
+     * Whether an existing entry is a link of any kind: a symbolic link; another reparse point such as an NTFS junction
+     * (Java reports those as "other", neither link nor plain file or folder: {@code WindowsFileAttributes.isOther});
+     * or an entry whose real place ({@link Path#toRealPath}, which resolves junctions on Windows) is not directly in
+     * its parent's real place. False for a missing entry. Links further up, in the folders the game itself was given,
+     * are the player's choice and are not checked.
+     */
+    public static boolean linked(Path p) throws IOException {
+        Path abs = p.toAbsolutePath().normalize();
+        BasicFileAttributes a;
+        try {
+            a = Files.readAttributes(abs, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException e) {
+            return false;
+        }
+        if (a.isSymbolicLink() || a.isOther()) {
+            return true;
+        }
+        Path parent = abs.getParent();
+        return parent != null && !sitsDirectlyIn(parent.toRealPath(), abs.toRealPath());
+    }
+
+    /** Whether {@code realSelf} lies directly in {@code realParent} (both real paths). */
+    static boolean sitsDirectlyIn(Path realParent, Path realSelf) {
+        Path p = realSelf.getParent();
+        return p != null && p.equals(realParent);
     }
 
     /**
@@ -96,8 +127,8 @@ public final class SafeFiles {
         Path b = inside(a, second);
         for (Path p : new Path[] {a, b}) {
             if (Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
-                if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
-                    throw new IOException("refused: not a folder");
+                if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS) || linked(p)) {
+                    throw new IOException("refused: not a plain folder");
                 }
             } else {
                 Files.createDirectory(p);

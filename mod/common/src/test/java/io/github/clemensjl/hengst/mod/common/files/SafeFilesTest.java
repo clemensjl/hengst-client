@@ -64,6 +64,39 @@ class SafeFilesTest {
         assertThrows(IOException.class, () -> SafeFiles.inside(dir, "abc.json"));
     }
 
+    /**
+     * NTFS junctions are not symbolic links for Java and cannot be made from a test without a shell. The check behind
+     * them: a folder entry's real place must sit directly in its parent's real place.
+     */
+    @Test void an_entry_whose_real_place_is_elsewhere_counts_as_a_link() {
+        Path parent = Path.of("C:", "game", "config");
+        assertTrue(SafeFiles.sitsDirectlyIn(parent, parent.resolve("hengst")));
+        assertFalse(SafeFiles.sitsDirectlyIn(parent, Path.of("D:", "elsewhere", "hengst")), "a junction to elsewhere");
+        assertFalse(SafeFiles.sitsDirectlyIn(parent, parent), "a junction to its own parent");
+        assertFalse(SafeFiles.sitsDirectlyIn(parent, parent.resolve("a").resolve("hengst")), "deeper");
+        assertFalse(SafeFiles.sitsDirectlyIn(parent, Path.of("C:")));
+    }
+
+    @Test void plain_folders_and_files_are_not_links() throws IOException {
+        Path sub = Files.createDirectory(dir.resolve("sub"));
+        Path file = Files.write(sub.resolve("a.json"), new byte[] {1});
+        assertFalse(SafeFiles.linked(sub));
+        assertFalse(SafeFiles.linked(file));
+        assertFalse(SafeFiles.linked(sub.resolve("missing.json")), "nothing there yet");
+    }
+
+    @Test void a_linked_folder_is_refused_as_a_folder_part() throws IOException {
+        Path target = Files.createDirectory(dir.resolve("elsewhere"));
+        Path base = Files.createDirectory(dir.resolve("config"));
+        try {
+            Files.createSymbolicLink(base.resolve("hengst"), target);
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            assumeTrue(false, "symbolic links need a privilege here");
+        }
+        assertTrue(SafeFiles.linked(base.resolve("hengst")));
+        assertThrows(IOException.class, () -> SafeFiles.folder(base, "hengst", "waypoints"));
+    }
+
     @Test void the_folder_is_created_below_the_base_and_never_through_a_link() throws IOException {
         Path made = SafeFiles.folder(dir, "hengst", "waypoints");
         assertTrue(Files.isDirectory(made));

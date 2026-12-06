@@ -1,6 +1,7 @@
 package io.github.clemensjl.hengst.mod.common.shots;
 
 import io.github.clemensjl.hengst.mod.common.chat.ChatText;
+import io.github.clemensjl.hengst.mod.common.files.SafeFiles;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.DirectoryStream;
@@ -15,7 +16,7 @@ import java.util.Locale;
 
 /**
  * The game's screenshot folder, read only (feature 43). Lists the PNG files directly in it (no subfolders, no
- * symbolic links), newest first, at most {@link #MAX_FILES}; reads one file up to {@link #MAX_BYTES}. The mod never
+ * symbolic links or other reparse points; nothing if the folder itself is a link or junction), newest first, at most {@link #MAX_FILES}; reads one file up to {@link #MAX_BYTES}. The mod never
  * writes, renames, deletes or sends anything here. Runs on the file thread.
  */
 public final class ScreenshotLibrary {
@@ -59,7 +60,11 @@ public final class ScreenshotLibrary {
     private ScreenshotLibrary() {}
 
     public static List<Shot> list(Path dir) {
-        if (dir == null || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+        try {
+            if (dir == null || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || SafeFiles.linked(dir)) {
+                return Collections.emptyList(); // also a junction or other link in place of the folder
+            }
+        } catch (IOException | RuntimeException e) {
             return Collections.emptyList();
         }
         List<Shot> shots = new ArrayList<Shot>();
@@ -83,7 +88,7 @@ public final class ScreenshotLibrary {
                 } catch (IOException e) {
                     continue;
                 }
-                if (!a.isRegularFile() || a.isSymbolicLink()) {
+                if (!a.isRegularFile() || a.isSymbolicLink() || a.isOther()) {
                     continue;
                 }
                 String name = ChatText.clean(raw, MAX_DISPLAY_NAME);
