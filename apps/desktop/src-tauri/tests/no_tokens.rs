@@ -652,6 +652,72 @@ async fn no_dto_or_event_contains_a_token() {
         assert!(text.contains("Out of memory"), "the report is covered");
         seen.push(text);
     }
+    // An import from a Prism instance whose settings, account file and log carry the fake token:
+    // the source, the preview and the events of the import.
+    {
+        use hengst_desktop_lib::commands::import;
+        use hengst_desktop_lib::dto::import::{ImportChoice, ImportEvent};
+        let src = tempfile::tempdir().unwrap();
+        let prism = src.path().join("Mira_K prism");
+        std::fs::create_dir_all(prism.join("minecraft").join("logs")).unwrap();
+        std::fs::write(
+            prism.join("instance.cfg"),
+            format!("name=Mira_K import\nJvmArgs=-Dtoken={FAKE}\nJavaPath=C:\\{FAKE}\\java.exe\nOverrideJavaLocation=true\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            prism.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.21.11"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(prism.join("minecraft").join("options.txt"), "o").unwrap();
+        std::fs::write(
+            prism.join("minecraft").join("launcher_accounts.json"),
+            format!("{{\"accessToken\": \"{FAKE}\"}}"),
+        )
+        .unwrap();
+        std::fs::write(
+            prism.join("minecraft").join("logs").join("latest.log"),
+            format!("--accessToken {FAKE}"),
+        )
+        .unwrap();
+        let choice = import::choose_from(&state, Some(prism)).unwrap();
+        seen.push(serde_json::to_string(&choice).unwrap());
+        let ImportChoice::Source { source } = choice else {
+            panic!("{choice:?}");
+        };
+        let preview = import::preview(&state, source.source_id.clone(), None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(preview.dropped.len(), 2, "the settings are covered");
+        assert_eq!(preview.skipped.len(), 2, "the skipped files are covered");
+        seen.push(serde_json::to_string(&preview).unwrap());
+        let events: Arc<Mutex<Vec<ImportEvent>>> = Arc::default();
+        let sink = events.clone();
+        import::start(
+            &state,
+            preview.preview_id.clone(),
+            Arc::new(move |e| sink.lock().unwrap().push(e)),
+        )
+        .await
+        .unwrap();
+        let start = Instant::now();
+        while !matches!(
+            events.lock().unwrap().last(),
+            Some(ImportEvent::Imported { .. } | ImportEvent::Failed { .. })
+        ) {
+            assert!(start.elapsed() < Duration::from_secs(30), "no end");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let events = events.lock().unwrap().clone();
+        assert!(
+            matches!(events.last(), Some(ImportEvent::Imported { .. })),
+            "the import is covered: {events:?}"
+        );
+        for e in &events {
+            seen.push(serde_json::to_string(e).unwrap());
+        }
+    }
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

@@ -107,6 +107,10 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::backups::backup_restore,
             crate::commands::backups::backup_delete,
             crate::commands::crash::crash_analyze,
+            crate::commands::import::import_preview,
+            crate::commands::import::import_start,
+            crate::commands::import::import_cancel,
+            crate::commands::import::import_discard,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -511,6 +515,63 @@ fn pack_commands_take_no_path_and_only_the_main_window_may_call_them() {
         let err = call(&app, "other", cmd).unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
     }
+}
+
+/// An import from another launcher takes ids of this session, never a path; only the main window
+/// may ask. `import_choose` (generic over the runtime, as `pack_choose`) is granted to the main
+/// window by the same capability; its checks are in `commands::import::tests`.
+#[test]
+fn import_commands_take_no_path_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    for (cmd, body) in [
+        (
+            "import_preview",
+            serde_json::json!({ "sourceId": "C:\\Users\\x\\.minecraft", "game": "1.21.11" }),
+        ),
+        (
+            "import_start",
+            serde_json::json!({ "previewId": "..\\instances\\x", "channel": "__CHANNEL__:1" }),
+        ),
+    ] {
+        let err = call_with(&app, "main", cmd, InvokeBody::Json(body)).unwrap_err();
+        assert_eq!(err["code"], "invalidInput", "{cmd}: {err}");
+    }
+    // A path is not an argument at all.
+    let err = call_with(
+        &app,
+        "main",
+        "import_preview",
+        InvokeBody::Json(serde_json::json!({ "dir": "C:\\x" })),
+    )
+    .unwrap_err();
+    assert!(err.get("code").is_none(), "an argument error: {err}");
+    let discarded = call_with(
+        &app,
+        "main",
+        "import_discard",
+        InvokeBody::Json(serde_json::json!({ "sourceId": "nothing" })),
+    );
+    assert_eq!(discarded.unwrap(), serde_json::json!(false));
+    let cancelled = call_with(
+        &app,
+        "main",
+        "import_cancel",
+        InvokeBody::Json(serde_json::json!({ "op": 5 })),
+    );
+    assert_eq!(cancelled.unwrap(), serde_json::json!(false));
+    for cmd in [
+        "import_preview",
+        "import_start",
+        "import_cancel",
+        "import_discard",
+    ] {
+        let err = call(&app, "other", cmd).unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
+    }
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    let granted = capability["permissions"].as_array().unwrap();
+    assert!(granted.iter().any(|p| p == "allow-import-choose"));
 }
 
 /// The backup commands take an instance id and a backup name from the list, never a path; only

@@ -83,9 +83,23 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   backupNotFound: keys("backupNotFound"),
   backupOtherInstance: keys("backupOtherInstance"),
   notEnoughSpace: keys("notEnoughSpace"),
+  importInvalid: keys("importInvalid"),
+  importTooLarge: keys("importTooLarge"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];
+
+/** The reasons of a refused import the copy has words of its own for (`error.rs`, `import_reason`). */
+const IMPORT_REASONS = [
+  "tooBroad",
+  "changed",
+  "version",
+  "loader",
+  "latestProfile",
+  "profileFolder",
+  "unreadable",
+  "missing",
+];
 
 /** The params the copy interpolates; everything else in `params` is technical and stays in the details. */
 const COPY_PARAMS = [
@@ -147,6 +161,11 @@ export function describeError(
   const reason = code === "recycleBinFailed" ? dto.params.reason : undefined;
   if (reason && REASONS.includes(reason)) {
     body = `${t(`errors.recycleBinFailed.reason.${reason}`)} ${body}`;
+  }
+  // Why a folder cannot be imported, in place of the general body; an unknown reason keeps it.
+  const importReason = code === "importInvalid" ? dto.params.reason : undefined;
+  if (importReason && IMPORT_REASONS.includes(importReason)) {
+    body = t(`errors.importInvalid.reason.${importReason}`);
   }
   return { title: t(lookup("title"), values), body, actionLabel: actionLabel(dto.action, t) };
 }

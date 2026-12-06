@@ -8,6 +8,7 @@ pub mod companion;
 pub mod content;
 pub mod crash;
 pub mod error;
+pub mod import;
 pub mod instances;
 pub mod log;
 pub mod packs;
@@ -128,4 +129,13 @@ pub const ALL_TYPES: &[Export] = &[
     crash::CrashSourceDto::export_all,
     crash::CrashReportDto::export_all,
     crash::CrashExportResult::export_all,
+    import::ImportFormatDto::export_all,
+    import::OfficialProfileDto::export_all,
+    import::ImportSourceDto::export_all,
+    import::ImportChoice::export_all,
+    import::ImportSkipReasonDto::export_all,
+    import::ImportSkipDto::export_all,
+    import::ImportDroppedDto::export_all,
+    import::ImportPreviewDto::export_all,
+    import::ImportEvent::export_all,
 ];

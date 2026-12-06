@@ -178,11 +178,18 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("freeMb", free_mb.to_string());
             (ErrorCode::NotEnoughSpace, None)
         }
+        // The core's reason is fixed English text (it quotes no file); the view has words of its
+        // own for the reasons named by `import_reason`, the rest stays in the detail.
+        Error::ImportInvalid(why) => {
+            if let Some(reason) = import_reason(why) {
+                put("reason", reason.to_string());
+            }
+            (ErrorCode::ImportInvalid, None)
+        }
+        Error::ImportTooLarge => (ErrorCode::ImportTooLarge, None),
         // Phase 8: the app has no view for these yet (the CLI has); codes of their own come with
         // the views.
-        Error::ImportInvalid(_)
-        | Error::ImportTooLarge
-        | Error::ServerListInvalid(_)
+        Error::ServerListInvalid(_)
         | Error::ServerAddressInvalid
         | Error::ServerNotFound { .. }
         | Error::ServerUnreachable
@@ -255,6 +262,37 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             _ => strip_paths(&redact(&e.to_string())),
         },
     }
+}
+
+/// The key of a reason `hengst_core::import` refuses a source with, by its fixed text; `None` for
+/// a reason the view explains in general words only.
+fn import_reason(why: &str) -> Option<&'static str> {
+    Some(match why {
+        w if w.starts_with("the game folder is a drive") => "tooBroad",
+        "the folder changed since it was checked; check it again"
+        | "a file changed while it was copied" => "changed",
+        "the game version is not one the launcher knows"
+        | "the version is not one the launcher knows"
+        | "the NeoForge version is not one the launcher knows"
+        | "the profile names no version"
+        | "mmc-pack.json names no game" => "version",
+        "the instance names more than one mod loader"
+        | "the mod loader is not one the launcher supports"
+        | "the loader does not fit the game version"
+        | "a loader has no version"
+        | "the loader version is not valid" => "loader",
+        w if w.starts_with("the profile follows the latest version") => "latestProfile",
+        "the profile's game folder is not a local folder" => "profileFolder",
+        "the instance has no game folder" => "unreadable",
+        w if w.starts_with("the folder has no ")
+            || w.ends_with(" cannot be read")
+            || w.ends_with(" is not readable") =>
+        {
+            "unreadable"
+        }
+        "the folder is missing or a link" => "missing",
+        _ => return None,
+    })
 }
 
 /// The error for an instance id the web view sent. An id that is not even a folder name (it fails
@@ -1129,13 +1167,91 @@ mod mapping_tests {
                 None,
                 &[("freeMb", "10"), ("neededMb", "2048")],
             ),
+            // The core's reason is fixed English text: in the detail, and as a key where the view
+            // has words of its own for it. A reason it does not know gets no key.
             row(
                 Error::ImportInvalid("the source changed".into()),
-                ErrorCode::Internal,
+                ErrorCode::ImportInvalid,
                 None,
                 &[],
             ),
-            row(Error::ImportTooLarge, ErrorCode::Internal, None, &[]),
+            row(
+                Error::ImportInvalid(
+                    "the game folder is a drive, the user folder, a system folder or the launcher's data folder; choose the instance's own game folder".into(),
+                ),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "tooBroad")],
+            ),
+            row(
+                Error::ImportInvalid("the folder changed since it was checked; check it again".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "changed")],
+            ),
+            row(
+                Error::ImportInvalid("a file changed while it was copied".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "changed")],
+            ),
+            row(
+                Error::ImportInvalid("the game version is not one the launcher knows".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "version")],
+            ),
+            row(
+                Error::ImportInvalid("the NeoForge version is not one the launcher knows".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "version")],
+            ),
+            row(
+                Error::ImportInvalid("the instance names more than one mod loader".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "loader")],
+            ),
+            row(
+                Error::ImportInvalid("the mod loader is not one the launcher supports".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "loader")],
+            ),
+            row(
+                Error::ImportInvalid(
+                    "the profile follows the latest version; import a profile with a fixed version".into(),
+                ),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "latestProfile")],
+            ),
+            row(
+                Error::ImportInvalid("the profile's game folder is not a local folder".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "profileFolder")],
+            ),
+            row(
+                Error::ImportInvalid("the folder has no mmc-pack.json".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "unreadable")],
+            ),
+            row(
+                Error::ImportInvalid("launcher_profiles.json is not readable".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "unreadable")],
+            ),
+            row(
+                Error::ImportInvalid("the folder is missing or a link".into()),
+                ErrorCode::ImportInvalid,
+                None,
+                &[("reason", "missing")],
+            ),
+            row(Error::ImportTooLarge, ErrorCode::ImportTooLarge, None, &[]),
             row(
                 Error::ServerListInvalid("too deep".into()),
                 ErrorCode::Internal,
@@ -1555,10 +1671,12 @@ mod mapping_tests {
             ErrorCode::BackupNotFound => "backupNotFound",
             ErrorCode::BackupOtherInstance => "backupOtherInstance",
             ErrorCode::NotEnoughSpace => "notEnoughSpace",
+            ErrorCode::ImportInvalid => "importInvalid",
+            ErrorCode::ImportTooLarge => "importTooLarge",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 77] = [
+    const ALL_CODES: [ErrorCode; 79] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1636,6 +1754,8 @@ mod mapping_tests {
         ErrorCode::BackupNotFound,
         ErrorCode::BackupOtherInstance,
         ErrorCode::NotEnoughSpace,
+        ErrorCode::ImportInvalid,
+        ErrorCode::ImportTooLarge,
     ];
 
     #[test]

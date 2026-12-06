@@ -163,6 +163,8 @@ const ALL_CODES = [
   "backupNotFound",
   "backupOtherInstance",
   "notEnoughSpace",
+  "importInvalid",
+  "importTooLarge",
 ];
 
 describe("wire codes and copy groups", () => {
@@ -444,6 +446,36 @@ describe("outcomes that do not claim that nothing was deleted", () => {
     };
     expect(describeError(pending, en).body).toBe(
       "An earlier delete has not finished. Restart the app and check the folder and the Recycle Bin.",
+    );
+  });
+
+  it("an import refusal explains a reason it knows and stays general for any other", () => {
+    const reasons = [
+      "tooBroad",
+      "changed",
+      "version",
+      "loader",
+      "latestProfile",
+      "profileFolder",
+      "unreadable",
+      "missing",
+    ];
+    for (const t of [de, en]) {
+      const general = describeError(dto("importInvalid"), t).body;
+      for (const reason of reasons) {
+        const { title, body } = describeError(dto("importInvalid", { reason }), t);
+        expect(title).toBe(t("errors.importInvalid.title"));
+        expect(body, reason).toBe(t(`errors.importInvalid.reason.${reason}`));
+        expect(body.endsWith("."), reason).toBe(true);
+      }
+      expect(describeError(dto("importInvalid", { reason: "surprise" }), t).body).toBe(general);
+    }
+    expect(describeError(dto("importInvalid", { reason: "version" }), en).body).toMatch(
+      /any game folder/,
+    );
+    // A reason belongs to importInvalid only.
+    expect(describeError(dto("importTooLarge", { reason: "changed" }), en).body).toBe(
+      describeError(dto("importTooLarge"), en).body,
     );
   });
 

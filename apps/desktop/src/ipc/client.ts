@@ -25,6 +25,9 @@ import type { ErrorDto } from "./bindings/ErrorDto";
 import type { GameStateDto } from "./bindings/GameStateDto";
 import type { GameVersionsDto } from "./bindings/GameVersionsDto";
 import type { GpuStatusDto } from "./bindings/GpuStatusDto";
+import type { ImportChoice } from "./bindings/ImportChoice";
+import type { ImportEvent } from "./bindings/ImportEvent";
+import type { ImportPreviewDto } from "./bindings/ImportPreviewDto";
 import type { InstanceDto } from "./bindings/InstanceDto";
 import type { InstancesDto } from "./bindings/InstancesDto";
 import type { JavaChoice } from "./bindings/JavaChoice";
@@ -32,6 +35,7 @@ import type { JavaPhase } from "./bindings/JavaPhase";
 import type { Language } from "./bindings/Language";
 import type { LoaderInfoDto } from "./bindings/LoaderInfoDto";
 import type { LoaderKindDto } from "./bindings/LoaderKindDto";
+import type { LoaderRequestDto } from "./bindings/LoaderRequestDto";
 import type { LoaderVersionsDto } from "./bindings/LoaderVersionsDto";
 import type { LoginEvent } from "./bindings/LoginEvent";
 import type { LogBatch } from "./bindings/LogBatch";
@@ -419,4 +423,41 @@ export const api = {
    */
   crashExport: (instance: string): Promise<CrashExportResult> =>
     guard(invoke<CrashExportResult>("crash_export", { instance })),
+  /**
+   * "Choose folder…" of the import from another launcher: Rust opens the folder dialog and
+   * recognizes the launcher. The answer names the folder by a source id, never by its path;
+   * `busy` while a folder dialog is open.
+   */
+  importChoose: (): Promise<ImportChoice> => guard(invoke<ImportChoice>("import_choose")),
+  /**
+   * Reads the source and keeps a preview. `profile` only for the official launcher (an id of the
+   * source's `profiles`); `game` and `loader` for a plain folder, or for a CurseForge or official
+   * folder taken as a plain one. Checked like a new instance (version list, loader builds).
+   */
+  importPreview: (
+    sourceId: string,
+    choice: { profile?: string; game?: string; loader?: LoaderRequestDto | null },
+  ): Promise<ImportPreviewDto> =>
+    guard(
+      invoke<ImportPreviewDto>("import_preview", {
+        sourceId,
+        profile: choice.profile ?? null,
+        game: choice.game ?? null,
+        loader: choice.loader ?? null,
+      }),
+    ),
+  /**
+   * Copies the preview's folder into a new instance; `onEvent` gets `started` with the operation
+   * id first, then one of `imported`, `failed`, `cancelled`. A preview works once.
+   */
+  importStart: (previewId: string, onEvent: (e: ImportEvent) => void): Promise<number> => {
+    const channel = new Channel<ImportEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("import_start", { previewId, channel }));
+  },
+  /** `true` if the import was running; it ends with `cancelled` and leaves no instance. */
+  importCancel: (op: number): Promise<boolean> => guard(invoke<boolean>("import_cancel", { op })),
+  /** Forgets a chosen folder and its previews. */
+  importDiscard: (sourceId: string): Promise<boolean> =>
+    guard(invoke<boolean>("import_discard", { sourceId })),
 };

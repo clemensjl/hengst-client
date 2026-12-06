@@ -137,7 +137,7 @@ pub(crate) async fn manifest(state: &AppState) -> Result<VersionManifest, ErrorD
         .ok_or_else(|| internal("the version list is not available"))
 }
 
-async fn known_game(state: &AppState, game: &str) -> Result<(), ErrorDto> {
+pub(crate) async fn known_game(state: &AppState, game: &str) -> Result<(), ErrorDto> {
     let m = manifest(state).await?;
     if m.versions.iter().any(|v| v.id == game) {
         return Ok(());

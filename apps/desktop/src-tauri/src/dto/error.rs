@@ -139,6 +139,12 @@ pub enum ErrorCode {
     BackupOtherInstance,
     /// The drive lacks space: `params.neededMb` and `params.freeMb` (whole MiB).
     NotEnoughSpace,
+    /// A folder to import from another launcher was refused; nothing was copied. `params.reason`
+    /// (optional) is one of `tooBroad`, `changed`, `version`, `loader`, `latestProfile`,
+    /// `profileFolder`, `unreadable`, `missing`; the core's English reason is in the detail.
+    ImportInvalid,
+    /// The folder to import has more or larger files than the launcher accepts.
+    ImportTooLarge,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

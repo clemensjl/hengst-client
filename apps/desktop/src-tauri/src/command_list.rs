@@ -65,7 +65,12 @@ macro_rules! with_commands {
             backups::backup_restore,
             backups::backup_delete,
             crash::crash_analyze,
-            crash::crash_export
+            crash::crash_export,
+            import::import_choose,
+            import::import_preview,
+            import::import_start,
+            import::import_cancel,
+            import::import_discard
         )
     };
 }
