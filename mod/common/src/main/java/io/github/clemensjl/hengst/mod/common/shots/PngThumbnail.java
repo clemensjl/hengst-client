@@ -1,6 +1,5 @@
 package io.github.clemensjl.hengst.mod.common.shots;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
@@ -10,13 +9,21 @@ import java.util.zip.Inflater;
  * A small PNG decoder for screenshot thumbnails (feature 43). The files in the screenshot folder are foreign input, so
  * it decodes only what the game writes and refuses the rest with an {@link IOException}: 8 bits per channel, grey,
  * RGB, palette, grey with alpha or RGBA, no interlace, every chunk's CRC checked, at most {@link #MAX_SIDE} pixels a
- * side and {@link #MAX_PIXELS} in all. The image data is inflated row by row into two row buffers and must end exactly
+ * side and {@link #MAX_PIXELS} in all, at most {@link #MAX_IDAT} bytes of image data, read in place from the file
+ * (never copied). The image data is inflated row by row into two row buffers and must end exactly
  * where the header says (a compression bomb stops after the expected size). The picture is sampled (nearest pixel)
  * into at most {@code maxW x maxH}, never enlarged. Runs on the file thread; no AWT, no ImageIO.
  */
 public final class PngThumbnail {
     public static final int MAX_SIDE = 16384;
-    public static final long MAX_PIXELS = 50_000_000L;
+    /**
+     * 4096 x 4096: every pixel is read once, so this bounds the work of one thumbnail (at most 64 MiB of rows to
+     * inflate and unfilter). Screenshots up to 5K (5120 x 2880) fit; larger pictures show the placeholder and their
+     * name.
+     */
+    public static final long MAX_PIXELS = 4096L * 4096L;
+    /** The image data of one file in all, below the file limit of the screenshot folder. */
+    public static final int MAX_IDAT = 24 << 20;
     private static final byte[] SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
 
     /** A decoded thumbnail: ARGB pixels row by row, and the size of the source picture. */
@@ -72,7 +79,7 @@ public final class PngThumbnail {
         int h = 0;
         int colorType = -1;
         int[] palette = null;
-        ByteArrayOutputStream idat = new ByteArrayOutputStream();
+        Idat idat = new Idat(png);
         boolean header = false;
         boolean end = false;
         CRC32 crc = new CRC32();
@@ -126,7 +133,7 @@ public final class PngThumbnail {
                     }
                     break;
                 case "IDAT":
-                    idat.write(png, dataAt, len);
+                    idat.add(dataAt, len);
                     break;
                 case "IEND":
                     end = true;
@@ -141,7 +148,7 @@ public final class PngThumbnail {
         if (colorType == 3 && palette == null) {
             throw new IOException("palette missing");
         }
-        return sample(idat.toByteArray(), w, h, colorType, palette, maxW, maxH);
+        return sample(idat, w, h, colorType, palette, maxW, maxH);
     }
 
     private static int channels(int colorType) {
@@ -155,7 +162,7 @@ public final class PngThumbnail {
         }
     }
 
-    private static Thumb sample(byte[] data, int w, int h, int colorType, int[] palette, int maxW, int maxH)
+    private static Thumb sample(Idat data, int w, int h, int colorType, int[] palette, int maxW, int maxH)
             throws IOException {
         double scale = Math.min(1.0, Math.min((double) maxW / w, (double) maxH / h));
         int tw = Math.max(1, (int) Math.round(w * scale));
@@ -172,11 +179,11 @@ public final class PngThumbnail {
         byte[] filter = new byte[1];
         Inflater inf = new Inflater();
         try {
-            inf.setInput(data);
+            data.feed(inf);
             int nextTarget = 0;
             for (int y = 0; y < h; y++) {
-                fill(inf, filter, 1);
-                fill(inf, cur, stride);
+                fill(inf, data, filter, 1);
+                fill(inf, data, cur, stride);
                 unfilter(filter[0] & 0xFF, cur, prev, bpp);
                 while (nextTarget < th && (int) (((2L * nextTarget + 1) * h) / (2L * th)) == y) {
                     int base = nextTarget * tw;
@@ -189,8 +196,14 @@ public final class PngThumbnail {
                 prev = cur;
                 cur = t;
             }
-            if (!inf.finished() && inf.inflate(filter, 0, 1) > 0) {
-                throw new IOException("more image data than the header says");
+            if (!inf.finished()) {
+                int r = inf.inflate(filter, 0, 1);
+                while (r == 0 && inf.needsInput() && data.feed(inf)) {
+                    r = inf.inflate(filter, 0, 1);
+                }
+                if (r > 0) {
+                    throw new IOException("more image data than the header says");
+                }
             }
         } catch (DataFormatException e) {
             throw new IOException("bad image data");
@@ -200,14 +213,62 @@ public final class PngThumbnail {
         return new Thumb(tw, th, w, h, out);
     }
 
-    private static void fill(Inflater inf, byte[] buf, int len) throws IOException, DataFormatException {
+    private static void fill(Inflater inf, Idat idat, byte[] buf, int len) throws IOException, DataFormatException {
         int n = 0;
         while (n < len) {
             int r = inf.inflate(buf, n, len - n);
-            if (r == 0 && (inf.finished() || inf.needsInput() || inf.needsDictionary())) {
-                throw new IOException("image data ends early");
+            if (r == 0) {
+                if (inf.needsInput() && idat.feed(inf)) {
+                    continue;
+                }
+                if (inf.finished() || inf.needsInput() || inf.needsDictionary()) {
+                    throw new IOException("image data ends early");
+                }
             }
             n += r;
+        }
+    }
+
+    /**
+     * Where the IDAT chunks lie in the file: the inflater reads them in place, one after the other, so the image data
+     * is never copied (the memory of a decode is the file plus two rows).
+     */
+    private static final class Idat {
+        private final byte[] png;
+        private int[] at = new int[8];
+        private int[] len = new int[8];
+        private int count;
+        private int next;
+        private long total;
+
+        Idat(byte[] png) {
+            this.png = png;
+        }
+
+        void add(int offset, int length) throws IOException {
+            total += length;
+            if (total > MAX_IDAT) {
+                throw new IOException("too much image data");
+            }
+            if (count == at.length) {
+                at = java.util.Arrays.copyOf(at, count * 2);
+                len = java.util.Arrays.copyOf(len, count * 2);
+            }
+            at[count] = offset;
+            len[count] = length;
+            count++;
+        }
+
+        /** Gives the inflater the next chunk; false if there is none. */
+        boolean feed(Inflater inf) {
+            while (next < count) {
+                int i = next++;
+                if (len[i] > 0) {
+                    inf.setInput(png, at[i], len[i]);
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

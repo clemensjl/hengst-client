@@ -91,6 +91,47 @@ class PngThumbnailTest {
         }
     }
 
+    @Test void the_work_per_thumbnail_is_bounded_by_the_pixel_limit() {
+        // The decoder reads every pixel once: the pixel limit bounds its work, at most 4 bytes a pixel of rows.
+        assertTrue(PngThumbnail.MAX_PIXELS <= 4096L * 4096L, "a thumbnail needs no 50 megapixel source");
+        assertTrue(PngThumbnail.MAX_PIXELS >= 5120L * 2880L, "a 5K screenshot still gets a thumbnail");
+        assertThrows(IOException.class, () -> PngThumbnail.decode(handmade(4097, 4096, 8, 2, 0, new byte[3]), 128, 72),
+                "larger pictures are a placeholder with their name");
+    }
+
+    @Test void image_data_beyond_its_own_limit_is_refused_before_inflating() {
+        assertTrue(PngThumbnail.MAX_IDAT < ScreenshotLibrary.MAX_BYTES, "below the file limit");
+        ByteBuffer ihdr = ByteBuffer.allocate(13).putInt(16).putInt(16);
+        ihdr.put((byte) 8).put((byte) 2).put((byte) 0).put((byte) 0).put((byte) 0);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10});
+        out.writeBytes(chunk("IHDR", ihdr.array()));
+        byte[] piece = chunk("IDAT", new byte[1 << 20]);
+        for (int i = 0; i <= PngThumbnail.MAX_IDAT >> 20; i++) out.writeBytes(piece);
+        out.writeBytes(chunk("IEND", new byte[0]));
+        byte[] big = out.toByteArray();
+        IOException e = assertThrows(IOException.class, () -> PngThumbnail.decode(big, 128, 72));
+        assertEquals("too much image data", e.getMessage());
+    }
+
+    @Test void image_data_split_over_many_chunks_decodes() throws IOException {
+        byte[] raw = new byte[8 * (1 + 8 * 3)];
+        for (int i = 0; i < raw.length; i++) if (i % 25 != 0) raw[i] = (byte) 0x80;
+        byte[] one = handmade(8, 8, 8, 2, 0, raw);
+        // split the one IDAT into chunks of 3 bytes
+        int at = 8 + 25;
+        int len = ByteBuffer.wrap(one, at, 4).getInt();
+        byte[] data = java.util.Arrays.copyOfRange(one, at + 8, at + 8 + len);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(one, 0, at);
+        for (int i = 0; i < data.length; i += 3) {
+            out.writeBytes(chunk("IDAT", java.util.Arrays.copyOfRange(data, i, Math.min(data.length, i + 3))));
+        }
+        out.writeBytes(chunk("IEND", new byte[0]));
+        PngThumbnail.Thumb t = PngThumbnail.decode(out.toByteArray(), 128, 72);
+        assertEquals(0xFF808080, t.argb()[0]);
+    }
+
     @Test void a_compression_bomb_is_stopped_at_the_expected_size() {
         // Claims 16 x 16 but its data inflates to 64 MiB of zeros.
         byte[] bomb = handmade(16, 16, 8, 2, 0, new byte[64 << 20]);
