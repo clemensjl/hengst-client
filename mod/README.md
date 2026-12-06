@@ -128,6 +128,16 @@ Chat and name features added in M6 (no version bump, still 0.2.0), all off at fi
 
 The settings screen also gets a search field (bottom left) that filters the feature list, and text options with a text field. Details: specification section 7.8.
 
+Screenshots, waypoints and minimap added in M8 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the locks have not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Screenshot manager | yes | yes | yes | An unbound key opens a gallery of the PNG files in the instance's `screenshots` folder: pages of thumbnails, a click shows one larger. Read only: nothing is deleted, renamed, uploaded or copied to the clipboard. |
+| Waypoints | yes | yes | yes | An unbound key sets a waypoint where you stand, another opens the list (rename, hide, remove). One list per server and per single-player world, saved under `config/hengst/waypoints/` with hashed file names. Markers with name and distance are drawn for visible points of the current dimension. Lockable per server. |
+| Minimap | yes | yes | yes | A north-up map of the 128 x 128 blocks around you, from the surface of the chunks the game has loaded, with your waypoints as dots. No players, mobs or caves. Lockable per server. |
+
+Waypoint files are read with limits (64 KiB, 200 points, names of at most 32 characters); a damaged file is renamed to `.broken-<time>` and the list starts empty. Screenshots are decoded by the mod's own bounded PNG reader on one background thread ("Hengst IO"), the only thread the mod starts. Details: specification section 7.9.
+
 ## Known limitations
 
 - The game stores key bindings in its own `options.txt`. After a start with the released M0 build the game drops the lines of bindings it does not know (`key_key.hengst.stopwatch.*`), so the stopwatch keys have to be bound again.
@@ -142,6 +152,7 @@ The settings screen also gets a search field (bottom left) that filters the feat
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
 - M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
+- M8: waypoint markers are drawn over the HUD, so blocks do not hide them; on 1.8.9 they are not drawn in third person. The minimap shows the Nether roof in the Nether. Screenshots cannot be deleted from the gallery.
 - M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced. With the tab list open or the own nametag visible, the nick hider builds the replaced name once per frame because the game builds a new name each frame (not measured yet).
 
 ## What was verified (M1b and M2, mod 0.2.0)
