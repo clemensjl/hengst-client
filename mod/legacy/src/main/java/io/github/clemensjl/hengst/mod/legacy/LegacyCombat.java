@@ -5,6 +5,7 @@ import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitColorTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OldAnimationsTweak;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ToggleSprintModule;
 import io.github.clemensjl.hengst.mod.legacy.mixin.KeyBindingAccessor;
 import net.legacyfabric.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -51,6 +52,37 @@ public final class LegacyCombat {
         } catch (RuntimeException | LinkageError e) {
             failed(e);
         }
+    }
+
+    // ----- 13 reach -----
+
+    private static double lastReach = -1.0;
+
+    /**
+     * 13: from the same attack hook, the distance from the eyes to the point the crosshair hit; ignored while the
+     * reach display is off. The core checks the range.
+     */
+    public static void reach(HengstCore core, double eyeX, double eyeY, double eyeZ, double hitX, double hitY,
+            double hitZ) {
+        lastReach = -1.0;
+        if (!LegacyTweaks.active(ReachModule.NUMBER, core)) {
+            return;
+        }
+        try {
+            double dx = hitX - eyeX;
+            double dy = hitY - eyeY;
+            double dz = hitZ - eyeZ;
+            double d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            lastReach = d;
+            core.onReach(d);
+        } catch (RuntimeException | LinkageError e) {
+            failed(e);
+        }
+    }
+
+    /** The distance the last call of {@link #reach} measured, -1 if it measured none (for the tests). */
+    static double lastReachForTest() {
+        return lastReach;
     }
 
     // ----- 41 toggle sprint -----

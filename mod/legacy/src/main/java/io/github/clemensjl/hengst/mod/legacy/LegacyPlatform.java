@@ -170,6 +170,13 @@ public final class LegacyPlatform implements Platform {
             return p == null ? 0.0F : p.yaw;
         }
 
+        /** 24: freelook starts the camera from the player's view. */
+        @Override
+        public float playerPitch() {
+            ClientPlayerEntity p = MinecraftClient.getInstance().player;
+            return p == null ? 0.0F : p.pitch;
+        }
+
         /** F1 (MinecraftClient.tick toggles it on key 59). */
         @Override
         public boolean hudHidden() {

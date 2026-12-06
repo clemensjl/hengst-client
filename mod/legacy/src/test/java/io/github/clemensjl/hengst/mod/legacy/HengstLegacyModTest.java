@@ -358,10 +358,10 @@ class HengstLegacyModTest {
 
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("AttackMixin", "BlockSwingMixin", "BossBarMixin", "CrosshairMixin",
-                "FireOverlayMixin", "HurtTintMixin", "InGameHudMixin", "KeyBindingAccessor", "KeyBindingMixin",
-                "MinecraftClientMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin", "ScoreboardMixin",
-                "ScreenMixin", "StatusBarsMixin"), MixinConfig.clientMixins());
+        assertEquals(Arrays.asList("AttackMixin", "BlockSwingMixin", "BossBarMixin", "CameraMixin", "CrosshairMixin",
+                "FireOverlayMixin", "HitboxMixin", "HurtTintMixin", "InGameHudMixin", "KeyBindingAccessor",
+                "KeyBindingMixin", "MinecraftClientMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin",
+                "ScoreboardMixin", "ScreenMixin", "StatusBarsMixin"), MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.legacy.mixin");
     }
 
@@ -599,6 +599,180 @@ class HengstLegacyModTest {
             core.applyConfigForTest();
             LegacyCombat.keys(core, sprint, sneak, writer); // releases the forced key: no state left for other tests
         }
+    }
+
+    @Test
+    void zoom_and_static_fov_answer_the_game_unless_their_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            assertEquals(70f, LegacyCamera.worldFov(core, 70f));
+            assertEquals(70f, LegacyCamera.worldFov(null, 70f));
+            assertEquals(1.0, LegacyCamera.mouseScale(core));
+            assertEquals(1.1f, LegacyCamera.fovModifier(core, 1.1f));
+            setEnabled(core, "zoom", true);
+            setEnabled(core, "static_fov", true);
+            core.onFeatureKey(keyIndex(core, "zoom.hold"), true);
+            assertEquals(17.5f, LegacyCamera.worldFov(core, 70f), 1e-4f);
+            assertEquals(0.25, LegacyCamera.mouseScale(core), 1e-9);
+            assertEquals(1.0f, LegacyCamera.fovModifier(core, 1.1f));
+            HengstLegacyMod.ENABLED = false;
+            assertEquals(70f, LegacyCamera.worldFov(core, 70f), "mod off: the game's values");
+            assertEquals(1.1f, LegacyCamera.fovModifier(core, 1.1f));
+            HengstLegacyMod.ENABLED = true;
+            core.onFeatureKey(keyIndex(core, "zoom.hold"), false);
+            assertEquals(70f, LegacyCamera.worldFov(core, 70f));
+        } finally {
+            setEnabled(core, "zoom", false);
+            setEnabled(core, "static_fov", false);
+        }
+    }
+
+    @Test
+    void freelook_takes_the_mouse_and_the_camera_while_held(@TempDir Path dir) {
+        Platform platform = workingPlatform(dir, new UiScreen[1]);
+        HengstCore core = HengstCore.start(platform, TimeSource.SYSTEM);
+        final List<String> turns = new ArrayList<>();
+        LegacyCamera.Turn record = (dx, dy) -> turns.add(dx + "," + dy);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            LegacyCamera.turn(core, 10f, 20f, record);
+            assertEquals(Arrays.asList("10.0,20.0"), turns, "off: the player turns as usual");
+            assertEquals(33f, LegacyCamera.cameraYaw(core, true, 33f));
+            setEnabled(core, "freelook", true);
+            core.onFeatureKey(keyIndex(core, "freelook.hold"), true);
+            core.freelookTweak().tick(platform.game());
+            turns.clear();
+            LegacyCamera.turn(core, 100f, 40f, record);
+            assertTrue(turns.isEmpty(), "held: the player does not turn");
+            assertEquals(15f, LegacyCamera.cameraYaw(core, true, 33f), 1e-4f, "0 + 100 * 0.15");
+            assertEquals(-6f, LegacyCamera.cameraPitch(core, true, 5f), 1e-4f, "1.8.9 subtracts: 0 - 40 * 0.15");
+            assertEquals(33f, LegacyCamera.cameraYaw(core, false, 33f), "another camera entity: the game's");
+            assertTrue(LegacyCamera.thirdPerson(core));
+            core.onFeatureKey(keyIndex(core, "freelook.hold"), false);
+            LegacyCamera.turn(core, 1f, 2f, record);
+            assertEquals(Arrays.asList("1.0,2.0"), turns);
+            assertEquals(33f, LegacyCamera.cameraYaw(core, true, 33f));
+            assertFalse(LegacyCamera.thirdPerson(core));
+        } finally {
+            setEnabled(core, "freelook", false);
+        }
+    }
+
+    @Test
+    void zoom_slows_the_turn_the_player_gets(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        final List<String> turns = new ArrayList<>();
+        HengstLegacyMod.ENABLED = true;
+        try {
+            setEnabled(core, "zoom", true);
+            core.onFeatureKey(keyIndex(core, "zoom.hold"), true);
+            LegacyCamera.turn(core, 8f, -4f, (dx, dy) -> turns.add(dx + "," + dy));
+            assertEquals(Arrays.asList("2.0,-1.0"), turns);
+            core.onFeatureKey(keyIndex(core, "zoom.hold"), false);
+        } finally {
+            setEnabled(core, "zoom", false);
+        }
+    }
+
+    @Test
+    void the_perspective_is_switched_only_while_freelook_wants_it_and_given_back() {
+        LegacyCamera.PerspectiveHold hold = new LegacyCamera.PerspectiveHold();
+        assertEquals(-1, hold.apply(false, 0), "never wanted: untouched");
+        assertEquals(1, hold.apply(true, 0));
+        assertEquals(-1, hold.apply(true, 1), "held: nothing to do");
+        assertEquals(0, hold.apply(false, 1), "given back");
+        assertEquals(-1, hold.apply(false, 0));
+        assertEquals(-1, hold.apply(true, 2), "already third person: left alone");
+        assertEquals(-1, hold.apply(false, 2), "and nothing to give back");
+        assertEquals(1, hold.apply(true, 0));
+        assertEquals(-1, hold.apply(false, 2), "the player changed it meanwhile: theirs wins");
+    }
+
+    @Test
+    void hitbox_answers_are_the_games_unless_the_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            assertTrue(LegacyCamera.hitboxShown(core, 0));
+            assertEquals(-1, LegacyCamera.hitboxColor(core, -1));
+            assertTrue(LegacyCamera.eyeHeightShown(core));
+            assertTrue(LegacyCamera.lookLineShown(core));
+            setEnabled(core, "hitboxes", true);
+            core.activeProfile().module("hitboxes").setOption("colour", "red");
+            core.activeProfile().module("hitboxes").setOption("players", false);
+            core.activeProfile().module("hitboxes").setOption("eye_height", false);
+            core.activeProfile().module("hitboxes").setOption("look_line", false);
+            core.applyConfigForTest();
+            assertEquals(0xFFFF0000, LegacyCamera.hitboxColor(core, -1));
+            assertFalse(LegacyCamera.hitboxShown(core, 0));
+            assertTrue(LegacyCamera.hitboxShown(core, 2));
+            assertFalse(LegacyCamera.eyeHeightShown(core));
+            assertFalse(LegacyCamera.lookLineShown(core));
+        } finally {
+            setEnabled(core, "hitboxes", false);
+        }
+        assertEquals(-1, LegacyCamera.hitboxColor(core, -1));
+    }
+
+    @Test
+    void reach_is_measured_from_the_eyes(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            LegacyCombat.reach(core, 0, 1.62, 0, 1, 1.62, 0);
+            assertEquals(-1.0, LegacyCombat.lastReachForTest(), "off: nothing is measured");
+            setEnabled(core, "reach", true);
+            LegacyCombat.reach(core, 0, 1.62, 0, 3, 1.62, 4);
+            assertEquals(5.0, LegacyCombat.lastReachForTest(), 1e-9);
+        } finally {
+            setEnabled(core, "reach", false);
+        }
+    }
+
+    @Test
+    void the_m4_hooks_allocate_nothing(@TempDir Path dir) {
+        Platform platform = workingPlatform(dir, new UiScreen[1]);
+        HengstCore core = HengstCore.start(platform, TimeSource.SYSTEM);
+        LegacyCamera.Turn turn = (dx, dy) -> sink += (int) dx;
+        HengstLegacyMod.ENABLED = true;
+        String[] ids = {"zoom", "freelook", "hitboxes", "static_fov", "reach"};
+        try {
+            for (String id : ids) {
+                core.activeProfile().module(id).setEnabled(true);
+            }
+            core.applyConfigForTest();
+            core.onFeatureKey(keyIndex(core, "zoom.hold"), true);
+            core.onFeatureKey(keyIndex(core, "freelook.hold"), true);
+            core.freelookTweak().tick(platform.game());
+            for (int i = 0; i < 20000; i++) {
+                sink += m4Frame(core, turn, i);
+            }
+            com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
+            for (int i = 0; i < 20000; i++) {
+                sink += m4Frame(core, turn, i);
+            }
+            long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            core.onFeatureKey(keyIndex(core, "zoom.hold"), false);
+            core.onFeatureKey(keyIndex(core, "freelook.hold"), false);
+            for (String id : ids) {
+                core.activeProfile().module(id).setEnabled(false);
+            }
+            core.applyConfigForTest();
+        }
+    }
+
+    private static int m4Frame(HengstCore core, LegacyCamera.Turn turn, int i) {
+        LegacyCamera.turn(core, 0.5f, -0.5f, turn);
+        float f = LegacyCamera.worldFov(core, 70f) + LegacyCamera.fovModifier(core, 1.1f)
+                + LegacyCamera.cameraYaw(core, true, 1f) + LegacyCamera.cameraPitch(core, true, 1f)
+                + LegacyCamera.hitboxColor(core, -1) + (LegacyCamera.eyeHeightShown(core) ? 1 : 0)
+                + (LegacyCamera.lookLineShown(core) ? 1 : 0) + (LegacyCamera.hitboxShown(core, i % 3) ? 1 : 0);
+        LegacyCombat.reach(core, 0, 1.62, 0, 2, 1.62, 0);
+        return (int) f;
     }
 
     private static void combatQueries(HengstCore core, KeyBinding sprint, KeyBinding sneak,

@@ -506,6 +506,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         itemModules(core);
         vanillaTweaks(core);
         combatFeatures(core);
+        cameraFeatures(core);
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
@@ -2463,6 +2464,163 @@ public final class LegacyGameTest implements ClientModInitializer {
             setEnabled(core, "toggle_sprint", false);
         }
         pass("toggle sprint and sneak: the keys hold the game's keys, a screen and the switch-off let go");
+    }
+
+    // ---- M4: reach, zoom, freelook, hitboxes, static FOV (the locks are tested on the local test server) ----
+
+    /**
+     * M4 on 1.8.9, single player: each camera feature switched on, checked on what the hooks answered (FOV), the
+     * game's perspective, hitbox pixels and the reach line, and switched off again. The hold keys are pressed through
+     * the core, as the key handler would.
+     */
+    private static void cameraFeatures(final HengstCore core) throws Exception {
+        command("/time set 6000");
+        command("/weather clear");
+        command("/effect @p clear");
+        command("/kill @e[type=!Player]");
+        face(0f);
+        pitch(0f);
+        final float base = onClient(() -> MinecraftClient.getInstance().options.fov);
+
+        // 23 zoom: a quarter of the FOV while held, the game's again after.
+        final int zoom = featureKey(core, "zoom.hold");
+        setEnabled(core, "zoom", true);
+        featureKeyDown(core, zoom, true);
+        waitTicks(3);
+        float zoomed = onClient(() -> LegacyCamera.lastWorldFov());
+        check(Math.abs(zoomed - base / 4f) < 0.5f, "zoomed FOV " + zoomed + " for " + base);
+        featureKeyDown(core, zoom, false);
+        waitTicks(3);
+        float back = onClient(() -> LegacyCamera.lastWorldFov());
+        check(Math.abs(back - base) < 0.5f, "FOV after the zoom " + back);
+        setEnabled(core, "zoom", false);
+        pass("zoom: a quarter of the world FOV while held");
+
+        // 39 static FOV: a speed effect widens the FOV, the static FOV keeps the setting.
+        command("/effect @p 1 30 4 true");
+        waitTicks(20);
+        float fast = onClient(() -> LegacyCamera.lastWorldFov());
+        check(fast > base + 1f, "speed widens the FOV: " + fast);
+        setEnabled(core, "static_fov", true);
+        waitTicks(20);
+        float fixed = onClient(() -> LegacyCamera.lastWorldFov());
+        check(Math.abs(fixed - base) < 0.5f, "static FOV keeps " + base + ", got " + fixed);
+        setEnabled(core, "static_fov", false);
+        command("/effect @p clear");
+        pass("static FOV: the speed effect leaves the FOV alone");
+
+        // 24 freelook: third person while held, the camera keeps its yaw while the player turns.
+        final int freelook = featureKey(core, "freelook.hold");
+        setEnabled(core, "freelook", true);
+        featureKeyDown(core, freelook, true);
+        waitTicks(3);
+        check(onClient(() -> MinecraftClient.getInstance().options.perspective) == 1, "freelook: third person");
+        shot("hengst-m4-freelook-before-turn");
+        face(90f);
+        check(Math.abs(onClient(() -> LegacyCamera.cameraYaw(core, true, 90f))) < 0.5f,
+                "the camera keeps its yaw while the player turns");
+        shot("hengst-m4-freelook-after-turn");
+        featureKeyDown(core, freelook, false);
+        waitTicks(3);
+        check(onClient(() -> MinecraftClient.getInstance().options.perspective) == 0, "first person after freelook");
+        setEnabled(core, "freelook", false);
+        face(0f);
+        pass("freelook: third person and a decoupled camera while held, back afterwards");
+
+        // 36 hitboxes: a pig's box in aqua with the option, none with mobs filtered out.
+        command("/summon Pig ~ ~ ~4 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(() -> clientBool(() -> pig() != null), 5_000, "the hitbox pig on the client");
+        setHitboxes(true);
+        try {
+            setEnabled(core, "hitboxes", true);
+            setOption(core, "hitboxes", "colour", "aqua");
+            waitTicks(3);
+            int aqua = countColour(shot("hengst-m4-hitbox-aqua"), 0x00FFFF);
+            check(aqua > 20, "aqua hitbox pixels: " + aqua);
+            setOption(core, "hitboxes", "mobs", false);
+            waitTicks(3);
+            int filtered = countColour(shot("hengst-m4-hitbox-filtered"), 0x00FFFF);
+            check(filtered < 5, "mobs filtered: aqua pixels " + filtered);
+        } finally {
+            setOption(core, "hitboxes", "mobs", true);
+            setOption(core, "hitboxes", "colour", "game");
+            setEnabled(core, "hitboxes", false);
+            setHitboxes(false);
+        }
+        command("/kill @e[type=!Player]");
+        pass("hitboxes: colour and filter on the game's hitboxes");
+
+        // 13 reach: a hit on a pig two blocks ahead shows the distance from the eyes to the hit point.
+        command("/summon Pig ~ ~ ~2 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(() -> clientBool(() -> pig() != null), 5_000, "the reach pig on the client");
+        face(0f);
+        pitch(20f);
+        setEnabled(core, "reach", true);
+        waitTicks(3);
+        check(onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            return mc.result != null && mc.result.entity == pig();
+        }), "the crosshair is on the pig");
+        attackPig();
+        String reach = waitText(core, "reach", new Predicate() {
+            @Override
+            public boolean test(String s) {
+                return s.startsWith("Reach: ");
+            }
+        }, 1_000, "the reach line after a hit");
+        double metres = Double.parseDouble(reach.substring("Reach: ".length()));
+        check(metres > 1.0 && metres < 3.0, "reach to a pig 2 blocks away: " + reach);
+        setEnabled(core, "reach", false);
+        pitch(0f);
+        command("/kill @e[type=!Player]");
+        pass("reach: the distance of the last hit from the eyes");
+    }
+
+    private static int featureKey(HengstCore core, String id) {
+        for (int i = 0; i < core.keySpecs().size(); i++) {
+            if (core.keySpecs().get(i).id().equals(id)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no key " + id);
+    }
+
+    private static void featureKeyDown(final HengstCore core, final int index, final boolean down) throws Exception {
+        onClient(() -> {
+            core.onFeatureKey(index, down);
+            return null;
+        });
+    }
+
+    private static void pitch(final float pitch) throws Exception {
+        onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            mc.player.pitch = pitch;
+            mc.player.prevPitch = pitch;
+            return null;
+        });
+        waitTicks(2);
+    }
+
+    /** The game's own F3+B switch. */
+    private static void setHitboxes(final boolean on) throws Exception {
+        onClient(() -> {
+            MinecraftClient.getInstance().getEntityRenderManager().setRenderHitboxes(on);
+            return null;
+        });
+    }
+
+    /** Pixels of exactly this RGB colour. */
+    private static int countColour(BufferedImage img, int rgb) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                if ((img.getRGB(x, y) & 0xFFFFFF) == rgb) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** Client thread only: the nearest loaded pig, or null. */
