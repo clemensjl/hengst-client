@@ -5,6 +5,7 @@ pub mod error;
 pub mod flow;
 mod minecraft;
 mod msa;
+pub mod skins;
 pub mod store;
 mod xbox;
 

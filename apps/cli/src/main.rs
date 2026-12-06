@@ -187,6 +187,67 @@ enum Cmd {
         #[command(subcommand)]
         action: ServerCmd,
     },
+    /// Skin of a saved account. Not yet checked against the real service: tested against mocked
+    /// answers only, because the launcher's sign-in still awaits approval.
+    Skin {
+        #[command(subcommand)]
+        action: SkinCmd,
+    },
+    /// Capes of a saved account. Not yet checked against the real service: tested against mocked
+    /// answers only, because the launcher's sign-in still awaits approval.
+    Cape {
+        #[command(subcommand)]
+        action: CapeCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkinCmd {
+    /// Show the active skin and the capes of the account
+    Show {
+        /// Saved account (default: the default account)
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Upload a skin: a PNG of 64 x 64 or 64 x 32 pixels, at most 24 KiB
+    Set {
+        file: PathBuf,
+        /// Slim arms (default: classic)
+        #[arg(long)]
+        slim: bool,
+        /// Saved account (default: the default account)
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Go back to the default skin
+    Reset {
+        /// Saved account (default: the default account)
+        #[arg(long)]
+        account: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum CapeCmd {
+    /// List the capes of the account
+    List {
+        /// Saved account (default: the default account)
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Show a cape (its id as `cape list` shows it)
+    Use {
+        id: String,
+        /// Saved account (default: the default account)
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Hide the cape
+    Hide {
+        /// Saved account (default: the default account)
+        #[arg(long)]
+        account: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -829,8 +890,117 @@ async fn cli_main(cli: Cli) -> anyhow::Result<()> {
                 println!("{}", printable(&line));
             }
         }
+        Cmd::Skin { action } => {
+            for line in skin_cmd(&paths, action).await? {
+                println!("{}", printable(&line));
+            }
+        }
+        Cmd::Cape { action } => {
+            for line in cape_cmd(&paths, action).await? {
+                println!("{}", printable(&line));
+            }
+        }
     }
     Ok(())
+}
+
+/// `hengst skin ...`: the lines to print. A skin file is checked before any account or request.
+async fn skin_cmd(paths: &Paths, action: SkinCmd) -> anyhow::Result<Vec<String>> {
+    use hengst_core::auth::skins::{SkinFile, Variant};
+    Ok(match action {
+        SkinCmd::Show { account } => {
+            let (account, skins) = skin_client(paths, account.as_deref()).await?;
+            profile_lines(&skins.profile(&account).await?)
+        }
+        SkinCmd::Set {
+            file,
+            slim,
+            account,
+        } => {
+            let skin = SkinFile::read(&file)?;
+            let variant = if slim {
+                Variant::Slim
+            } else {
+                Variant::Classic
+            };
+            let (account, skins) = skin_client(paths, account.as_deref()).await?;
+            let p = skins.upload(&account, &skin, variant).await?;
+            let mut lines = vec![format!("Skin of {} changed ({})", p.name, variant.as_str())];
+            lines.extend(profile_lines(&p));
+            lines
+        }
+        SkinCmd::Reset { account } => {
+            let (account, skins) = skin_client(paths, account.as_deref()).await?;
+            let p = skins.reset(&account).await?;
+            vec![format!("Skin of {} reset to the default", p.name)]
+        }
+    })
+}
+
+/// `hengst cape ...`: the lines to print.
+async fn cape_cmd(paths: &Paths, action: CapeCmd) -> anyhow::Result<Vec<String>> {
+    Ok(match action {
+        CapeCmd::List { account } => {
+            let (account, skins) = skin_client(paths, account.as_deref()).await?;
+            cape_lines(&skins.profile(&account).await?)
+        }
+        CapeCmd::Use { id, account } => {
+            let (account, skins) = skin_client(paths, account.as_deref()).await?;
+            let p = skins.show_cape(&account, &id).await?;
+            vec![format!("{} now shows cape {id}", p.name)]
+        }
+        CapeCmd::Hide { account } => {
+            let (account, skins) = skin_client(paths, account.as_deref()).await?;
+            let p = skins.hide_cape(&account).await?;
+            vec![format!("{} shows no cape", p.name)]
+        }
+    })
+}
+
+/// The saved account (renewed like for a start) and the profile client of the real service.
+async fn skin_client(
+    paths: &Paths,
+    selector: Option<&str>,
+) -> anyhow::Result<(Account, hengst_core::auth::skins::Skins)> {
+    let store = open_store(paths)?;
+    let auth = client_id()
+        .ok()
+        .map(|id| MicrosoftAuth::new(id, AuthEndpoints::default()));
+    let account = launch_account(&store, auth.as_ref(), selector, unix_now()).await?;
+    let skins = hengst_core::auth::skins::Skins::new(AuthEndpoints::default().minecraft);
+    Ok((account, skins))
+}
+
+fn cape_lines(p: &hengst_core::auth::skins::SkinProfile) -> Vec<String> {
+    if p.capes.is_empty() {
+        return vec!["none".to_string()];
+    }
+    p.capes
+        .iter()
+        .map(|c| {
+            let shown = if c.active { "  (shown)" } else { "" };
+            format!("{}  {}{shown}", c.id, c.alias.as_deref().unwrap_or("-"))
+        })
+        .collect()
+}
+
+/// The account, the active skin and the capes, as plain text.
+fn profile_lines(p: &hengst_core::auth::skins::SkinProfile) -> Vec<String> {
+    let mut lines = vec![format!("Account: {} ({})", p.name, p.id)];
+    lines.push(match p.skins.iter().find(|s| s.active) {
+        Some(s) => format!(
+            "Skin: {} ({}){}",
+            s.id,
+            s.variant.as_str(),
+            s.url
+                .as_deref()
+                .map(|u| format!(" {u}"))
+                .unwrap_or_default()
+        ),
+        None => "Skin: default".to_string(),
+    });
+    lines.extend(cape_lines(p).into_iter().map(|l| format!("Cape: {l}")));
+    lines
 }
 
 /// `hengst server ...`: the lines to print.
@@ -2319,6 +2489,128 @@ mod tests {
             .map_err(|e| e.to_string())
             .unwrap_err(),
             "instance missing does not exist"
+        );
+    }
+
+    #[test]
+    fn skin_and_cape_commands_parse_and_say_they_are_unchecked() {
+        for ok in [
+            &["hengst", "skin", "show"][..],
+            &[
+                "hengst",
+                "skin",
+                "set",
+                "skin.png",
+                "--slim",
+                "--account",
+                "Steve",
+            ],
+            &["hengst", "skin", "reset"],
+            &["hengst", "cape", "list"],
+            &[
+                "hengst",
+                "cape",
+                "use",
+                "1981aad3-73b9-4b46-9ae8-7e1d8cbcc9f8",
+            ],
+            &["hengst", "cape", "hide"],
+        ] {
+            assert!(Cli::try_parse_from(ok).is_ok(), "{ok:?}");
+        }
+        assert!(Cli::try_parse_from(["hengst", "skin", "set"]).is_err());
+        assert!(Cli::try_parse_from(["hengst", "cape", "use"]).is_err());
+        let help = |name: &str| {
+            let cmd = <Cli as clap::CommandFactory>::command();
+            cmd.find_subcommand(name)
+                .unwrap()
+                .get_about()
+                .unwrap()
+                .to_string()
+        };
+        for name in ["skin", "cape"] {
+            assert!(
+                help(name).contains("Not yet checked against the real service"),
+                "{name}"
+            );
+            assert!(!help(name).to_lowercase().contains("minecraft"), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_skin_file_is_refused_before_any_account_is_used() {
+        let (d, paths, _) = temp_home();
+        let file = d.path().join("skin.png");
+        std::fs::write(&file, b"GIF89a").unwrap();
+        // No account is saved: an account lookup would fail differently.
+        let err = skin_cmd(
+            &paths,
+            SkinCmd::Set {
+                file,
+                slim: false,
+                account: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().starts_with("invalid skin"), "{err}");
+    }
+
+    #[test]
+    fn profile_lines_show_the_active_skin_and_the_capes() {
+        use hengst_core::auth::skins::{Cape, Skin, SkinProfile, Variant};
+        let p = SkinProfile {
+            id: "069a79f444e94726a5befca90e38aaf5".into(),
+            name: "Steve".into(),
+            skins: vec![
+                Skin {
+                    id: "old".into(),
+                    active: false,
+                    variant: Variant::Classic,
+                    url: None,
+                },
+                Skin {
+                    id: "new".into(),
+                    active: true,
+                    variant: Variant::Slim,
+                    url: Some("https://textures.minecraft.net/texture/abc".into()),
+                },
+            ],
+            capes: vec![
+                Cape {
+                    id: "c1".into(),
+                    active: true,
+                    alias: Some("Migrator".into()),
+                    url: None,
+                },
+                Cape {
+                    id: "c2".into(),
+                    active: false,
+                    alias: None,
+                    url: None,
+                },
+            ],
+        };
+        assert_eq!(
+            profile_lines(&p),
+            [
+                "Account: Steve (069a79f444e94726a5befca90e38aaf5)",
+                "Skin: new (slim) https://textures.minecraft.net/texture/abc",
+                "Cape: c1  Migrator  (shown)",
+                "Cape: c2  -",
+            ]
+        );
+        let bare = SkinProfile {
+            skins: vec![],
+            capes: vec![],
+            ..p
+        };
+        assert_eq!(
+            profile_lines(&bare),
+            [
+                "Account: Steve (069a79f444e94726a5befca90e38aaf5)",
+                "Skin: default",
+                "Cape: none",
+            ]
         );
     }
 

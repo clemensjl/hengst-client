@@ -183,7 +183,10 @@ pub fn error_dto(e: &Error) -> ErrorDto {
         | Error::ServerTimeout
         | Error::ServerAnswerInvalid(_)
         | Error::ServerAnswerTooLarge
-        | Error::JoinUnsupported { .. } => (ErrorCode::Internal, None),
+        | Error::JoinUnsupported { .. }
+        | Error::SkinInvalid(_)
+        | Error::SkinsNeedMicrosoft
+        | Error::SkinsRateLimited => (ErrorCode::Internal, None),
         Error::CompanionUnsupported { game, loader } => {
             loader_params(&mut put, loader, game);
             (ErrorCode::CompanionUnsupported, None)
@@ -1157,6 +1160,14 @@ mod mapping_tests {
                 None,
                 &[],
             ),
+            row(
+                Error::SkinInvalid("not a PNG image".into()),
+                ErrorCode::Internal,
+                None,
+                &[],
+            ),
+            row(Error::SkinsNeedMicrosoft, ErrorCode::Internal, None, &[]),
+            row(Error::SkinsRateLimited, ErrorCode::Internal, None, &[]),
             row(
                 Error::CompanionUnsupported {
                     game: "1.12.2".into(),

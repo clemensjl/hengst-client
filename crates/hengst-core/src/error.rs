@@ -182,6 +182,13 @@ pub enum Error {
     ServerAnswerTooLarge,
     #[error("joining a server at start is not supported for game version {game}")]
     JoinUnsupported { game: String },
+    /// The text is fixed and never quotes the file.
+    #[error("invalid skin: {0}")]
+    SkinInvalid(String),
+    #[error("skins and capes need a Microsoft account")]
+    SkinsNeedMicrosoft,
+    #[error("the profile service is limiting requests right now; try again in a moment")]
+    SkinsRateLimited,
     #[error("Windows Credential Manager error: {0}")]
     CredentialStore(String),
     #[error(transparent)]
