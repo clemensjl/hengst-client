@@ -3,10 +3,14 @@
   "package": "io.github.clemensjl.hengst.mod.modern.mixin",
   "compatibilityLevel": "JAVA_${java_release}",
   "client": [
+    "CooldownInstanceAccessor",
     "GameRendererMixin",
     "GuiTweaksMixin",
+    "ItemCooldownsAccessor",
     "ItemInHandRendererMixin",
+    "KeyMappingAccessor",
     "MouseHandlerMixin",
+    "OverlayTextureAccessor",
     "PlayerTabOverlayMixin",
     "ScreenEffectRendererMixin"
   ],

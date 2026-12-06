@@ -41,6 +41,14 @@ final class MixinConfig {
     static void assertEveryInjectorRequiresOne(String mixinPackage) throws Exception {
         for (String simpleName : clientMixins()) {
             Class<?> mixin = Class.forName(mixinPackage + "." + simpleName, false, MixinConfig.class.getClassLoader());
+            if (mixin.isInterface()) { // an accessor mixin: only @Accessor methods, which fail at load when wrong
+                for (Method m : mixin.getDeclaredMethods()) {
+                    assertNotNull(m.getAnnotation(org.spongepowered.asm.mixin.gen.Accessor.class),
+                            simpleName + "." + m.getName() + " is an @Accessor");
+                }
+                assertTrue(mixin.getDeclaredMethods().length > 0, simpleName + " has accessors");
+                continue;
+            }
             int injectors = 0;
             for (Method m : mixin.getDeclaredMethods()) {
                 for (Annotation a : m.getDeclaredAnnotations()) {

@@ -106,6 +106,8 @@ public final class HengstModernMod implements ClientModInitializer {
             *///?}
             // M2: scoreboard and boss bar wrapped in a transform, the saturation after the food bar (ModernTweaks).
             ModernTweaks.register();
+            // M3: attacks for the combo counter, the forced sprint and sneak keys, the hit colour (ModernCombat).
+            ModernCombat.register();
             ClientTickEvents.END_CLIENT_TICK.register(HengstModernMod::onEndTick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });

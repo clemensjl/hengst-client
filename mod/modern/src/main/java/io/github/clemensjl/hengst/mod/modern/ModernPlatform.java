@@ -317,6 +317,13 @@ public final class ModernPlatform implements Platform {
             }
             return (int) (((LivingEntity) vehicle).getMaxHealth() + 0.5f) / 2 > 0;
         }
+
+        /** {@code LivingEntity.hurtTime} of the local player (a public field, 1.21.11 and 26.3); 0 without a player. */
+        @Override
+        public int playerHurtTime() {
+            LocalPlayer p = Minecraft.getInstance().player;
+            return p == null ? 0 : p.hurtTime;
+        }
     }
 
     private static final class Input implements InputView {

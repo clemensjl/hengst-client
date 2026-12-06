@@ -21,6 +21,7 @@ import io.github.clemensjl.hengst.mod.common.json.JsonException;
 import io.github.clemensjl.hengst.mod.common.json.JsonObjects;
 import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ArmorModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.CooldownsModule;
 import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
 import io.github.clemensjl.hengst.mod.common.layout.Anchor;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
@@ -349,6 +350,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         infoModules(ctx, core);
         itemModules(ctx, world, core);
         vanillaTweaks(ctx, world, core);
+        combatFeatures(ctx, world, core);
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
@@ -2364,6 +2366,164 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             }
         }
         return n;
+    }
+
+    // ---- M3: combo, item counter, cooldowns, hit colour, toggle sprint (old animations is 1.8.9 only) ----
+
+    /**
+     * M3-modern: each feature switched on, checked through the mod's objects and, where it draws, on the pixels, and
+     * switched off again. Attacks go through the game's own {@code MultiPlayerGameMode.attack}, so the Fabric callback
+     * fires on the client and, for the integrated server, on the server: the count proves the server call is ignored.
+     */
+    private static void combatFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        TestInput input = ctx.getInput();
+        String mode = ctx.computeOnClient(mc -> mc.gameMode.getPlayerMode().getName());
+        command(world, "time set noon");
+        command(world, "weather clear");
+        face(ctx, 0f);
+        clearToasts(ctx);
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+
+        // 30 old animations does not exist here: switched on in the profile, the feature state stays off.
+        ctx.runOnClient(mc -> {
+            core.activeProfile().module("old_animations").setEnabled(true);
+            core.applyConfigForTest();
+        });
+        check(!ctx.computeOnClient(mc -> FeatureState.on(30)), "old animations never runs on this version");
+        ctx.runOnClient(mc -> {
+            core.activeProfile().module("old_animations").setEnabled(false);
+            core.applyConfigForTest();
+        });
+        pass("old animations stays off on this version");
+
+        // 12 combo: two hits on one pig count 2 (not 4), three seconds later the combo is gone, own damage ends it.
+        command(world, "kill @e[type=minecraft:pig]");
+        command(world, "summon minecraft:pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
+        setEnabled(ctx, core, "combo", true);
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
+        ctx.waitTicks(2);
+        waitText(ctx, core, "combo", "Combo: 2"::equals, 1_000, "two client hits count 2");
+        shownByPixels(ctx, "combo", "hengst-m3-combo-2");
+        waitText(ctx, core, "combo", String::isEmpty, 4_000, "the combo ends three seconds after the last hit");
+        command(world, "gamemode survival @p");
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
+        waitText(ctx, core, "combo", "Combo: 1"::equals, 1_000, "a new hit starts at 1");
+        command(world, "damage @p 1 minecraft:generic");
+        waitText(ctx, core, "combo", String::isEmpty, 1_000, "own damage ends the combo");
+        command(world, "effect give @p minecraft:instant_health 1 5");
+        command(world, "gamemode " + mode + " @p");
+        setEnabled(ctx, core, "combo", false);
+        command(world, "kill @e[type=minecraft:pig]");
+        pass("combo: client hits only, ends after 3 s and on own damage");
+
+        // 14 item counter: arrows in two slots and the off hand, three potions of different kinds, one totem.
+        command(world, "clear @p");
+        command(world, "give @p minecraft:arrow 64");
+        command(world, "give @p minecraft:spectral_arrow 10");
+        command(world, "item replace entity @p weapon.offhand with minecraft:arrow 5");
+        command(world, "give @p minecraft:potion");
+        command(world, "give @p minecraft:splash_potion");
+        command(world, "give @p minecraft:lingering_potion");
+        command(world, "give @p minecraft:totem_of_undying");
+        setEnabled(ctx, core, "item_counter", true);
+        waitText(ctx, core, "item_counter", "Arrows: 79  Potions: 3  Totems: 1"::equals, 2_000,
+                "the inventory counted (arrows of every kind, every potion item, totems)");
+        shownByPixels(ctx, "item_counter", "hengst-m3-item-counter");
+        command(world, "clear @p minecraft:totem_of_undying");
+        waitText(ctx, core, "item_counter", "Arrows: 79  Potions: 3"::equals, 2_000, "no totem: left out");
+        setEnabled(ctx, core, "item_counter", false);
+        command(world, "clear @p");
+        pass("item counter: arrows, potions and totems of the whole inventory, kinds with 0 left out");
+
+        // 22 cooldowns: an ender pearl on cooldown in the hotbar, set on the client as a throw would set it.
+        command(world, "item replace entity @p hotbar.0 with minecraft:ender_pearl 4");
+        command(world, "item replace entity @p hotbar.1 with minecraft:ender_pearl 4");
+        ctx.waitTicks(2);
+        setEnabled(ctx, core, "cooldowns", true);
+        ctx.runOnClient(mc -> mc.player.getCooldowns().addCooldown(mc.player.getInventory().getItem(0), 100));
+        ctx.waitTick();
+        CooldownsModule cooldowns = (CooldownsModule) core.registry().byId("cooldowns");
+        check(ctx.computeOnClient(mc -> cooldowns.entryCount()) == 1, "two pearl stacks are one cooldown group");
+        String left = ctx.computeOnClient(mc -> cooldowns.entryText(0));
+        check("5".equals(left) || "4".equals(left), "about 5 s left, got " + left);
+        shownByPixels(ctx, "cooldowns", "hengst-m3-cooldowns");
+        waitUntil(ctx, mc -> cooldowns.entryCount() == 0, 7_000, "the cooldown ends and the entry goes");
+        setEnabled(ctx, core, "cooldowns", false);
+        command(world, "clear @p");
+        pass("cooldowns: one entry per group with the seconds left, gone when the cooldown ends");
+
+        // 27 hit colour: the overlay texture's hurt rows hold the chosen colour, the game's again when off.
+        check(ctx.computeOnClient(mc -> hurtTexel(mc)) == ModernCombat.GAME_TEXEL, "the game's hurt texel before");
+        setEnabled(ctx, core, "hit_color", true);
+        setOption(ctx, core, "hit_color", "colour", "blue");
+        setOption(ctx, core, "hit_color", "opacity", 50);
+        ctx.waitTicks(2);
+        int blue = ctx.computeOnClient(mc -> hurtTexel(mc));
+        check(blue == 0x7F0000FF, "blue at 50 %: texel " + Integer.toHexString(blue));
+        setEnabled(ctx, core, "hit_color", false);
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> hurtTexel(mc)) == ModernCombat.GAME_TEXEL, "the game's hurt texel after");
+        pass("hit colour: the hurt rows of the overlay texture follow the option and return to the game's");
+
+        // 41 toggle sprint and sneak through the mod's own keys.
+        setEnabled(ctx, core, "toggle_sprint", true);
+        KeyMapping sprintKey = ctx.computeOnClient(mc -> mapping(mc, "key.hengst.toggle_sprint.sprint"));
+        KeyMapping sneakKey = ctx.computeOnClient(mc -> mapping(mc, "key.hengst.toggle_sprint.sneak"));
+        // J and K, free in vanilla (the stopwatch step checks that) and unbound again after the stopwatch step.
+        InputConstants.Key j = keyboardKey(InputConstants.KEY_J);
+        InputConstants.Key k = keyboardKey(InputConstants.KEY_K);
+        ctx.runOnClient(mc -> {
+            sprintKey.setKey(j);
+            sneakKey.setKey(k);
+            KeyMapping.resetMapping();
+        });
+        input.pressKey(sprintKey);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.keySprint.isDown()), "toggled sprint holds the sprint key");
+        input.holdKey(o -> o.keyUp);
+        ctx.waitTicks(10);
+        check(ctx.computeOnClient(mc -> mc.player.isSprinting()), "walking with toggled sprint sprints");
+        input.releaseKey(o -> o.keyUp);
+        waitText(ctx, core, "toggle_sprint", "Sprinting"::equals, 1_000, "the line shows the toggled sprint");
+        input.pressKey(sprintKey);
+        ctx.waitTicks(3);
+        check(!ctx.computeOnClient(mc -> mc.options.keySprint.isDown()), "a second press releases the sprint key");
+        input.pressKey(sneakKey);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.keyShift.isDown() && mc.player.isShiftKeyDown()),
+                "toggled sneak holds the sneak key and the player sneaks");
+        input.pressKey(o -> o.keyChat);
+        ctx.waitForScreen(ChatScreen.class);
+        ctx.waitTicks(2);
+        check(!ctx.computeOnClient(mc -> mc.options.keyShift.isDown()), "with chat open the sneak key is let go");
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> mc.options.keyShift.isDown()), "chat closed: sneak held again");
+        setEnabled(ctx, core, "toggle_sprint", false);
+        ctx.waitTicks(2);
+        check(!ctx.computeOnClient(mc -> mc.options.keyShift.isDown()), "switched off: the sneak key is let go");
+        ctx.runOnClient(mc -> {
+            sprintKey.setKey(sprintKey.getDefaultKey());
+            sneakKey.setKey(sneakKey.getDefaultKey());
+            KeyMapping.resetMapping();
+        });
+        pass("toggle sprint and sneak: the keys hold the game's keys, a screen and the switch-off let go");
+    }
+
+    /** The test pig near the player on the client, or null. */
+    private static net.minecraft.world.entity.animal.pig.Pig pig(Minecraft mc) {
+        List<net.minecraft.world.entity.animal.pig.Pig> pigs = mc.level.getEntitiesOfClass(
+                net.minecraft.world.entity.animal.pig.Pig.class, mc.player.getBoundingBox().inflate(8));
+        return pigs.isEmpty() ? null : pigs.get(0);
+    }
+
+    /** Texel (0, 0) of the game's overlay texture: a hurt row. */
+    private static int hurtTexel(Minecraft mc) {
+        return ((io.github.clemensjl.hengst.mod.modern.mixin.OverlayTextureAccessor) mc.gameRenderer.overlayTexture())
+                .hengst$texture().getPixels().getPixel(0, 0);
     }
 
     /** Removes shown and queued toasts (advancements, recipes); they cover the top right of the screen. */

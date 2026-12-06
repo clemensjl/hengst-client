@@ -1,14 +1,24 @@
 package io.github.clemensjl.hengst.mod.modern;
 
 import io.github.clemensjl.hengst.mod.common.platform.ItemView;
+import io.github.clemensjl.hengst.mod.modern.mixin.CooldownInstanceAccessor;
+import io.github.clemensjl.hengst.mod.modern.mixin.ItemCooldownsAccessor;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import net.minecraft.resources.Identifier;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.PotionItem;
 
 /**
  * The core's view of the player's equipment and effects. The handles are the game's own {@link ItemStack} and
@@ -23,6 +33,7 @@ final class ModernItems implements ItemView {
 
     private final Supplier<? extends LivingEntity> player;
     private final Snapshot effects = new Snapshot();
+    private final CooldownList cooldowns = new CooldownList();
 
     /** {@code player}: the local player while a world exists, otherwise null. Called once per read. */
     ModernItems(Supplier<? extends LivingEntity> player) {
@@ -102,6 +113,138 @@ final class ModernItems implements ItemView {
     @Override
     public String effectName(Object effect) {
         return ((MobEffectInstance) effect).getEffect().value().getDisplayName().getString();
+    }
+
+    /**
+     * 14: items of a kind in the main inventory (hotbar included, slots 0 to 35) and the off hand; armour slots hold no
+     * arrows, potions or totems. {@code ItemStack.is(tag)} is a holder lookup, {@code getItem} a list read: allocation
+     * free.
+     */
+    @Override
+    public int inventoryCount(int kind) {
+        LivingEntity e = player.get();
+        if (!(e instanceof Player)) {
+            return 0;
+        }
+        Inventory inv = ((Player) e).getInventory();
+        int n = 0;
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+            n += countOf(kind, inv.getItem(slot));
+        }
+        return n + countOf(kind, inv.getItem(Inventory.SLOT_OFFHAND));
+    }
+
+    private static int countOf(int kind, ItemStack s) {
+        if (s.isEmpty()) {
+            return 0;
+        }
+        boolean match;
+        switch (kind) {
+            case ARROWS:
+                match = s.is(ItemTags.ARROWS);
+                break;
+            case POTIONS:
+                match = s.getItem() instanceof PotionItem; // drinkable, splash and lingering
+                break;
+            case TOTEMS:
+                match = s.is(Items.TOTEM_OF_UNDYING);
+                break;
+            default:
+                match = false;
+        }
+        return match ? s.getCount() : 0;
+    }
+
+    /**
+     * 22: this tick's items on cooldown in the hotbar (slots 0 to 8) and the off hand, one per cooldown group. The ticks
+     * left are the group's {@code endTime} minus the cooldowns' {@code tickCount} (accessor mixins); the group lookup
+     * reads a component or the item's registry key. Allocation free.
+     */
+    @Override
+    public int cooldownCount() {
+        cooldowns.clear();
+        LivingEntity e = player.get();
+        if (!(e instanceof Player)) {
+            return 0;
+        }
+        Player p = (Player) e;
+        ItemCooldowns itemCooldowns = p.getCooldowns();
+        ItemCooldownsAccessor access = (ItemCooldownsAccessor) itemCooldowns;
+        Map<?, ?> map = access.hengst$cooldowns();
+        if (map.isEmpty()) {
+            return 0;
+        }
+        int now = access.hengst$tickCount();
+        Inventory inv = p.getInventory();
+        for (int slot = 0; slot <= Inventory.SLOT_OFFHAND; slot = slot == 8 ? Inventory.SLOT_OFFHAND : slot + 1) {
+            ItemStack s = inv.getItem(slot);
+            if (s.isEmpty()) {
+                continue;
+            }
+            Identifier group = itemCooldowns.getCooldownGroup(s);
+            Object entry = map.get(group);
+            if (entry != null) {
+                cooldowns.add(s, group, ((CooldownInstanceAccessor) entry).hengst$endTime() - now);
+            }
+        }
+        return cooldowns.size();
+    }
+
+    @Override
+    public Object cooldownStack(int index) {
+        return cooldowns.stack(index);
+    }
+
+    @Override
+    public int cooldownTicksLeft(int index) {
+        return cooldowns.ticks(index);
+    }
+
+    /**
+     * The cooldowns of one tick: at most {@link #MAX} entries, one per group (compared with {@code equals}), entries
+     * with no ticks left skipped. Reused arrays; slots behind the count are cleared so no stack is kept.
+     */
+    static final class CooldownList {
+        static final int MAX = 10;
+        private final Object[] stacks = new Object[MAX];
+        private final Object[] groups = new Object[MAX];
+        private final int[] ticks = new int[MAX];
+        private int size;
+
+        void clear() {
+            for (int i = 0; i < size; i++) {
+                stacks[i] = null;
+                groups[i] = null;
+            }
+            size = 0;
+        }
+
+        void add(Object stack, Object group, int ticksLeft) {
+            if (ticksLeft <= 0 || size == MAX) {
+                return;
+            }
+            for (int i = 0; i < size; i++) {
+                if (groups[i].equals(group)) {
+                    return;
+                }
+            }
+            stacks[size] = stack;
+            groups[size] = group;
+            ticks[size] = ticksLeft;
+            size++;
+        }
+
+        int size() {
+            return size;
+        }
+
+        Object stack(int i) {
+            return i >= 0 && i < size ? stacks[i] : null;
+        }
+
+        int ticks(int i) {
+            return i >= 0 && i < size ? ticks[i] : 0;
+        }
     }
 
     /**

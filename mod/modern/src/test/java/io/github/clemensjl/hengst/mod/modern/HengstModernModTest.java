@@ -491,8 +491,10 @@ class HengstModernModTest {
         HengstModernMod.ENABLED = true;
         try {
             for (int round = 0; round < 2; round++) {                // off, then on
-                for (int i = 0; i < 2000; i++) {
-                    tweakQueries(core);                                // warm up
+                // Warm up long enough for the JIT to settle after the switch-on: with 2000 calls round 1 saw a one-off
+                // 2.3 KB depending on which tests ran before (no allocation per call: that would be over 30 KB).
+                for (int i = 0; i < 20000; i++) {
+                    tweakQueries(core);
                 }
                 com.sun.management.ThreadMXBean mx =
                         (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
@@ -521,10 +523,141 @@ class HengstModernModTest {
         sink += (int) ModernTweaks.fireOffset(core);
     }
 
+    // ----- M3: ModernCombat -----
+
+    @Test
+    void attacks_count_only_on_the_client_side_while_the_combo_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule combo =
+                (io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule) core.registry().byId("combo");
+        HengstModernMod.ENABLED = true;
+        try {
+            ModernCombat.attack(core, true, 7);
+            core.onClientTick();
+            assertEquals("", combo.text(), "combo off: nothing counted");
+            enable(core, "combo");
+            ModernCombat.attack(core, true, 7);
+            ModernCombat.attack(core, false, 7); // the integrated server's call for the same hit
+            ModernCombat.attack(core, true, 7);
+            ModernCombat.attack(null, true, 7);
+            core.onClientTick();
+            assertEquals("Combo: 2", combo.text());
+            HengstModernMod.ENABLED = false;
+            ModernCombat.attack(core, true, 7);
+            HengstModernMod.ENABLED = true;
+            core.onClientTick();
+            assertEquals("Combo: 2", combo.text(), "the mod switched off counts nothing");
+        } finally {
+            disable(core, "combo");
+        }
+    }
+
+    @Test
+    void toggled_keys_are_held_and_released_once(@TempDir Path dir) {
+        UiScreen[] opened = new UiScreen[1];
+        HengstCore core = HengstCore.start(workingPlatform(dir, opened, ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        FakeKey sprint = new FakeKey("key.test.sprint", 1);
+        FakeKey sneak = new FakeKey("key.test.sneak", 2);
+        List<String> writes = new ArrayList<>();
+        ModernCombat.DownWriter writer = (m, down) -> writes.add(m.getName() + "=" + down);
+        HengstModernMod.ENABLED = true;
+        try {
+            ModernCombat.keys(core, sprint, sneak, writer);
+            assertTrue(writes.isEmpty(), "feature off: the keys are not touched");
+            enable(core, "toggle_sprint");
+            int index = core.keySpecs().indexOf(core.keySpecs().stream()
+                    .filter(k -> k.id().equals("toggle_sprint.sprint")).findFirst().get());
+            core.onFeatureKey(index, true);
+            core.onFeatureKey(index, false);
+            ModernCombat.keys(core, sprint, sneak, writer);
+            ModernCombat.keys(core, sprint, sneak, writer);
+            assertEquals(Arrays.asList("key.test.sprint=true", "key.test.sprint=true"), writes, "held every tick");
+            writes.clear();
+            opened[0] = OTHER_SCREEN;
+            ModernCombat.keys(core, sprint, sneak, writer);
+            ModernCombat.keys(core, sprint, sneak, writer);
+            assertEquals(Arrays.asList("key.test.sprint=false"), writes, "a screen releases it once");
+            writes.clear();
+            opened[0] = null;
+            ModernCombat.keys(core, sprint, sneak, writer);
+            disable(core, "toggle_sprint");
+            ModernCombat.keys(core, sprint, sneak, writer);
+            ModernCombat.keys(core, sprint, sneak, writer);
+            assertEquals(Arrays.asList("key.test.sprint=true", "key.test.sprint=false"), writes,
+                    "switched off: released once, then left alone");
+        } finally {
+            disable(core, "toggle_sprint");
+        }
+    }
+
+    @Test
+    void the_hit_texel_is_the_game_one_unless_the_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        for (boolean enabled : new boolean[] {true, false}) {
+            HengstModernMod.ENABLED = enabled;
+            assertEquals(0xB2FF0000, ModernCombat.hitTexel(core));
+            assertEquals(0xB2FF0000, ModernCombat.hitTexel(null));
+        }
+        HengstModernMod.ENABLED = true;
+        try {
+            enable(core, "hit_color");
+            assertEquals(0xB2FF0000, ModernCombat.hitTexel(core), "defaults: the game's colour");
+            core.activeProfile().module("hit_color").setOption("colour", "blue");
+            core.activeProfile().module("hit_color").setOption("opacity", 50);
+            core.applyConfigForTest();
+            assertEquals(0x7F0000FF, ModernCombat.hitTexel(core));
+        } finally {
+            disable(core, "hit_color");
+        }
+        assertEquals(0xB2FF0000, ModernCombat.hitTexel(core), "off again: the game's colour");
+    }
+
+    @Test
+    void the_m3_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        FakeKey sprint = new FakeKey("key.test.sprint2", 3);
+        FakeKey sneak = new FakeKey("key.test.sneak2", 4);
+        ModernCombat.DownWriter writer = (m, down) -> sink += down ? 1 : 0;
+        HengstModernMod.ENABLED = true;
+        try {
+            enable(core, "combo");
+            enable(core, "toggle_sprint");
+            enable(core, "hit_color");
+            core.activeProfile().module("toggle_sprint").setOption("always_sprint", true);
+            core.applyConfigForTest();
+            for (int i = 0; i < 3000; i++) {
+                ModernCombat.attack(core, true, 3);
+                ModernCombat.keys(core, sprint, sneak, writer);
+                sink += ModernCombat.hitTexel(core);
+            }
+            com.sun.management.ThreadMXBean mx =
+                    (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 3000; i++) {
+                ModernCombat.attack(core, true, 3);
+                ModernCombat.keys(core, sprint, sneak, writer);
+                sink += ModernCombat.hitTexel(core);
+            }
+            long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            disable(core, "combo");
+            disable(core, "toggle_sprint");
+            disable(core, "hit_color");
+            ModernCombat.keys(core, sprint, sneak, writer); // releases the forced key: no state left for other tests
+        }
+    }
+
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("GameRendererMixin", "GuiTweaksMixin", "ItemInHandRendererMixin",
-                "MouseHandlerMixin", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin"), MixinConfig.clientMixins());
+        assertEquals(Arrays.asList("CooldownInstanceAccessor", "GameRendererMixin", "GuiTweaksMixin",
+                "ItemCooldownsAccessor", "ItemInHandRendererMixin", "KeyMappingAccessor", "MouseHandlerMixin",
+                "OverlayTextureAccessor", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin"),
+                MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.modern.mixin");
     }
 

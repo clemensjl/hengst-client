@@ -27,6 +27,59 @@ class ModernItemsTest {
         assertNull(items.offHand());
         assertEquals(0, items.effectCount());
         assertNull(items.effect(0));
+        for (int kind = ItemView.ARROWS; kind <= ItemView.TOTEMS; kind++) {
+            assertEquals(0, items.inventoryCount(kind));
+        }
+        assertEquals(0, items.cooldownCount());
+        assertNull(items.cooldownStack(0));
+        assertEquals(0, items.cooldownTicksLeft(0));
+    }
+
+    @Test
+    void cooldown_list_keeps_one_entry_per_group_in_slot_order() {
+        ModernItems.CooldownList list = new ModernItems.CooldownList();
+        list.add("pearl stack 1", "ender_pearl", 20);
+        list.add("shield", "shield", 100);
+        list.add("pearl stack 2", new String("ender_pearl"), 20); // the same group, an equal key
+        list.add("done", "chorus", 0);                              // no ticks left: skipped
+        assertEquals(2, list.size());
+        assertEquals("pearl stack 1", list.stack(0));
+        assertEquals(20, list.ticks(0));
+        assertEquals("shield", list.stack(1));
+        assertEquals(100, list.ticks(1));
+        assertNull(list.stack(2));
+        list.clear();
+        assertEquals(0, list.size());
+        assertNull(list.stack(0), "no stack is kept after a clear");
+    }
+
+    @Test
+    void cooldown_list_holds_at_most_ten_and_allocates_nothing() {
+        ModernItems.CooldownList list = new ModernItems.CooldownList();
+        String[] groups = new String[12];
+        for (int i = 0; i < groups.length; i++) {
+            groups[i] = "g" + i;
+        }
+        for (int i = 0; i < groups.length; i++) {
+            list.add(groups[i], groups[i], 5);
+        }
+        assertEquals(ModernItems.CooldownList.MAX, list.size());
+        com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        for (int round = 0; round < 3000; round++) {
+            list.clear();
+            for (String g : groups) {
+                list.add(g, g, 5);
+            }
+        }
+        long before = mx.getCurrentThreadAllocatedBytes();
+        for (int round = 0; round < 3000; round++) {
+            list.clear();
+            for (int i = 0; i < groups.length; i++) {
+                list.add(groups[i], groups[i], 5);
+            }
+        }
+        long bytes = mx.getCurrentThreadAllocatedBytes() - before;
+        assertEquals(true, bytes < 2048, "allocated " + bytes + " bytes");
     }
 
     @Test
