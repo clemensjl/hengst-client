@@ -69,6 +69,8 @@ public final class GalleryScreen implements UiScreen {
     private boolean detailRequested;
     private boolean detailBroken;
     private boolean released;
+    // Bumped when the page changes or the screen closes; a decode task of an older generation does nothing.
+    private volatile int generation;
 
     public GalleryScreen(Platform platform, IoWorker io, Function<String, String> i18n, Runnable close) {
         this.platform = platform;
@@ -188,7 +190,14 @@ public final class GalleryScreen implements UiScreen {
         }
     }
 
+    /** Work asked for earlier is not wanted any more: it is dropped from the file thread or skipped when it runs. */
+    private void forgetRequests() {
+        generation++;
+        io.dropBulk();
+    }
+
     private void resetPage() {
+        forgetRequests();
         closeThumbs();
         thumbs = new DynamicImage[perPage];
         thumbSize = new int[perPage][];
@@ -200,11 +209,16 @@ public final class GalleryScreen implements UiScreen {
         if (shots == null) {
             return;
         }
+        final int gen = generation;
         if (detail >= 0) {
             if (!detailRequested) {
                 final ScreenshotLibrary.Shot s = shots.get(detail);
                 final int index = detail;
-                detailRequested = io.submit(() -> decoded.add(new Decoded(index, true, decode(s, DETAIL_W, DETAIL_H))));
+                detailRequested = io.submitBulk(() -> {
+                    if (gen == generation) {
+                        decoded.add(new Decoded(index, true, decode(s, DETAIL_W, DETAIL_H)));
+                    }
+                });
             }
             return;
         }
@@ -213,7 +227,11 @@ public final class GalleryScreen implements UiScreen {
             if (!requested[i]) {
                 final ScreenshotLibrary.Shot s = shots.get(first + i);
                 final int index = first + i;
-                requested[i] = io.submit(() -> decoded.add(new Decoded(index, false, decode(s, THUMB_W, THUMB_H))));
+                requested[i] = io.submitBulk(() -> {
+                    if (gen == generation) {
+                        decoded.add(new Decoded(index, false, decode(s, THUMB_W, THUMB_H)));
+                    }
+                });
                 if (!requested[i]) {
                     return; // the file thread is busy: ask again next frame
                 }
@@ -369,6 +387,7 @@ public final class GalleryScreen implements UiScreen {
     /** Releases every texture; the screen draws nothing afterwards. Safe to call more than once. */
     public void release() {
         released = true;
+        forgetRequests();
         closeThumbs();
         closeDetail();
     }

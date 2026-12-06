@@ -110,6 +110,87 @@ class WaypointsFeatureTest {
         assertEquals(1, wp.points().size(), "the same server under another spelling");
     }
 
+    // ---- M8 security review: a save the file thread refuses is not lost ----
+
+    Path serverFile() {
+        return config.resolve("hengst/waypoints").resolve(SafeFiles.hashedName("waypoints", "server\u0000mc.example.net"));
+    }
+
+    /** A file thread held by a blocker, its queue filled to the brim; {@code bulk} places hold decoding work. */
+    static IoWorker fullWorker(java.util.concurrent.CountDownLatch release, boolean bulk) throws Exception {
+        IoWorker io = new IoWorker();
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(io.submit(() -> {
+            started.countDown();
+            try {
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        while (bulk && io.submitBulk(() -> { })) { }
+        while (io.submit(() -> { })) { }
+        return io;
+    }
+
+    static void drain(IoWorker io) throws Exception {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        long end = System.nanoTime() + 5_000_000_000L;
+        while (!io.submit(done::countDown)) {
+            assertTrue(System.nanoTime() < end, "the queue drains");
+            Thread.sleep(5);
+        }
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
+    @Test void a_refused_save_stays_pending_and_is_tried_again() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        IoWorker io = fullWorker(release, false);
+        try {
+            wp.setStore(new WaypointStore(config, io, Clock.systemUTC()));
+            pressAdd();
+            for (int i = 0; i < WaypointsFeature.SAVE_DELAY_TICKS; i++) wp.tick(game);
+            release.countDown();
+            drain(io);
+            assertFalse(Files.exists(serverFile()), "the first try was refused");
+            for (int i = 0; i < WaypointsFeature.SAVE_DELAY_TICKS; i++) wp.tick(game);
+            drain(io);
+            assertTrue(Files.isRegularFile(serverFile()), "tried again");
+        } finally {
+            release.countDown();
+            io.shutdown(2000);
+        }
+    }
+
+    @Test void leaving_the_world_with_a_full_queue_drops_decoding_and_saves() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        IoWorker io = fullWorker(release, true);
+        try {
+            wp.setStore(new WaypointStore(config, io, Clock.systemUTC()));
+            pressAdd();
+            game.inWorld = false;
+            wp.tick(game);
+            release.countDown();
+            drain(io);
+            assertTrue(Files.isRegularFile(serverFile()));
+        } finally {
+            release.countDown();
+            io.shutdown(2000);
+        }
+    }
+
+    @Test void stopping_with_a_full_queue_keeps_the_change() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        IoWorker io = fullWorker(release, true);
+        wp.setStore(new WaypointStore(config, io, Clock.systemUTC()));
+        pressAdd();
+        wp.flush(); // what the core does when the client stops, before the worker shuts down
+        release.countDown();
+        io.shutdown(5000);
+        assertTrue(Files.isRegularFile(serverFile()));
+    }
+
     @Test void single_player_points_go_by_the_save_folder() {
         game.serverAddress = null;
         game.singleplayerWorld = "New World";

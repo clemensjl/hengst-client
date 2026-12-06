@@ -113,6 +113,46 @@ class GalleryTest {
         assertTrue(String.join("\n", c.calls).contains("broken.png"));
     }
 
+    @Test void paging_through_the_gallery_always_leaves_room_for_a_save() throws Exception {
+        for (int i = 0; i < 60; i++) shot("s" + i + ".png", 1000 + i);
+        IoWorker io = new IoWorker();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            FakePlatform platform = new FakePlatform(dir);
+            platform.screenshotsDir = dir;
+            GalleryScreen screen = new GalleryScreen(platform, io, key -> key, () -> { });
+            FakeCanvas c = new FakeCanvas();
+            for (int i = 0; i < 200 && !String.join("\n", c.calls).contains("s59.png"); i++) {
+                c = new FakeCanvas();
+                screen.render(c, 0, 0, 0f); // waits for the list
+                Thread.sleep(5);
+            }
+            // hold the file thread, then turn pages: every page asks for its thumbnails
+            java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+            assertTrue(io.submit(() -> {
+                started.countDown();
+                try {
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            for (int p = 0; p < 5; p++) {
+                screen.render(new FakeCanvas(), 0, 0, 0f);
+                screen.keyPressed(UiKey.RIGHT, false, false);
+            }
+            screen.render(new FakeCanvas(), 0, 0, 0f);
+            int free = 0;
+            while (io.submit(() -> { })) free++;
+            assertTrue(free >= IoWorker.QUEUE - IoWorker.BULK, "room for saves and loads: " + free);
+            screen.closed();
+        } finally {
+            release.countDown();
+            io.shutdown(2000);
+        }
+    }
+
     @Test void without_a_folder_the_gallery_says_so() {
         FakePlatform platform = new FakePlatform(dir);
         GalleryScreen screen = new GalleryScreen(platform, IoWorker.direct(), key -> key, () -> { });

@@ -29,7 +29,7 @@ import java.util.function.Consumer;
  *       drawn as plain text.</li>
  *   <li>The list key, rename and remove work through {@link WaypointListScreen}; nothing is sent anywhere and nothing
  *       goes to the clipboard.</li>
- *   <li>Where the version cannot say where the camera is (third person on 1.8.9), no marker is drawn.</li>
+ *   <li>Where the version cannot say where the camera is ({@link GameView#cameraDetached}), no marker is drawn.</li>
  * </ul>
  * Client thread.
  */
@@ -37,6 +37,8 @@ public final class WaypointsFeature extends VanillaTweak {
     public static final int NUMBER = 44;
     /** Ticks between the last change and the write (2 s). */
     public static final int SAVE_DELAY_TICKS = 40;
+    /** Ticks until a save the full file thread refused is tried again (1 s); the change stays pending. */
+    static final int RETRY_TICKS = 20;
     static final int MARKER_COLOR = 0xFF55FFFF;
     static final int LABEL_COLOR = 0xFFFFFFFF;
 
@@ -198,13 +200,28 @@ public final class WaypointsFeature extends VanillaTweak {
         labelsStale = true;
     }
 
-    /** Writes pending changes now (gate closing, leaving a world, client stop). */
+    /**
+     * Writes pending changes now (gate closing, leaving a world, client stop): ahead of any decoding work waiting on
+     * the file thread. If even that is refused, the change is reported as lost.
+     */
     public void flush() {
+        if (!save(true)) {
+            warn.accept("Hengst: could not save waypoints: the file thread is full");
+        }
+    }
+
+    /** False if the file thread refused the save; the change then stays pending and is tried again. */
+    private boolean save(boolean first) {
         if (dirty && key != null && !readOnly && store != null) {
-            store.save(key, WaypointCodec.write(points));
+            String json = WaypointCodec.write(points);
+            if (!(first ? store.saveFirst(key, json) : store.save(key, json))) {
+                saveIn = RETRY_TICKS;
+                return false;
+            }
         }
         dirty = false;
         saveIn = 0;
+        return true;
     }
 
     @Override
@@ -256,7 +273,7 @@ public final class WaypointsFeature extends VanillaTweak {
         py = game.playerY();
         pz = game.playerZ();
         if (saveIn > 0 && --saveIn == 0) {
-            flush();
+            save(false);
         }
         updateLabels();
     }

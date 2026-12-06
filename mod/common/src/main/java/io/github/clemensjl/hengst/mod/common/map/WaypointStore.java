@@ -90,6 +90,18 @@ public final class WaypointStore {
         return warnings.poll();
     }
 
+    /**
+     * {@link #save}, and if the file thread is full, first dropping the decoding work waiting there (leaving a world,
+     * a lock, the client stopping: the save comes first).
+     */
+    public boolean saveFirst(String key, String json) {
+        if (save(key, json)) {
+            return true;
+        }
+        io.dropBulk();
+        return save(key, json);
+    }
+
     /** Writes {@code json} as the list of {@code key}; failures arrive through {@link #pollWarning}. */
     public boolean save(String key, String json) {
         return io.submit(() -> {
