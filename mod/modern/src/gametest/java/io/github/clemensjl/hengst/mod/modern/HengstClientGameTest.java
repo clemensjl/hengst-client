@@ -2795,6 +2795,54 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(differingPixels(scaled, shot(ctx, "hengst-m7-gui-scale-off")) > 100, "the HUD changed its size");
         pass("menu blur and GUI scale: the mod's values while on, the player's options untouched");
 
+        // 48 GUI scale switched while the mod's settings screen is open: the window takes the new scale, the screen
+        // stays open (rebuilt), options.txt keeps the player's value. 40 is offered only where it is built (not 26.3).
+        TestInput input = ctx.getInput();
+        KeyMapping settingsKey = ctx.computeOnClient(mc -> mapping(mc, "key.hengst.settings"));
+        input.pressKey(settingsKey);
+        ctx.waitForScreen(ModernScreenHost.class);
+        List<String> offered = new ArrayList<>();
+        for (io.github.clemensjl.hengst.mod.common.feature.Feature f
+                : ((io.github.clemensjl.hengst.mod.common.ui.SettingsModel) field(settingsUi(ctx), "model")).features()) {
+            offered.add(f.id());
+        }
+        check(offered.contains("motion_blur") && offered.contains("menu_blur"), "28 and 48 offered: " + offered);
+        //? if >=26.1 {
+        check(!offered.contains("glint_color"), "26.3 does not offer 40 (glint colour): " + offered);
+        //?} else {
+        /*check(offered.contains("glint_color"), "1.21.11 offers 40 (glint colour): " + offered);
+        *///?}
+        BufferedImage openBefore = shot(ctx, "hengst-m7-settings-scale-game");
+        setEnabled(ctx, core, "menu_blur", true);
+        setOption(ctx, core, "menu_blur", "gui_scale", Integer.toString(target));
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == target, "GUI scale " + target
+                + " with the settings screen open");
+        check(ctx.computeOnClient(mc -> ModernPlatform.currentScreen(mc) instanceof ModernScreenHost),
+                "the settings screen stays open");
+        check(differingPixels(openBefore, shot(ctx, "hengst-m7-settings-scale-mod")) > 100,
+                "the open settings screen is drawn at the new scale");
+        ctx.runOnClient(mc -> mc.options.save());
+        Path optionsFile = ctx.computeOnClient(mc -> mc.gameDirectory.toPath().resolve("options.txt"));
+        String guiLine = null;
+        try {
+            for (String line : Files.readAllLines(optionsFile)) {
+                if (line.startsWith("guiScale:")) {
+                    guiLine = line;
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError("options.txt unreadable", e);
+        }
+        check(("guiScale:" + playerOption).equals(guiLine), "options.txt keeps the player's GUI scale "
+                + playerOption + ": " + guiLine);
+        setEnabled(ctx, core, "menu_blur", false);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == gameScale, "the game's GUI scale is back");
+        input.pressKey(InputConstants.KEY_ESCAPE);
+        ctx.waitForScreen(null);
+        pass("GUI scale switched with the settings screen open; options.txt keeps " + guiLine);
+
         // 28 motion blur: each level's chain compiles; a still scene converges to itself, a turning one smears.
         for (int level = 0; level < io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak.LEVELS;
                 level++) {
@@ -2826,20 +2874,102 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         pass("motion blur: chains compile, still scene sharp, switched off cleanly");
 
         //? if <26.1 {
-        /*// 40 glint colour: a glinting sword in hand looks different in red than in the game's purple.
+        /*// 40 glint colour: a glinting sword in hand, the inventory and glinting armour (third person, front) look
+        // different in red than in the game's purple.
         command(world, "item replace entity @p weapon.mainhand with "
                 + "minecraft:diamond_sword[minecraft:enchantment_glint_override=true]");
+        command(world, "item replace entity @p armor.chest with "
+                + "minecraft:diamond_chestplate[minecraft:enchantment_glint_override=true]");
         ctx.waitTicks(5);
-        BufferedImage purple = shot(ctx, "hengst-m7-glint-game");
+        BufferedImage[] purple = glintShots(ctx, "game");
         setEnabled(ctx, core, "glint_color", true);
         setOption(ctx, core, "glint_color", "colour", "red");
         ctx.waitTicks(5);
-        BufferedImage red = shot(ctx, "hengst-m7-glint-red");
-        check(differingPixels(purple, red) > 30, "the glint changed its colour");
+        BufferedImage[] red = glintShots(ctx, "red");
+        check(differingPixels(purple[0], red[0]) > 30, "the glint in hand changed its colour");
+        check(differingPixels(purple[1], red[1]) > 30, "the glint in the inventory changed its colour");
+        check(differingPixels(purple[2], red[2]) > 30, "the glint on the armour changed its colour");
         setEnabled(ctx, core, "glint_color", false);
         command(world, "item replace entity @p weapon.mainhand with minecraft:air");
-        pass("glint colour: red instead of purple (look at the screenshots)");
+        command(world, "item replace entity @p armor.chest with minecraft:air");
+        pass("glint colour: red instead of purple in hand, inventory and on armour (look at the screenshots)");
         *///?}
+        motionBlurCost(ctx, core);
+    }
+
+    /** 40 (1.21.11): screenshots of the glint in hand, in the inventory and on the armour seen from the front. */
+    private static BufferedImage[] glintShots(ClientGameTestContext ctx, String name) {
+        BufferedImage hand = shot(ctx, "hengst-m7-glint-" + name + "-hand");
+        ctx.setScreen(() -> new InventoryScreen(Minecraft.getInstance().player));
+        ctx.waitForScreen(InventoryScreen.class);
+        ctx.waitTicks(3);
+        BufferedImage inventory = shot(ctx, "hengst-m7-glint-" + name + "-inventory");
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
+        ctx.waitTicks(3);
+        BufferedImage armour = shot(ctx, "hengst-m7-glint-" + name + "-armour");
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+        ctx.waitTicks(2);
+        return new BufferedImage[] {hand, inventory, armour};
+    }
+
+    private static final int FRAME_SAMPLES = 301;
+    private static final long[] FRAME_NS = new long[FRAME_SAMPLES];
+    private static final long[] FRAME_BYTES = new long[FRAME_SAMPLES];
+    private static int frameIdx;
+    private static int frameLeft;
+    private static Object renderSink;
+
+    /**
+     * 28 cost, reported and not judged (not part of the default selection): the median frame interval and the bytes
+     * per frame on the client thread (the game's own work included) with everything off and with motion blur on, and
+     * the time and bytes of the mod's per-frame query.
+     */
+    private static void motionBlurCost(ClientGameTestContext ctx, HengstCore core) {
+        face(ctx, 0f);
+        ctx.waitTicks(5);
+        long[] off = frameWindow(ctx);
+        setEnabled(ctx, core, "motion_blur", true);
+        ctx.waitTicks(10);
+        long[] on = frameWindow(ctx);
+        long[] query = ctx.computeOnClient(mc -> {
+            for (int i = 0; i < 2000; i++) {
+                renderSink = ModernRender.motionBlurEffect(core);
+            }
+            long b0 = THREADS.getCurrentThreadAllocatedBytes();
+            long t0 = System.nanoTime();
+            for (int i = 0; i < 2000; i++) {
+                renderSink = ModernRender.motionBlurEffect(core);
+            }
+            long t1 = System.nanoTime();
+            long b1 = THREADS.getCurrentThreadAllocatedBytes();
+            return new long[] {(t1 - t0) / 2000, b1 - b0};
+        });
+        setEnabled(ctx, core, "motion_blur", false);
+        LOGGER.info("[hengst-gametest] COST motion blur (reported, not judged; whole frames, the game's work included):"
+                + " frame interval median off {} ns, on {} ns, difference {} ns; bytes per frame on the client thread"
+                + " off {}, on {}; the mod's query per frame {} ns, {} bytes for 2000 calls", off[0], on[0],
+                on[0] - off[0], off[1], on[1], query[0], query[1]);
+        pass("28 cost measured (reported, not judged)");
+    }
+
+    /** Median frame interval (ns) and mean bytes per frame on the client thread over 300 frames. */
+    private static long[] frameWindow(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            frameIdx = 0;
+            frameLeft = FRAME_SAMPLES;
+        });
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        ctx.waitFor(mc -> frameLeft == 0 || System.nanoTime() > deadline, ClientGameTestContext.NO_TIMEOUT);
+        long[][] d = ctx.computeOnClient(mc -> new long[][] {FRAME_NS.clone(), FRAME_BYTES.clone(), {frameLeft}});
+        check(d[2][0] == 0, FRAME_SAMPLES + " frames within 60 s");
+        long[] gaps = new long[FRAME_SAMPLES - 1];
+        for (int i = 0; i < gaps.length; i++) {
+            gaps[i] = d[0][i + 1] - d[0][i];
+        }
+        Arrays.sort(gaps);
+        return new long[] {gaps[gaps.length / 2], (d[1][FRAME_SAMPLES - 1] - d[1][0]) / (FRAME_SAMPLES - 1)};
     }
 
     /** The overworld's time of day on the server, 0 to 23999. */
@@ -3852,6 +3982,12 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             if (mod) {
                 hudSeq = ++seq;
                 hudCalls++;
+                if (frameLeft > 0) {
+                    FRAME_NS[frameIdx] = System.nanoTime();
+                    FRAME_BYTES[frameIdx] = THREADS.getCurrentThreadAllocatedBytes();
+                    frameIdx++;
+                    frameLeft--;
+                }
             } else {
                 chatSeq = ++seq;
             }

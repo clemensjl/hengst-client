@@ -2757,8 +2757,61 @@ public final class LegacyGameTest implements ClientModInitializer {
             return null;
         });
         settle();
+
+        // 48 after a resource reload (F3+T) the blur effect is loaded again; it also lies behind the inventory and chat.
+        onClient(() -> {
+            MinecraftClient.getInstance().reloadResources();
+            return null;
+        });
+        settle();
+        key(Keyboard.KEY_ESCAPE, (char) 0);
+        waitUntil(() -> MinecraftClient.getInstance().currentScreen instanceof GameMenuScreen, 3_000, "pause menu");
+        settle();
+        check(differingPixels(sharp, shot("hengst-m7-menu-blur-reloaded")) > 200,
+                "after a resource reload the world behind the menu is blurred");
+        BufferedImage[] inventory = blurPair(core, "inventory",
+                () -> new SurvivalInventoryScreen(MinecraftClient.getInstance().player));
+        check(differingPixels(inventory[0], inventory[1]) > 200, "the world behind the inventory is blurred");
+        BufferedImage[] chat = blurPair(core, "chat", ChatScreen::new);
+        check(differingPixels(chat[0], chat[1]) > 200, "the world behind the chat is blurred");
+        onClient(() -> {
+            MinecraftClient.getInstance().setScreen(null);
+            return null;
+        });
+        settle();
+
+        // 48 GUI scale switched while the mod's settings screen is open: the screen stays open and is rebuilt,
+        // options.txt keeps the player's value.
+        openSettings();
+        BufferedImage settingsGame = shot("hengst-m7-settings-scale-game");
+        setOption(core, "menu_blur", "gui_scale", Integer.toString(target));
+        waitTicks(3);
+        settle();
+        check(onClient(() -> MinecraftClient.getInstance().currentScreen instanceof LegacyScreenHost),
+                "the settings screen stays open");
+        check(differingPixels(settingsGame, shot("hengst-m7-settings-scale-mod")) > 100,
+                "the open settings screen is drawn at the new scale");
+        String guiLine = onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            mc.options.save();
+            String found = null;
+            for (String line : Files.readAllLines(new java.io.File(mc.runDirectory, "options.txt").toPath())) {
+                if (line.startsWith("guiScale:")) {
+                    found = line;
+                }
+            }
+            return found;
+        });
+        check(("guiScale:" + playerOption).equals(guiLine), "options.txt keeps the player's GUI scale " + playerOption
+                + ": " + guiLine);
+        setOption(core, "menu_blur", "gui_scale", "game");
+        waitTicks(3);
+        key(Keyboard.KEY_ESCAPE, (char) 0);
+        waitUntil(() -> MinecraftClient.getInstance().currentScreen == null, 3_000, "settings closed");
+        settle();
         setEnabled(core, "menu_blur", false);
-        pass("GUI scale and menu blur: the mod's values while on (look at the screenshots)");
+        pass("GUI scale and menu blur: the mod's values while on, after a reload, behind inventory and chat, scale"
+                + " switched with the settings open; options.txt keeps " + guiLine + " (look at the screenshots)");
 
         // 28 motion blur: a still scene stays sharp, a turning one smears; off, the own framebuffer is freed.
         BufferedImage still = shot("hengst-m7-still");
@@ -2778,24 +2831,120 @@ public final class LegacyGameTest implements ClientModInitializer {
         check(afterDiff < 2000, "off: the picture is the game's again: " + afterDiff + " pixels differ");
         pass("motion blur: still scene sharp, switched off cleanly");
 
-        // 40 glint colour: an enchanted sword in hand looks different in red than in the game's purple.
+        // 40 glint colour: an enchanted sword in hand, the inventory and enchanted armour (third person, front) look
+        // different in red than in the game's purple.
         command("/give @p minecraft:diamond_sword 1 0 {ench:[{id:16,lvl:1}]}");
+        command("/replaceitem entity @p slot.armor.chest minecraft:diamond_chestplate 1 0 {ench:[{id:0,lvl:1}]}");
         onClient(() -> {
             MinecraftClient.getInstance().player.inventory.selectedSlot = 0;
             return null;
         });
         waitTicks(5);
-        BufferedImage purple = shot("hengst-m7-glint-game");
+        BufferedImage[] purple = glintShots("game");
         setEnabled(core, "glint_color", true);
         setOption(core, "glint_color", "colour", "red");
         waitTicks(5);
-        BufferedImage red = shot("hengst-m7-glint-red");
-        check(differingPixels(purple, red) > 30, "the glint changed its colour");
+        BufferedImage[] red = glintShots("red");
+        check(differingPixels(purple[0], red[0]) > 30, "the glint in hand changed its colour");
+        check(differingPixels(purple[1], red[1]) > 30, "the glint in the inventory changed its colour");
+        check(differingPixels(purple[2], red[2]) > 30, "the glint on the armour changed its colour");
         setEnabled(core, "glint_color", false);
         command("/clear @p");
         command("/setblock ~ ~ ~3 minecraft:air");
         command("/setblock ~1 ~ ~3 minecraft:air");
-        pass("glint colour: red instead of purple (look at the screenshots)");
+        pass("glint colour: red instead of purple in hand, inventory and on armour (look at the screenshots)");
+        motionBlurCost(core);
+    }
+
+    /** 48: the world behind a screen at blur 10 and at blur 0 (menu blur on). */
+    private static BufferedImage[] blurPair(HengstCore core, String name,
+            final java.util.function.Supplier<net.minecraft.client.gui.screen.Screen> screen) throws Exception {
+        setOption(core, "menu_blur", "blur", 10);
+        onClient(() -> {
+            MinecraftClient.getInstance().setScreen(screen.get());
+            return null;
+        });
+        settle();
+        BufferedImage blurred = shot("hengst-m7-" + name + "-blur");
+        setOption(core, "menu_blur", "blur", 0);
+        settle();
+        BufferedImage sharp = shot("hengst-m7-" + name + "-sharp");
+        setOption(core, "menu_blur", "blur", 10);
+        return new BufferedImage[] {sharp, blurred};
+    }
+
+    /** 40: screenshots of the glint in hand, in the inventory and on the armour seen from the front. */
+    private static BufferedImage[] glintShots(String name) throws Exception {
+        BufferedImage hand = shot("hengst-m7-glint-" + name + "-hand");
+        onClient(() -> {
+            MinecraftClient.getInstance().setScreen(new SurvivalInventoryScreen(MinecraftClient.getInstance().player));
+            return null;
+        });
+        settle();
+        BufferedImage inventory = shot("hengst-m7-glint-" + name + "-inventory");
+        onClient(() -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            mc.setScreen(null);
+            mc.options.perspective = 2;
+            return null;
+        });
+        settle();
+        BufferedImage armour = shot("hengst-m7-glint-" + name + "-armour");
+        onClient(() -> {
+            MinecraftClient.getInstance().options.perspective = 0;
+            return null;
+        });
+        settle();
+        return new BufferedImage[] {hand, inventory, armour};
+    }
+
+    /**
+     * 28 cost, reported and not judged (not part of the default selection): the game's frame rate and the bytes per
+     * second on the client thread (the game's work included) with everything off and with motion blur on, and the time
+     * and bytes of the mod's per-frame query.
+     */
+    private static void motionBlurCost(final HengstCore core) throws Exception {
+        face(0f);
+        waitTicks(5);
+        long[] off = frameRate();
+        setEnabled(core, "motion_blur", true);
+        waitTicks(10);
+        long[] on = frameRate();
+        long[] query = onClient(() -> {
+            com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long id = Thread.currentThread().getId();
+            float s = 0;
+            for (int i = 0; i < 2000; i++) {
+                s += LegacyRender.motionBlend(core);
+            }
+            long b0 = mx.getThreadAllocatedBytes(id);
+            long t0 = System.nanoTime();
+            for (int i = 0; i < 2000; i++) {
+                s += LegacyRender.motionBlend(core);
+            }
+            long t1 = System.nanoTime();
+            long b1 = mx.getThreadAllocatedBytes(id);
+            return new long[] {(t1 - t0) / 2000, b1 - b0, (long) s};
+        });
+        setEnabled(core, "motion_blur", false);
+        LOGGER.info("[hengst-gametest] COST motion blur (reported, not judged; whole frames, the game's work included):"
+                + " fps off {}, on {}; bytes per second on the client thread off {}, on {}; the mod's query per frame"
+                + " {} ns, {} bytes for 2000 calls", off[0], on[0], off[1], on[1], query[0], query[1]);
+        pass("28 cost measured (reported, not judged)");
+    }
+
+    /** The game's own frame counter after three seconds, and the client thread's bytes per second over them. */
+    private static long[] frameRate() throws Exception {
+        final long[] start = onClient(() -> new long[] {Thread.currentThread().getId(),
+            ((com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean())
+                    .getThreadAllocatedBytes(Thread.currentThread().getId())});
+        long t0 = System.nanoTime();
+        Thread.sleep(3_000);
+        long[] end = onClient(() -> new long[] {MinecraftClient.getCurrentFps(),
+            ((com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean())
+                    .getThreadAllocatedBytes(start[0])});
+        long ns = System.nanoTime() - t0;
+        return new long[] {end[0], (long) ((end[1] - start[1]) * 1e9 / ns)};
     }
 
     private static int particleCount() throws Exception {
