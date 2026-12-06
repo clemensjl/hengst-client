@@ -315,7 +315,10 @@ public final class LegacyChat {
         return out;
     }
 
-    /** The tab list name of an entry: the nick for the own entry while 47 shows it there. Cached by reference. */
+    /**
+     * The tab list name of an entry: the nick for the own entry while 47 shows it there. The game builds the string
+     * anew each frame; the core caches by content, so a steady frame allocates nothing.
+     */
     public static String tabName(HengstCore core, String shown, boolean own, String ownName) {
         if (!own || !HengstLegacyMod.ENABLED || !FeatureState.on(NickHiderTweak.NUMBER)) {
             return shown;
@@ -323,7 +326,7 @@ public final class LegacyChat {
         return core.nickHider().tab(shown, ownName);
     }
 
-    /** The nametag text of an entity: the nick for the own player while 47 shows it there. Cached by reference. */
+    /** The nametag text of an entity: the nick for the own player while 47 shows it there. Cached by content. */
     public static String nametag(HengstCore core, String shown, boolean own, String ownName) {
         if (!own || !HengstLegacyMod.ENABLED || !FeatureState.on(NickHiderTweak.NUMBER)) {
             return shown;

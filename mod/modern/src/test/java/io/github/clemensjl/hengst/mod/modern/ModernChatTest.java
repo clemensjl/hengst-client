@@ -194,6 +194,76 @@ class ModernChatTest {
         assertSame(other, ModernChat.nametag(core, other, false, "Steve"));
     }
 
+    /** The tab name as PlayerTabOverlay.getNameForDisplay builds it for a team with a prefix: new in every call. */
+    static Component gameTabName(String name) {
+        return Component.empty().append(Component.literal("[VIP] ").withStyle(ChatFormatting.GOLD))
+                .append(Component.literal(name)).withStyle(ChatFormatting.GOLD);
+    }
+
+    /** The nametag as Player.getDisplayName builds it (click, hover, insertion): new in every call. */
+    static Component gameNametag(String name) {
+        return Component.literal(name).withStyle(s -> s
+                .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand("/tell " + name + " "))
+                .withHoverEvent(new net.minecraft.network.chat.HoverEvent.ShowText(Component.literal(name)))
+                .withInsertion("00000000-0000-0000-0000-000000000001"));
+    }
+
+    /**
+     * The game builds the tab name and the nametag anew in every frame (an equal component, a new object). With the
+     * nick hider on, answering such a frame allocates nothing more once the name was replaced: the cache compares by
+     * content, not by reference.
+     */
+    @Test void a_name_the_game_builds_anew_each_frame_allocates_nothing() {
+        core.activeProfile().module("nick_hider").setOption("nick", "Ghost");
+        enable("nick_hider");
+        Component[] tabs = new Component[16];
+        Component[] tags = new Component[16];
+        for (int i = 0; i < tabs.length; i++) {
+            tabs[i] = gameTabName("Steve");
+            tags[i] = gameNametag("Steve");
+        }
+        for (int i = 0; i < 2000; i++) {
+            ModernChat.tabName(core, tabs[i & 15], true, "Steve");
+            ModernChat.nametag(core, tags[i & 15], true, "Steve");
+        }
+        com.sun.management.ThreadMXBean mx =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = mx.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 2000; i++) {
+            ModernChat.tabName(core, tabs[i & 15], true, "Steve");
+            ModernChat.nametag(core, tags[i & 15], true, "Steve");
+        }
+        long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+        assertEquals(0, allocated, "allocated " + allocated + " bytes in 2000 frames (tab and nametag)");
+        assertEquals("[VIP] Ghost", ModernChat.tabName(core, tabs[3], true, "Steve").getString());
+        Component tag = ModernChat.nametag(core, tags[5], true, "Steve");
+        assertEquals("Ghost", tag.getString());
+        boolean kept = false;
+        for (Component part : tag.toFlatList(Style.EMPTY)) {
+            kept |= part.getString().equals("Ghost") && part.getStyle().getClickEvent() != null;
+        }
+        assertTrue(kept, "the cached nametag keeps the game's style");
+    }
+
+    @Test void a_changed_name_is_never_answered_from_the_cache() {
+        core.activeProfile().module("nick_hider").setOption("nick", "Ghost");
+        enable("nick_hider");
+        assertEquals("[VIP] Ghost", ModernChat.tabName(core, gameTabName("Steve"), true, "Steve").getString());
+        Component mvp = Component.literal("[MVP] ").append(Component.literal("Steve"));
+        assertEquals("[MVP] Ghost", ModernChat.tabName(core, mvp, true, "Steve").getString(), "the server changed it");
+        Component red = Component.literal("Steve").withStyle(ChatFormatting.RED);
+        Component redOut = ModernChat.tabName(core, red, true, "Steve");
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.RED),
+                redOut.toFlatList(Style.EMPTY).get(0).getStyle().getColor(), "only the style changed");
+        assertEquals("Steve", ModernChat.tabName(core, Component.literal("Steve"), true, "Alex").getString(),
+                "another account");
+        core.activeProfile().module("nick_hider").setOption("nick", "Shade");
+        core.applyConfigForTest();
+        assertEquals("[VIP] Shade", ModernChat.tabName(core, gameTabName("Steve"), true, "Steve").getString(),
+                "a new nick");
+        assertEquals("Shade", ModernChat.nametag(core, gameNametag("Steve"), true, "Steve").getString());
+    }
+
     @Test void the_own_nametag_shows_in_third_person_only() {
         assertFalse(ModernChat.showOwnName(core, false, true, false, false, false), "tweak off");
         enable("nametags");

@@ -191,6 +191,50 @@ class LegacyChatTest {
         assertSame("Steve", LegacyChat.nametag(core, "Steve", false, "Steve"));
     }
 
+    /**
+     * The game builds the tab name and the nametag text anew in every frame (equal text, a new string). With the nick
+     * hider on, answering such a frame allocates nothing more once the name was replaced: the cache compares by
+     * content, not by reference.
+     */
+    @Test void a_name_the_game_builds_anew_each_frame_allocates_nothing() {
+        core.activeProfile().module("nick_hider").setOption("nick", "Ghost");
+        enable("nick_hider");
+        String[] tabs = new String[16];
+        String[] tags = new String[16];
+        for (int i = 0; i < tabs.length; i++) {
+            tabs[i] = new String("§a[VIP] Steve§r");
+            tags[i] = new String("§aSteve§r");
+        }
+        for (int i = 0; i < 2000; i++) {
+            LegacyChat.tabName(core, tabs[i & 15], true, "Steve");
+            LegacyChat.nametag(core, tags[i & 15], true, "Steve");
+        }
+        com.sun.management.ThreadMXBean mx =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long thread = Thread.currentThread().getId();
+        long before = mx.getThreadAllocatedBytes(thread);
+        for (int i = 0; i < 2000; i++) {
+            LegacyChat.tabName(core, tabs[i & 15], true, "Steve");
+            LegacyChat.nametag(core, tags[i & 15], true, "Steve");
+        }
+        long allocated = mx.getThreadAllocatedBytes(thread) - before;
+        assertEquals(0, allocated, "allocated " + allocated + " bytes in 2000 frames (tab and nametag)");
+        assertEquals("§a[VIP] Ghost§r", LegacyChat.tabName(core, tabs[3], true, "Steve"));
+        assertEquals("§aGhost§r", LegacyChat.nametag(core, tags[5], true, "Steve"));
+    }
+
+    @Test void a_changed_name_is_never_answered_from_the_cache() {
+        core.activeProfile().module("nick_hider").setOption("nick", "Ghost");
+        enable("nick_hider");
+        assertEquals("Ghost", LegacyChat.tabName(core, "Steve", true, "Steve"));
+        assertEquals("[MVP] Ghost", LegacyChat.tabName(core, "[MVP] Steve", true, "Steve"), "the server changed it");
+        assertEquals("Steve", LegacyChat.tabName(core, "Steve", true, "Alex"), "another account");
+        core.activeProfile().module("nick_hider").setOption("nick", "Shade");
+        core.applyConfigForTest();
+        assertEquals("Shade", LegacyChat.tabName(core, "Steve", true, "Steve"), "a new nick");
+        assertEquals("Shade", LegacyChat.nametag(core, "Steve", true, "Steve"));
+    }
+
     @Test void the_own_nametag_shows_in_third_person_only() {
         assertFalse(LegacyChat.showOwnName(core, false, true, 1, false, false), "tweak off");
         enable("nametags");

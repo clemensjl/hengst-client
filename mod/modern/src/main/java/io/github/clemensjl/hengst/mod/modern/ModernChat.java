@@ -59,8 +59,6 @@ public final class ModernChat {
 
     // The last line this class decorated: the stored line a stacked repeat replaces. Compared by identity only.
     private static Component lastLine;
-    private static final Memo TAB = new Memo();
-    private static final Memo TAG = new Memo();
 
     private ModernChat() {}
 
@@ -331,22 +329,24 @@ public final class ModernChat {
         return out;
     }
 
-    /** The tab list name of an entry: the nick for the own entry while 47 shows it there. Cached by reference. */
+    /**
+     * The tab list name of an entry: the nick for the own entry while 47 shows it there. The game builds the name anew
+     * each frame; the core keeps the last answer and compares by content ({@code Component.equals}: contents, style,
+     * siblings, no allocation), so a steady frame allocates nothing.
+     */
     public static Component tabName(HengstCore core, Component shown, boolean own, String ownName) {
-        if (!own || !HengstModernMod.ENABLED || !FeatureState.on(NickHiderTweak.NUMBER)
-                || !core.nickHider().inTab()) {
+        if (!own || !HengstModernMod.ENABLED || !FeatureState.on(NickHiderTweak.NUMBER)) {
             return shown;
         }
-        return TAB.get(shown, ownName, core.nickHider().nick());
+        return core.nickHider().tab(shown, ownName, ModernChat::replaceName);
     }
 
-    /** The nametag text of an entity: the nick for the own player while 47 shows it there. Cached by reference. */
+    /** The nametag text of an entity: the nick for the own player while 47 shows it there. Cached like the tab name. */
     public static Component nametag(HengstCore core, Component shown, boolean own, String ownName) {
-        if (!own || !HengstModernMod.ENABLED || !FeatureState.on(NickHiderTweak.NUMBER)
-                || !core.nickHider().inNametag()) {
+        if (!own || !HengstModernMod.ENABLED || !FeatureState.on(NickHiderTweak.NUMBER)) {
             return shown;
         }
-        return TAG.get(shown, ownName, core.nickHider().nick());
+        return core.nickHider().nametag(shown, ownName, ModernChat::replaceName);
     }
 
     /**
@@ -408,24 +408,6 @@ public final class ModernChat {
         } catch (RuntimeException | LinkageError e) {
             HengstModernMod.onHookFailure(HengstModernMod.SITE_TWEAKS, e);
             return shown;
-        }
-    }
-
-    /** One remembered replacement: the same input, name and nick give the same output object. */
-    private static final class Memo {
-        private Component in;
-        private String name;
-        private String nick;
-        private Component out;
-
-        Component get(Component shown, String ownName, String nickName) {
-            if (shown != in || ownName != name || nickName != nick || out == null) {
-                in = shown;
-                name = ownName;
-                nick = nickName;
-                out = replaceName(shown, ownName, nickName);
-            }
-            return out;
         }
     }
 }

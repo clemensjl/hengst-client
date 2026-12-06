@@ -35,7 +35,9 @@ class ChatAllocationTest {
 
     @Test void the_frame_queries_allocate_nothing_on_and_off() {
         String line = "<Alex> the quick brown fox jumps over the lazy dog";
-        String name = "Alex";
+        // The game builds the shown name anew in every frame: equal text, a new string. The own name is replaced.
+        String[] names = new String[16];
+        for (int i = 0; i < names.length; i++) names[i] = new String("§6[VIP] Steve");
         for (int round = 0; round < 2; round++) {
             boolean on = round == 1;
             for (String id : new String[] {"chat", "nametags", "nick_hider"}) profile.module(id).setEnabled(on);
@@ -44,19 +46,20 @@ class ChatAllocationTest {
             boolean any = false;
             for (int i = 0; i < 3000; i++) {
                 any |= chat.shown(line) & tags.showOwn() & chat.history(100) > 0;
-                nick.tab(name, "Steve");
-                nick.nametag(name, "Steve");
+                nick.tab(names[i & 15], "Steve");
+                nick.nametag(names[i & 15], "Steve");
             }
             long before = allocated();
             for (int i = 0; i < N; i++) {
                 any |= chat.shown(line) & tags.showOwn() & chat.history(100) > 0;
-                nick.tab(name, "Steve");
-                nick.nametag(name, "Steve");
+                nick.tab(names[i & 15], "Steve");
+                nick.nametag(names[i & 15], "Steve");
                 nick.chat(line, "Steve");
             }
             long bytes = allocated() - before;
             assertEquals(0, bytes, (on ? "on" : "off") + ": " + bytes + " bytes in " + N + " rounds");
             assertTrue(any || !on);
+            assertEquals(on ? "§6[VIP] You" : names[0], nick.tab(names[1], "Steve"));
         }
     }
 }

@@ -116,4 +116,44 @@ class NameTweaksTest {
         assertEquals("§aGhost", nick.tab("§aSTEVE", "Steve"));
         assertEquals("Ghost", nick.nametag("steve", "Steve"));
     }
+
+    // ---- cache of the per-frame places (tab list, nametag) ----
+
+    @Test void an_equal_name_built_anew_is_answered_from_the_cache() {
+        on("nick_hider");
+        M6Support.publish(nick, profile);
+        String first = nick.tab(new String("[VIP] Steve"), "Steve");
+        assertEquals("[VIP] You", first);
+        assertSame(first, nick.tab(new String("[VIP] Steve"), new String("Steve")), "compared by content");
+        String tag = nick.nametag(new String("Steve"), "Steve");
+        assertSame(tag, nick.nametag(new String("Steve"), "Steve"));
+    }
+
+    @Test void a_changed_input_account_or_nick_never_gets_a_stale_answer() {
+        on("nick_hider");
+        M6Support.publish(nick, profile);
+        assertEquals("You", nick.tab("Steve", "Steve"));
+        assertEquals("[MVP] You", nick.tab("[MVP] Steve", "Steve"));
+        assertEquals("Steve", nick.tab("Steve", "Alex"), "another account: nothing to replace");
+        assertEquals("You", nick.tab("Steve", "Steve"));
+        profile.module("nick_hider").setOption("nick", "Ghost");
+        M6Support.publish(nick, profile);
+        assertEquals("Ghost", nick.tab("Steve", "Steve"));
+        assertEquals("Ghost", nick.nametag("Steve", "Steve"));
+        assertEquals("Ghost", nick.tab("Steve", "Steve", (s, name, with) -> s.replace(name, with)), "own replacer");
+        assertEquals(null, nick.tab(null, "Steve"));
+    }
+
+    @Test void switching_off_or_a_lock_empties_the_cache() {
+        on("nick_hider");
+        M6Support.publish(nick, profile);
+        nick.tab("Steve", "Steve");
+        nick.nametag("Steve", "Steve");
+        assertTrue(nick.holdsAName());
+        nick.onGateChanged(false);
+        assertFalse(nick.holdsAName(), "switched off or locked: no real name kept");
+        nick.tab("Steve", "Steve");
+        M6Support.publish(nick, profile);
+        assertFalse(nick.holdsAName(), "a configuration pass empties it too");
+    }
 }
