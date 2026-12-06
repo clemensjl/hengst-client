@@ -352,6 +352,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         vanillaTweaks(ctx, world, core);
         combatFeatures(ctx, world, core);
         cameraFeatures(ctx, world, core);
+        ChatGameSteps.run(ctx, world, core); // M6
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);

@@ -119,6 +119,25 @@ public final class ModernPlatform implements Platform {
         }
     }
 
+    /**
+     * 46: one chat message, only what the core decided (the player's own option text, never a command, bounded).
+     * Sent as a chat packet ({@code ClientPacketListener.sendChat}), which the server never runs as a command. False
+     * without a connection and a player.
+     */
+    @Override
+    public boolean sendChat(String message) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) {
+            return false;
+        }
+        ClientPacketListener connection = mc.getConnection();
+        if (connection == null) {
+            return false;
+        }
+        connection.sendChat(message);
+        return true;
+    }
+
     /** 26.x keeps the current screen on Gui, 1.21.11 on Minecraft. */
     // The server entry and the host of the last connection the game started (ConnectScreenMixin); a transfer starts a
     // new connection with the same entry and the new host. Client thread only.

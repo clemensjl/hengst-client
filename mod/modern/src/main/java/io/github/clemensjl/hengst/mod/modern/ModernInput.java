@@ -51,9 +51,25 @@ final class ModernInput {
                 return UiKey.UP;
             case InputConstants.KEY_DOWN:
                 return UiKey.DOWN;
+            case InputConstants.KEY_HOME:
+                return UiKey.HOME;
+            case InputConstants.KEY_END:
+                return UiKey.END;
             default:
                 return UiKey.OTHER;
         }
+    }
+
+    /**
+     * A typed code point as one char for the core's text fields: 0 for control characters (C0, DEL, C1), surrogates
+     * and anything outside the basic plane (one char cannot hold it; the field refuses it anyway).
+     */
+    static char typedChar(int codepoint) {
+        if (codepoint < 0x20 || (codepoint >= 0x7F && codepoint <= 0x9F) || codepoint > 0xFFFF
+                || Character.isSurrogate((char) codepoint)) {
+            return 0;
+        }
+        return (char) codepoint;
     }
 
     /** A scaled GUI position as the integer pixel it lies in (floor, so -0.5 is -1, not 0). */

@@ -1042,6 +1042,11 @@ public final class HengstCore {
         return nickHider;
     }
 
+    /** A text of the mod's own language files in the current language, for adapter widgets (chat search hint). */
+    public String text(String key) {
+        return ctx.i18n().get(key);
+    }
+
     /**
      * 46: a chat line the server sent (modern: system lines only; 1.8.9: every line the chat shows), client thread.
      * Only decides whether AutoGG fires on the server the core knows from the last tick; the line itself is never

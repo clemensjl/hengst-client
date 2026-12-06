@@ -15,7 +15,11 @@
     "MouseHandlerMixin",
     "OverlayTextureAccessor",
     "PlayerTabOverlayMixin",
-    "ScreenEffectRendererMixin"
+    "ScreenEffectRendererMixin",
+    "ChatComponentMixin",
+    "EntityRendererMixin",
+    "LivingEntityRendererMixin",
+    "PlayerTabOverlayNamesMixin"
   ],
   "injectors": {
     "defaultRequire": 1
