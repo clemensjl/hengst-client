@@ -18,6 +18,9 @@ import io.github.clemensjl.hengst.mod.common.feature.tweaks.ParticlesTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TimeTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TntCountdownTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.WeatherTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.GlintColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.MenuBlurTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OldAnimationsTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
@@ -81,6 +84,7 @@ public final class FeatureCatalog {
         all.add(new FullbrightTweak());
         all.add(new CrosshairTweak());
         all.add(new HitColorTweak());
+        all.add(new MotionBlurTweak());
         all.add(new BlockOutlineTweak());
         all.add(new OldAnimationsTweak());
         all.add(new ItemPhysicsTweak());
@@ -91,7 +95,9 @@ public final class FeatureCatalog {
         all.add(new TntCountdownTweak());
         all.add(new OverlaysTweak());
         all.add(new StaticFovTweak());
+        all.add(new GlintColorTweak());
         all.add(new ToggleSprintModule());
+        all.add(new MenuBlurTweak());
         all.add(new ChunkBordersTweak());
         return all;
     }

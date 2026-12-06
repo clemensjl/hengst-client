@@ -223,7 +223,7 @@ class HengstCoreKeysTest {
 
     @Test void a_throwing_press_handler_stops_neither_other_handlers_nor_later_presses_and_logs_once() {
         startWithKeys();
-        KeyFeature g = new KeyFeature("other", 48);
+        KeyFeature g = new KeyFeature("other", 58);
         int gBase = addSecond(g);
         f.failure = new IllegalStateException("boom");
         core.onFeatureKey(PRESS, true); core.onFeatureKey(PRESS, false);
@@ -236,7 +236,7 @@ class HengstCoreKeysTest {
 
     @Test void a_throwing_release_in_the_tick_does_not_stop_the_other_release() {
         startWithKeys();
-        KeyFeature g = new KeyFeature("other", 48);
+        KeyFeature g = new KeyFeature("other", 58);
         int gBase = addSecond(g);
         core.onFeatureKey(HOLD, true);
         core.onFeatureKey(gBase, true);
@@ -250,7 +250,7 @@ class HengstCoreKeysTest {
 
     @Test void a_second_feature_with_the_same_exception_class_is_logged_too() {
         startWithKeys();
-        KeyFeature g = new KeyFeature("other", 48);
+        KeyFeature g = new KeyFeature("other", 58);
         int gBase = addSecond(g);
         f.failure = new IllegalStateException("boom-f");
         g.failure = new IllegalStateException("boom-g");

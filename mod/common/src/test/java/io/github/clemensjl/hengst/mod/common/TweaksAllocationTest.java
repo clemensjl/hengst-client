@@ -117,6 +117,26 @@ class TweaksAllocationTest {
         return s;
     }
 
+    @Test void the_render_tweaks_allocate_nothing() {
+        enable("motion_blur", "strength", "high");
+        enable("glint_color", "colour", "red");
+        enable("menu_blur", "gui_scale", "3");
+        long sum = 0;
+        for (int i = 0; i < 3000; i++) sum += render(i);
+        long before = allocated();
+        for (int i = 0; i < N; i++) sum += render(i);
+        long bytes = allocated() - before;
+        assertEquals(0, bytes, "render tweaks allocated " + bytes + " bytes in " + N + " frames");
+        assertTrue(sum != 0);
+    }
+
+    private long render(int i) {
+        long s = core.motionBlurTweak().level() + core.glintColorTweak().rgb(i)
+                + core.menuBlurTweak().blur(i % 11) + core.menuBlurTweak().guiScale(i % 7);
+        s += (long) (100 * (core.motionBlurTweak().blend() + core.glintColorTweak().factor(i % 3)));
+        return s;
+    }
+
     @Test void tab_ping_text_and_colour_allocate_nothing_once_the_values_were_seen() {
         enable("tab_ping", null, null);
         TabPingTweak tab = core.tabPingTweak();

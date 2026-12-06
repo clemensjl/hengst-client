@@ -192,7 +192,7 @@ class HengstCoreTest {
 
     @Test void on_config_changed_reaches_each_supported_feature_with_its_own_config() {
         core = start(); platform.inWorld = true;
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertEquals(1, rec.calls);
         core.onOpenSettingsKey();
@@ -206,7 +206,7 @@ class HengstCoreTest {
         core.registerForTest(new RecordingFeature("bad", 47) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("boom"); }
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertEquals(1, rec.calls);
         assertEquals(1, platform.warnings.size());
@@ -221,10 +221,10 @@ class HengstCoreTest {
         core.registerForTest(new RecordingFeature("bad", 47) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("boom"); }
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertFalse(FeatureState.on(47));
-        assertTrue(FeatureState.on(48));
+        assertTrue(FeatureState.on(58));
         assertTrue(FeatureState.on(1));
     }
 
@@ -233,7 +233,7 @@ class HengstCoreTest {
         core.registerForTest(new RecordingFeature("bad", 47) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new NoClassDefFoundError("gone"); }
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertEquals(1, rec.calls);
         assertEquals(1, platform.warnings.size());
@@ -283,7 +283,7 @@ class HengstCoreTest {
             if (armed[0] && !first[0]) { first[0] = true; throw new IllegalStateException("rebuild"); }
             return false;
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         int before = rec.calls;
         assertEquals(4, core.renderer().activeCount());
@@ -332,14 +332,14 @@ class HengstCoreTest {
         core.activeProfile().module("x").setEnabled(true);
         core.activeProfile().module("rec").setEnabled(true);
         core.registerForTest(new Flipper("x", 47, armed, policyThrows, true));
-        core.registerForTest(new RecordingFeature("rec", 48));
+        core.registerForTest(new RecordingFeature("rec", 58));
         assertTrue(FeatureState.on(47));
-        assertTrue(FeatureState.on(48));
+        assertTrue(FeatureState.on(58));
         core.activeProfile().module("rec").setEnabled(false);   // a successful rewrite would turn rec off
         armed[0] = true;
         core.applyConfigForTest();
         assertFalse(FeatureState.on(47));                // its fields are half updated: off
-        assertTrue(FeatureState.on(48));                 // the previous value stays
+        assertTrue(FeatureState.on(58));                 // the previous value stays
         assertTrue(FeatureState.on(1));
     }
 
