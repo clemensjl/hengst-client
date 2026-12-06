@@ -164,6 +164,11 @@ class CameraTweaksTest {
         p.module("hitboxes").setOption("look_line", false);
         TweakSupport.apply(boxes, p);
         assertEquals(0xFFFF0000, boxes.boxColor(0xFFFFFFFF));
+        p.module("hitboxes").setOption("colour", "white");
+        TweakSupport.apply(boxes, p);
+        assertEquals(0xFFFFFFFF, boxes.boxColor(0xFF00FF00), "white also paints the server copy's green box");
+        p.module("hitboxes").setOption("colour", "red");
+        TweakSupport.apply(boxes, p);
         assertFalse(boxes.shown(HitboxTweak.KIND_PLAYER));
         assertTrue(boxes.shown(HitboxTweak.KIND_MOB));
         assertFalse(boxes.shown(HitboxTweak.KIND_OTHER));

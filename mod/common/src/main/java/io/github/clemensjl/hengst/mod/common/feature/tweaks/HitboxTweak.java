@@ -34,7 +34,8 @@ public final class HitboxTweak extends VanillaTweak {
     /** RGB per choice after "game", in the order of {@link #COLOUR}. */
     private static final int[] RGB = {0xFFFFFF, 0xFF0000, 0xFF8000, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0x8000FF};
 
-    private int argb = -1; // -1: the game's colour
+    private int argb = -1;
+    private boolean custom; // false: the game's colour ("white" is -1 too, so the flag decides)
     private boolean players = true;
     private boolean mobs = true;
     private boolean others = true;
@@ -53,7 +54,8 @@ public final class HitboxTweak extends VanillaTweak {
     @Override
     public void onConfigChanged(ModuleConfig cfg) {
         int choice = cfg.choice(COLOUR);
-        argb = choice >= 1 && choice <= RGB.length ? 0xFF000000 | RGB[choice - 1] : -1;
+        custom = choice >= 1 && choice <= RGB.length;
+        argb = custom ? 0xFF000000 | RGB[choice - 1] : -1;
         players = cfg.bool(PLAYERS);
         mobs = cfg.bool(MOBS);
         others = cfg.bool(OTHERS);
@@ -71,7 +73,7 @@ public final class HitboxTweak extends VanillaTweak {
 
     /** The box colour (ARGB) for the game's colour passed in. */
     public int boxColor(int gameArgb) {
-        return active() && argb != -1 ? argb : gameArgb;
+        return active() && custom ? argb : gameArgb;
     }
 
     public boolean eyeHeight() {
