@@ -38,11 +38,11 @@ In-game test of the modern mod (starts the game in a window, not part of `build`
 
 In-game test of the 1.8.9 mod: `./gradlew -p legacy gameTests` runs `runGameTest` (fresh run directory `legacy/build/run/gameTest`) and then `runGameTestRestart` (same directory, checks the saved layout). 1.8.9 has no client gametest API: a dev-only second mod (`legacy/src/gametest`, never in the jar) creates a flat world, feeds input events into LWJGL's queues and asserts on framebuffer screenshots in `legacy/build/run/gameTest/screenshots/`; a failed check exits the game with code 1. The game window opens on the desktop but never grabs the system cursor.
 
-The three in-game suites are `-p modern :26.3:clientGameTests`, `-p modern :1.21.11:clientGameTests` and `-p legacy gameTests`. Run them one at a time: each starts a game window, and two games or a game next to a Gradle build compete for memory. Each suite runs the seven M1a modules (and the M0 modules) one by one in a real world and checks the core's text and the framebuffer pixels (for ping and server address only that nothing is drawn in single player), and it measures the frame cost per module (spec 8.8).
+The three in-game suites are `-p modern :26.3:clientGameTests`, `-p modern :1.21.11:clientGameTests` and `-p legacy gameTests`. Run them one at a time: each starts a game window, and two games or a game next to a Gradle build compete for memory. Each suite runs the M0, M1a and M1b modules and the M2 tweaks one by one in a real world and checks the core's text and the framebuffer pixels (for ping and server address only that nothing is drawn in single player), and it measures the frame cost per module (spec 8.8).
 
 Production check (the built jar with Fabric API in Loom's production launch, intermediary names on 1.21.11): `./gradlew -p modern :<node>:runProductionClient -PwithGameTest` runs the same in-game test against the shipped jar; without `-PwithGameTest` it only starts the game.
 
-Result: `dist/hengst-mod-0.1.0+1.8.9.jar`, `dist/hengst-mod-0.1.0+1.21.11.jar`, `dist/hengst-mod-0.1.0+26.3.jar`.
+Result: `dist/hengst-mod-0.2.0+1.8.9.jar`, `dist/hengst-mod-0.2.0+1.21.11.jar`, `dist/hengst-mod-0.2.0+26.3.jar`.
 
 Unit tests of the adapters: `./gradlew -p legacy test`, `./gradlew -p modern :1.21.11:test`, `./gradlew -p modern :26.3:test`.
 
@@ -76,9 +76,9 @@ Put the jar for the game version into the instance's `mods/` folder together wit
 
 | Jar | Loader | API mod |
 |---|---|---|
-| `hengst-mod-0.1.0+1.8.9.jar` | Legacy Fabric, loader 0.20.1 or newer, Java 8 or newer | Legacy Fabric API 1.13.5 or newer |
-| `hengst-mod-0.1.0+1.21.11.jar` | Fabric, loader 0.20.1 or newer, Java 21 or newer | Fabric API 0.141.6+1.21.11 or newer |
-| `hengst-mod-0.1.0+26.3.jar` | Fabric, loader 0.20.1 or newer, Java 25 or newer | Fabric API 0.166.2+26.3 or newer |
+| `hengst-mod-0.2.0+1.8.9.jar` | Legacy Fabric, loader 0.20.1 or newer, Java 8 or newer | Legacy Fabric API 1.13.5 or newer |
+| `hengst-mod-0.2.0+1.21.11.jar` | Fabric, loader 0.20.1 or newer, Java 21 or newer | Fabric API 0.141.6+1.21.11 or newer |
+| `hengst-mod-0.2.0+26.3.jar` | Fabric, loader 0.20.1 or newer, Java 25 or newer | Fabric API 0.166.2+26.3 or newer |
 
 Use the Legacy Fabric API jar from Modrinth (it bundles the modules), not the `legacy-fabric-api` artifact from the Legacy Fabric Maven, which is an empty aggregator without them.
 
@@ -87,6 +87,10 @@ With the Hengst launcher: `hengst launch <version> --loader fabric` (or `legacy-
 Both keys open their screen only in a world with no other screen open. The stopwatch has two key bindings, "Stopwatch start/stop" and "Stopwatch reset", both unbound by default: bind them under Options > Controls in the category "Hengst" (the stopwatch's options in the settings say so). Do not put both on the same physical key: on 1.21.11 and 26.3 the stopwatch then toggles and resets in the same tick and ends stopped at zero, and on 1.8.9 only one of the two bindings receives the key.
 
 HUD modules added in M1a, all off at first start (enable them in the settings): Direction, Ping, Clock, Server address, Memory, Speed, Stopwatch (the stopwatch sits in the group Comfort, the others in HUD). Ping and Server address show something only on a multiplayer server. Coordinates, Direction and Speed show nothing while the server asks for reduced debug info (the game rule `reducedDebugInfo`, `reduced_debug_info` from 1.21.11) or the game's own reduced-debug-info option is set: the game's F3 screen hides the absolute position and the facing then (a chunk-relative position stays), and the mod hides Coordinates entirely, as well as Direction and Speed.
+
+HUD modules added in M1b (mod 0.2.0), all off at first start, on all three versions: Armor (equipped armor, optionally the main hand, with durability as a number, percent, number/maximum or not at all; yellow below 50 %, red below 25 %), Potion effects (icon, name with level and remaining time, sorted by time, unlimited last; on 1.21.11 and 26.3 the game's own effect icons at the top right are hidden while the module runs, option "Hide the game's effect icons"), Resource pack (the top active pack, "Pack: <name> (+n)"; read only after the resources were reloaded). Options and default places: specification section 7.4.
+
+Vanilla HUD tweaks added in M2 (also in 0.2.0), all off at first start; switched off, the game draws its own element unchanged: Scoreboard (scale, vertical offset, hide numbers, background opacity), Boss bar (scale, offset, hide), Tab ping (the latency in ms instead of the bars in the player list, coloured by threshold), Saturation (number or bar next to the hunger bar), Crosshair (cross, dot, cross with dot or circle; length, thickness, gap, colour, outline), Overlays (fire lower by 0 to 0.2, default 0.1; fire hidden only with fire resistance; pumpkin overlay hidden; on 1.21.11 and 26.3 the shield lower by 0 to 0.05, default 0.05). Details: specification section 7.5.
 
 ## Known limitations
 
@@ -101,6 +105,17 @@ HUD modules added in M1a, all off at first start (enable them in the settings): 
 - A feature that a server restriction would switch off while it is enabled in the configuration gets no "disabled" notification yet (a running stopwatch would keep running invisibly); to be defined with the restriction rules in M4.
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
+
+## What was verified (M1b and M2, mod 0.2.0)
+
+Checked on 2026-12-06 with the in-game suites on the development classes, run on a second, invisible Windows desktop of the same machine (no other game or build running):
+
+- 1.21.11 and 1.8.9: both phases green (every M0, M1a, M1b module and every M2 tweak, the saved layout after a restart, zero allocation in steady-state frames and in the key dispatch, the cost per module). Pixel checks cover armor with durability colour and percent style, effect icons, sort order and the unlimited glyph, hiding the game's effect icons (1.21.11), the resource pack name after a reload, the scoreboard's scale, offset and hidden numbers, the hidden boss bar, saturation next to the hunger bar (shown in a boat on 1.21.11, not on a horse with a health bar), the crosshair shape and colour, fire lower and hidden with fire resistance, the pumpkin overlay hidden, the shield lower (1.21.11).
+- 26.3: every functional step green; the measuring run at the end of the first phase and the restart phase did not run, because the bench mode on 26.3 waits for the window's input focus, which a window on the invisible desktop never gets. They need the visible desktop.
+
+Cost per frame (one run per version, median, microseconds; 1.8.9 / 1.21.11 / 26.3): four M0 modules 13.8 / 21.3 / 21.9 (budget 50), all fourteen 51.6 / 68.1 / 64.8 (budget 120), marginal Armor 8.0 / 11.9 / 9.8 and Potion effects 11.6 / 16.8 / 14.8 (budget 30), Resource pack 3.6 / 4.0 / 3.8 (budget 10). The judgement over at least three runs and the frame-time budget with the bench mode (spec 8.8) are still to do.
+
+Not verified: the resource pack generation after a language change on 1.21.11 and 26.3 (no test step); a server resource pack; the tab ping number itself and every other multiplayer check (they need a server); the crosshair while the chat is open (no test step); a separate cost measurement of the crosshair, saturation and tab ping hooks.
 
 ## What was verified (M1a)
 
