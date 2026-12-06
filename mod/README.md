@@ -92,6 +92,19 @@ HUD modules added in M1b (mod 0.2.0), all off at first start, on all three versi
 
 Vanilla HUD tweaks added in M2 (also in 0.2.0), all off at first start; switched off, the game draws its own element unchanged: Scoreboard (scale, vertical offset, hide numbers, background opacity), Boss bar (scale, offset, hide), Tab ping (the latency in ms instead of the bars in the player list, coloured by threshold), Saturation (number or bar next to the hunger bar), Crosshair (cross, dot, cross with dot or circle; length, thickness, gap, colour, outline), Overlays (fire lower by 0 to 0.2, default 0.1; fire hidden only with fire resistance; pumpkin overlay hidden; on 1.21.11 and 26.3 the shield lower by 0 to 0.05, default 0.05). Details: specification section 7.5.
 
+Combat and movement features added in M3 (no version bump yet, the jars still say 0.2.0), all off at first start. **They have not run in the game yet**: they are covered by unit tests of the core and the adapters, and the in-game test steps are written and compile on all three versions, but no in-game suite has run them.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Combo (HUD) | yes | yes | yes | "Combo: 3": attacks the client sends on the same entity, at most 3 s apart; reset by own damage, a new world or switching it off. Counts sent attacks, not hits the server confirmed. |
+| Item counter (HUD) | arrows, potions | arrows, potions, totems | same as 1.21.11 | One line such as "Arrows: 79  Potions: 3  Totems: 1", read every 10 ticks; kinds with 0 hidden by default. |
+| Cooldowns (HUD) | not built (1.8.9 has no item cooldowns) | yes | yes | One row per cooldown group with the item icon and the seconds left, at most 10. |
+| Hit colour | yes | yes | yes | Colour (eight choices) and strength (0 to 100 %) of the hurt tint; the defaults are the game's red at 30 %. |
+| Old animations | yes | no | no | `block_hit`: the arm swings while blocking with a sword, as in 1.7. No other 1.7 animation is built. |
+| Toggle sprint/sneak (HUD, Comfort) | yes | yes | yes | Two own keys, unbound by default, toggle holding the game's sprint or sneak key; `always_sprint` holds sprint all the time. The key is released once when a screen opens or the feature ends. HUD line "Sprinting", "Auto sprint" or "Sneaking". |
+
+Options and default places: specification section 7.6.
+
 ## Known limitations
 
 - The game stores key bindings in its own `options.txt`. After a start with the released M0 build the game drops the lines of bindings it does not know (`key_key.hengst.stopwatch.*`), so the stopwatch keys have to be bound again.
@@ -105,6 +118,7 @@ Vanilla HUD tweaks added in M2 (also in 0.2.0), all off at first start; switched
 - A feature that a server restriction would switch off while it is enabled in the configuration gets no "disabled" notification yet (a running stopwatch would keep running invisibly); to be defined with the restriction rules in M4.
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
+- M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
 
 ## What was verified (M1b and M2, mod 0.2.0)
 
