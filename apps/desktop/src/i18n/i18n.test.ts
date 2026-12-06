@@ -27,6 +27,7 @@ const PREFIXES = [
   "content.",
   "packs.",
   "backups.",
+  "crash.",
   "profile.",
   "companion.",
   "bench.",

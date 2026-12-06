@@ -1,4 +1,11 @@
-import { ArchiveIcon, CheckIcon, EllipsisIcon, FolderOpenIcon, Trash2Icon } from "lucide-react";
+import {
+  ArchiveIcon,
+  CheckIcon,
+  EllipsisIcon,
+  FolderOpenIcon,
+  StethoscopeIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/Badge";
@@ -35,6 +42,8 @@ interface Props {
   onOpenFolder: (id: string) => void;
   /** Opens the backups of a readable instance; `from` is where focus returns. */
   onBackups: (instance: InstanceDto, from: HTMLElement | null) => void;
+  /** Opens the crash cause of a readable instance; `from` is where focus returns. */
+  onCrash: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Asks to delete; `from` is where focus returns when the dialog is left without deleting. */
   onDelete: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Hands the row button and the action button to the view, which moves focus between rows. */
@@ -49,6 +58,7 @@ export function InstanceRow({
   onSelect,
   onOpenFolder,
   onBackups,
+  onCrash,
   onDelete,
   register,
 }: Props) {
@@ -199,6 +209,12 @@ export function InstanceRow({
             <DropdownMenuItem onClick={() => onBackups(instance, actionRef.current)}>
               <ArchiveIcon aria-hidden="true" />
               {t("instances.backups")}
+            </DropdownMenuItem>
+          )}
+          {readable && (
+            <DropdownMenuItem onClick={() => onCrash(instance, actionRef.current)}>
+              <StethoscopeIcon aria-hidden="true" />
+              {t("instances.crash")}
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />

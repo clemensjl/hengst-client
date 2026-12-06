@@ -4,6 +4,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AccountsDto } from "@/ipc/bindings/AccountsDto";
 import type { AppEvent } from "@/ipc/bindings/AppEvent";
+import type { CrashReportDto } from "@/ipc/bindings/CrashReportDto";
 import type { ErrorDto } from "@/ipc/bindings/ErrorDto";
 import type { GameStateDto } from "@/ipc/bindings/GameStateDto";
 import type { InstanceDto } from "@/ipc/bindings/InstanceDto";
@@ -54,6 +55,8 @@ export function playBackend(
     /** Held until resolved: `app_quit` answers only then. */
     quitGate: null as Promise<void> | null,
     openFails: null as ErrorDto | null,
+    /** What `crash_analyze` answers ("Show cause" of an unexpected exit). */
+    crash: { sources: [], findings: [], logFile: null } as CrashReportDto,
     count: (cmd: string) => calls.filter((c) => c.cmd === cmd).length,
     of: (cmd: string) => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
     /** Sends an event on the channel of the n-th `play` (default: the last). */
@@ -104,6 +107,8 @@ export function playBackend(
       case "open_location":
         if (b.openFails) throw b.openFails;
         return;
+      case "crash_analyze":
+        return b.crash;
       // Only what the store reads of the saved settings.
       case "settings_update":
         return { notice: null };

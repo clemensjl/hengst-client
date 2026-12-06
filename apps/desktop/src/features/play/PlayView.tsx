@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CrashDialog } from "@/features/crash/CrashDialog";
 import { ErrorPanel } from "@/features/errors/ErrorPanel";
 import { useLog } from "@/features/log/logStore";
 import { useCreateDialogHost } from "@/features/instances/CreateDialogHost";
@@ -158,6 +159,10 @@ export function PlayView() {
   const create = useCreateDialogHost();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [selectError, setSelectError] = useState<ErrorDto | null>(null);
+  const [crash, setCrash] = useState<{
+    instance: InstanceDto;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -223,6 +228,14 @@ export function PlayView() {
   const noWindow = runId !== null && stopNoWindow === runId;
   const showForce = (state.kind === "stopping" && forceDue) || noWindow;
   const exit = !launch && !launchError ? unexpectedExit(game.data, dismissedExit) : null;
+  const exitInstance =
+    (exit && list.find((i) => i.id === exit.instance && i.status === "ready")) || null;
+  // Focus goes back to "Show cause" (the button just used), else to the page's own default.
+  const showCause = (instance: InstanceDto) =>
+    setCrash({
+      instance,
+      returnTo: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    });
 
   const select = async (id: string) => {
     setSelectError(null);
@@ -393,7 +406,13 @@ export function PlayView() {
             <ErrorPanel
               error={{ code: "internal", params: {}, action: null, detail: "" }}
               copy={{ title: t("play.exit.title"), body: t("play.exit.body") }}
-              extraAction={{ label: t("play.showLog"), onClick: () => showLog(exit.runId) }}
+              extraAction={[
+                // The crash cause of the instance this run played, while it is in the list.
+                ...(exitInstance
+                  ? [{ label: t("play.exit.showCause"), onClick: () => showCause(exitInstance) }]
+                  : []),
+                { label: t("play.showLog"), onClick: () => showLog(exit.runId) },
+              ]}
               dismiss={{
                 label: t("play.exit.dismiss"),
                 onClick: () => app().dismissExit(exit.runId),
@@ -416,6 +435,14 @@ export function PlayView() {
         {create.failure}
       </div>
       {create.dialog}
+      {crash && (
+        <CrashDialog
+          key={crash.instance.id}
+          instance={crash.instance}
+          returnTo={crash.returnTo}
+          onClosed={() => setCrash(null)}
+        />
+      )}
     </div>
   );
 }

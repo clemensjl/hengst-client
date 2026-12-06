@@ -247,6 +247,43 @@ export function pickPack() {
   renameSync(tmp, join(home, "e2e-pick.txt"));
 }
 
+/** The crash report the crash spec finds in `e2e-game` (a Fabric missing-dependency crash). */
+export const CRASH_REPORT = "crash-2026-12-06_14.05.11-client.txt";
+
+/**
+ * The crash spec: the game seed plus a crash report and a game log in the instance folder, as the
+ * game leaves them after a crash (fake-java writes no files itself).
+ */
+function seedCrash(home: string) {
+  seedGame({ devAccount: true })(home);
+  const dir = join(home, "instances", GAME_ID);
+  mkdirSync(join(dir, "crash-reports"), { recursive: true });
+  mkdirSync(join(dir, "logs"), { recursive: true });
+  writeFileSync(
+    join(dir, "crash-reports", CRASH_REPORT),
+    [
+      "---- Minecraft Crash Report ----",
+      "Description: Mod resolution failed",
+      "",
+      "net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!",
+      "A potential solution has been determined, this may resolve your problem:",
+      "\t - Install fabric-api, any version.",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(dir, "logs", "latest.log"),
+    "[main/INFO]: Loading the game\n[main/ERROR]: Incompatible mods found\n",
+  );
+}
+
+/** Points the next file dialog (open or save) at `path` (`e2e_hook.rs` reads and removes it). */
+export function pickPath(path: string) {
+  const home = process.env.HENGST_E2E_HOME!;
+  const tmp = join(home, "e2e-pick.tmp");
+  writeFileSync(tmp, path);
+  renameSync(tmp, join(home, "e2e-pick.txt"));
+}
+
 /** Per spec file; files not named here run against the `ok` scenario. */
 const SETUPS: Record<string, SpecSetup> = {
   // Every sign-in answer waits a second: the code view and "Signing in…" stay long enough to act on.
@@ -267,6 +304,7 @@ const SETUPS: Record<string, SpecSetup> = {
   "tray.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true, minimizeOnLaunch: true }) },
   "run-lock.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
   "backups.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
+  "crash.e2e.ts": { scenario: "ok", seed: seedCrash },
   // Performance settings: a start with the graphics switch on (written to the e2e file store).
   "settings-perf.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
   // A stored Java path on a network share: refused before any file-system call.

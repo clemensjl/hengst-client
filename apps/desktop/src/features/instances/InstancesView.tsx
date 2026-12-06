@@ -15,6 +15,7 @@ import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useApp, type InstanceFocus } from "@/stores/app";
 import { useCreateDialogHost } from "./CreateDialogHost";
 import { BackupsDialog } from "@/features/backups/BackupsDialog";
+import { CrashDialog } from "@/features/crash/CrashDialog";
 import { DeleteInstanceDialog } from "./DeleteInstanceDialog";
 import { InstanceRow, NARROW_GRID, ROW_GRID } from "./InstanceRow";
 import { effectiveSelection } from "./selection";
@@ -177,6 +178,10 @@ export function InstancesView() {
     instance: InstanceDto;
     returnTo: HTMLElement | null;
   } | null>(null);
+  const [crash, setCrash] = useState<{
+    instance: InstanceDto;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   // An action on a row that failed (open folder, select); it shows above the list.
   const [actionError, setActionError] = useState<{ error: ErrorDto; folder: boolean } | null>(null);
   const parts = useRef(new Map<string, { row?: HTMLElement; action?: HTMLElement }>());
@@ -283,6 +288,7 @@ export function InstancesView() {
                   onSelect={(id) => void select(id)}
                   onOpenFolder={(id) => void openFolder(id)}
                   onBackups={(instance, returnTo) => setBackups({ instance, returnTo })}
+                  onCrash={(instance, returnTo) => setCrash({ instance, returnTo })}
                   onDelete={requestDelete}
                   register={register}
                 />
@@ -308,6 +314,14 @@ export function InstancesView() {
           instance={backups.instance}
           returnTo={backups.returnTo}
           onClosed={() => setBackups(null)}
+        />
+      )}
+      {crash && (
+        <CrashDialog
+          key={crash.instance.id}
+          instance={crash.instance}
+          returnTo={crash.returnTo}
+          onClosed={() => setCrash(null)}
         />
       )}
     </>

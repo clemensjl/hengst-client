@@ -81,6 +81,11 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+export interface ExtraAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ErrorPanelProps {
   error: ErrorDto;
   /** Shows "Try again"; without it retrying is not possible here. */
@@ -91,8 +96,8 @@ export interface ErrorPanelProps {
    * this handler.
    */
   onAction?: (action: ErrorAction) => void;
-  /** An action that does not come from the error, for example "Open folder". */
-  extraAction?: { label: string; onClick: () => void };
+  /** Actions that do not come from the error, for example "Open folder"; shown in this order. */
+  extraAction?: ExtraAction | ExtraAction[];
   /** Which wording applies where the codes differ by place (see `ErrorContext`). */
   context?: ErrorContext;
   /**
@@ -171,6 +176,7 @@ export function ErrorPanel({
   // The panel opens links and logs itself, so those buttons need no handler; the others do.
   const opensItself = action?.kind === "openUrl" || action?.kind === "openLog";
   const showAction = actionLabel && action && (opensItself || onAction);
+  const extras = extraAction === undefined ? [] : [extraAction].flat();
 
   return (
     <div
@@ -205,9 +211,11 @@ export function ErrorPanel({
               {action.kind === "openUrl" && <ExternalLinkIcon aria-hidden="true" />}
             </Button>
           )}
-          {extraAction && (
-            <Button onClick={() => guard(extraAction.onClick)}>{extraAction.label}</Button>
-          )}
+          {extras.map((extra) => (
+            <Button key={extra.label} onClick={() => guard(extra.onClick)}>
+              {extra.label}
+            </Button>
+          ))}
           {/* Without a detail text there is nothing to disclose. */}
           {error.detail && (
             <CollapsibleTrigger render={<Button variant="ghost" />}>

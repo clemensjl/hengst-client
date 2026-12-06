@@ -402,6 +402,43 @@ describe("after a reload the page rebuilds from game_state()", () => {
     expect(playButton().textContent).toBe("Play");
   });
 
+  it("an unexpected exit offers Show cause, which opens the crash cause of that run's instance", async () => {
+    const b = await setup({
+      instances: [
+        instance("survival", { name: "Überleben" }),
+        instance("other", { name: "Andere", selected: true }),
+      ],
+      game: exited(3, false),
+    });
+    b.crash = {
+      sources: [{ kind: "gameLog", name: "latest.log", modified: 1_796_000_000 }],
+      findings: [{ cause: { kind: "outOfMemory" }, evidence: "java.lang.OutOfMemoryError" }],
+      logFile: "instances/survival/logs/latest.log",
+    };
+    const panel = screen.getByRole("alert");
+    const actions = within(panel)
+      .getAllByRole("button")
+      .map((x) => x.textContent);
+    expect(actions).toEqual(["Show cause", "Show log", "Dismiss"]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Show cause" }));
+    const d = await screen.findByRole("dialog");
+    expect(within(d).getByRole("heading", { name: "Crash cause of ⁨Überleben⁩" })).toBeTruthy();
+    expect(
+      await within(d).findByRole("heading", { name: "The game ran out of memory" }),
+    ).toBeTruthy();
+    expect(b.of("crash_analyze")).toEqual([{ instance: "survival" }]);
+  });
+
+  it("no Show cause when the run's instance is gone from the list", async () => {
+    await setup({
+      instances: [instance("other", { name: "Andere", selected: true })],
+      game: exited(3, false),
+    });
+    const panel = screen.getByRole("alert");
+    expect(within(panel).queryByRole("button", { name: "Show cause" })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Show log" })).toBeTruthy();
+  });
+
   it("the running instance is shown even if another one is selected", async () => {
     await setup({
       instances: [
