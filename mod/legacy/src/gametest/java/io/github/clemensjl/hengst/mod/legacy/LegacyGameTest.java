@@ -1354,12 +1354,12 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
     // Budgets of the measured quantity (spec 8.8), median per version, in ns. The strict judgement (four M0 modules on
     // the median of at least three runs, each M1a module's marginal cost at 10 us) is made by the reader of the runs;
-    // the suite fails only where noise on a loaded machine cannot reach: all eleven above the budget, a marginal cost
+    // the suite fails only where noise on a loaded machine cannot reach: all fourteen above the budget, a marginal cost
     // above twice its budget, the four M0 modules above twice theirs. Each strict miss is logged as a WARN line.
     private static final long M0_BUDGET = 50_000;
     private static final long MODULE_BUDGET = 10_000;
-    // The eleven's 120 us plus the budgets of the three M1b modules.
-    private static final long ALL_BUDGET = 190_000;
+    // All fourteen: the same 120 us as for the eleven M1a modules (idle-machine runs: 51 to 68 us on all three versions).
+    private static final long ALL_BUDGET = 120_000;
 
     // Written by the HUD probe on the client thread, read there (computeOnClient) after the window closed.
     private static final long[] COST_TIMES = new long[MAX_MODULES];
