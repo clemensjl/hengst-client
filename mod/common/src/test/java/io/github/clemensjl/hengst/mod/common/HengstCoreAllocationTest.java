@@ -360,7 +360,7 @@ class HengstCoreAllocationTest {
         core = start(); platform.inWorld = true;
         CountingKeyFeature pad = new CountingKeyFeature("pad", 90, 130);
         CountingKeyFeature on = new CountingKeyFeature("counting", 91, 2);
-        CountingKeyFeature off = new CountingKeyFeature("off", 48, 2);
+        CountingKeyFeature off = new CountingKeyFeature("off", 58, 2);
         core.activeProfile().module("pad").setEnabled(true);
         core.activeProfile().module("counting").setEnabled(true);
         core.activeProfile().module("off").setEnabled(false);

@@ -143,6 +143,16 @@ World look features added in M5 (no version bump, still 0.2.0), all off at first
 
 Options: specification section 7.8.
 
+Render effects added in M7 (no version bump, still 0.2.0), all off at first start and none of them lockable. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, the mixins have never been applied in a running game and the shaders have never been compiled.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Motion blur | yes | yes | yes | Blends each frame with the previous one (strength low, medium or high). The world only; HUD and menus stay sharp. Costs frame time; the trail is longer at high frame rates. |
+| Enchantment glint colour | yes | yes | no | Nine colours for the glint of items and armour. 26.3 draws the glint in its shaders without a colour input, so the feature is not offered there. |
+| Menu blur and GUI scale | yes | yes | yes | While on, a menu blur of 0 to 10 (default 5) and a GUI scale (the game's, auto or 1 to 6) replace the game's settings; the game's options stay unchanged. 1.8.9 has no menu blur of its own: the mod runs the game's blur shader behind screens while a world is open. |
+
+Resource packs can replace the mod's post effects and shaders (`assets/hengst/`) and, on 1.8.9, the game's `shaders/post/blur.json`; the game's own loader reads them. Options and details: specification section 7.10.
+
 ## Known limitations
 
 - The game stores key bindings in its own `options.txt`. After a start with the released M0 build the game drops the lines of bindings it does not know (`key_key.hengst.stopwatch.*`), so the stopwatch keys have to be bound again.

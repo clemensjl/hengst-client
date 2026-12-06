@@ -943,19 +943,173 @@ class HengstModernModTest {
         sink += (int) f;
     }
 
+    // ----- M7: ModernRender -----
+
+    private static final String[] RENDER = {"motion_blur", "glint_color", "menu_blur"};
+    /** Both nodes ship the same resources; each uses the post effects and shader written for its shader syntax. */
+    //? if >=26.1 {
+    private static final String SHADER_TAG = "26_3";
+    //?} else {
+    /*private static final String SHADER_TAG = "1_21_11";
+    *///?}
+
+    @Test
+    void render_hooks_answer_the_game_unless_their_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        HengstModernMod.ENABLED = true;
+        try {
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                assertNull(ModernRender.motionBlurEffect(c));
+                assertEquals(7, ModernRender.menuBlur(c, 7));
+                assertEquals(3, ModernRender.guiScale(c, 3));
+                //? if <26.1 {
+                /*org.joml.Vector4f white = new org.joml.Vector4f(1f, 1f, 1f, 1f);
+                assertSame(white, ModernRender.glintModulator(c, white));
+                *///?}
+            }
+            for (String id : RENDER) enable(core, id);
+            core.activeProfile().module("motion_blur").setOption("strength", "high");
+            core.activeProfile().module("menu_blur").setOption("blur", 0);
+            core.activeProfile().module("menu_blur").setOption("gui_scale", "2");
+            core.activeProfile().module("glint_color").setOption("colour", "red");
+            core.applyConfigForTest();
+            HengstModernMod.ENABLED = false;
+            assertNull(ModernRender.motionBlurEffect(core), "mod off: no effect");
+            assertEquals(7, ModernRender.menuBlur(core, 7));
+            assertEquals(3, ModernRender.guiScale(core, 3));
+            HengstModernMod.ENABLED = true;
+            assertEquals("hengst:motion_blur_" + SHADER_TAG + "_2", ModernRender.motionBlurEffect(core).toString());
+            assertSame(ModernRender.motionBlurEffect(core), ModernRender.motionBlurEffect(core), "one id per level");
+            assertEquals(0, ModernRender.menuBlur(core, 7));
+            assertEquals(2, ModernRender.guiScale(core, 0));
+            //? if <26.1 {
+            /*org.joml.Vector4f white = new org.joml.Vector4f(1f, 1f, 1f, 1f);
+            org.joml.Vector4fc red = ModernRender.glintModulator(core, white);
+            assertEquals(0xE0 / 128f, red.x(), 1e-6f);
+            assertEquals(0x20 / 64f, red.y(), 1e-6f);
+            assertEquals(0x20 / 204f, red.z(), 1e-6f);
+            assertEquals(1f, red.w());
+            assertEquals(new org.joml.Vector4f(1f, 1f, 1f, 1f), white, "the game's vector stays as it was");
+            *///?}
+            core.activeProfile().module("motion_blur").setOption("strength", "low");
+            core.applyConfigForTest();
+            assertEquals("hengst:motion_blur_" + SHADER_TAG + "_0", ModernRender.motionBlurEffect(core).toString());
+        } finally {
+            for (String id : RENDER) disable(core, id);
+        }
+    }
+
+    @Test
+    void the_gui_scale_is_applied_once_per_change_of_the_mods_value(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        int[] resizes = new int[1];
+        Runnable resize = () -> resizes[0]++;
+        HengstModernMod.ENABLED = true;
+        try {
+            ModernRender.guiScaleTick(core, 3, resize);
+            ModernRender.guiScaleTick(core, 3, resize);
+            int base = resizes[0];
+            assertTrue(base <= 1, "at most one resize to settle the state left by other tests");
+            enable(core, "menu_blur");
+            core.activeProfile().module("menu_blur").setOption("gui_scale", "2");
+            core.applyConfigForTest();
+            ModernRender.guiScaleTick(core, 3, resize);
+            assertEquals(base + 1, resizes[0], "the mod's scale replaces the game's");
+            ModernRender.guiScaleTick(core, 3, resize);
+            assertEquals(base + 1, resizes[0], "once");
+            ModernRender.guiScaleTick(core, 4, resize);
+            assertEquals(base + 1, resizes[0], "the game's own change: the game resizes, the mod's value stays");
+            disable(core, "menu_blur");
+            ModernRender.guiScaleTick(core, 4, resize);
+            assertEquals(base + 2, resizes[0], "switched off: back to the game's scale");
+            HengstModernMod.ENABLED = false;
+            ModernRender.guiScaleTick(core, 5, resize);
+            assertEquals(base + 2, resizes[0], "mod off: nothing");
+        } finally {
+            disable(core, "menu_blur");
+        }
+    }
+
+    @Test
+    void render_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1], ModernPlatform.gameVersion()),
+                TimeSource.SYSTEM);
+        Runnable resize = () -> sink++;
+        HengstModernMod.ENABLED = true;
+        try {
+            for (String id : RENDER) enable(core, id);
+            for (int i = 0; i < 20_000; i++) renderQueries(core, i, resize);
+            com.sun.management.ThreadMXBean mx =
+                    (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 20_000; i++) renderQueries(core, i, resize);
+            long allocated = mx.getCurrentThreadAllocatedBytes() - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            for (String id : RENDER) disable(core, id);
+        }
+    }
+
+    //? if <26.1 {
+    /*private static final org.joml.Vector4f WHITE = new org.joml.Vector4f(1f, 1f, 1f, 1f);
+    *///?}
+
+    private static void renderQueries(HengstCore core, int i, Runnable resize) {
+        sink += ModernRender.motionBlurEffect(core) == null ? 0 : 1;
+        sink += ModernRender.menuBlur(core, i % 11) + ModernRender.guiScale(core, i % 7);
+        ModernRender.guiScaleTick(core, 2, resize);
+        //? if <26.1 {
+        /*sink += (int) ModernRender.glintModulator(core, WHITE).x();
+        *///?}
+    }
+
+    @Test
+    void the_motion_blur_effects_ship_for_every_level() throws Exception {
+        for (int level = 0; level < io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak.LEVELS;
+                level++) {
+            String path = "assets/hengst/post_effect/motion_blur_" + SHADER_TAG + "_" + level + ".json";
+            String json = resource(path);
+            assertTrue(json.contains("\"persistent\": true"), path + ": the last frame survives the frame");
+            assertTrue(json.contains("\"hengst:post/motion_blur_" + SHADER_TAG + "\""), path + ": own shader");
+            float blend = io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak.blendOf(level);
+            assertTrue(json.contains("\"value\": " + blend), path + ": share " + blend);
+            assertEquals("hengst:motion_blur_" + SHADER_TAG + "_" + level, ModernRender.effectId(level).toString());
+        }
+        String shader = resource("assets/hengst/shaders/post/motion_blur_" + SHADER_TAG + ".fsh");
+        //? if >=26.1 {
+        assertTrue(shader.contains("layout(location = 0) in vec2 texCoord;"), "26.3 shader syntax");
+        //?} else {
+        /*assertFalse(shader.contains("layout(location"), "1.21.11 shader syntax");
+        *///?}
+    }
+
+    private String resource(String path) throws Exception {
+        try (java.io.InputStream in = getClass().getClassLoader().getResourceAsStream(path)) {
+            assertNotNull(in, path);
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("CameraMixin", "ConnectScreenMixin", "CooldownInstanceAccessor", "DayTimeMixin",
+        List<String> expected = new ArrayList<>(Arrays.asList("CameraMixin", "ConnectScreenMixin",
+                "CooldownInstanceAccessor", "DayTimeMixin",
                 "EntityHitboxDebugRendererMixin",
-                "GameRendererMixin", "GuiTweaksMixin",
+                "GameRendererMixin", "GuiScaleMixin", "GuiTweaksMixin",
                 "ItemCooldownsAccessor", "ItemEntityRendererMixin", "ItemInHandRendererMixin", "KeyMappingAccessor",
-                "LevelMixin", "LevelRendererMixin", "LightmapMixin", "MouseHandlerMixin",
+                "LevelMixin", "LevelRendererMixin", "LightmapMixin", "MenuBlurMixin", "MotionBlurMixin",
+                "MouseHandlerMixin",
                 "OverlayTextureAccessor", "ParticleEngineMixin", "PlayerTabOverlayMixin", "ScreenEffectRendererMixin",
                 "TntRendererMixin",
                 // M6
                 "ChatComponentMixin", "EntityRendererMixin", "LivingEntityRendererMixin",
-                "PlayerTabOverlayNamesMixin"),
-                MixinConfig.clientMixins());
+                "PlayerTabOverlayNamesMixin"));
+        //? if <26.1 {
+        /*expected.add("GlintMixin"); // 40 on 1.21.11 only: 26.3 draws the glint without a colour
+        *///?}
+        assertEquals(expected, MixinConfig.clientMixins());
         MixinConfig.assertEveryInjectorRequiresOne("io.github.clemensjl.hengst.mod.modern.mixin");
     }
 

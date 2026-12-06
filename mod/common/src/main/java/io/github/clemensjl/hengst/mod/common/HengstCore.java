@@ -37,6 +37,9 @@ import io.github.clemensjl.hengst.mod.common.feature.tweaks.ParticlesTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TimeTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.TntCountdownTweak;
 import io.github.clemensjl.hengst.mod.common.feature.tweaks.WeatherTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.GlintColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.MenuBlurTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak;
 import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
 import io.github.clemensjl.hengst.mod.common.restrict.Lockable;
 import io.github.clemensjl.hengst.mod.common.restrict.OwnServerLocks;
@@ -220,6 +223,9 @@ public final class HengstCore {
     private final WeatherTweak weather;
     private final TntCountdownTweak tntCountdown;
     private final ChunkBordersTweak chunkBorders;
+    private final MotionBlurTweak motionBlur;
+    private final GlintColorTweak glintColor;
+    private final MenuBlurTweak menuBlur;
     // Server locks (spec 9): the shipped list as passed to start, and the player's own switches from settings.json.
     private final RestrictionPolicy listPolicy;
     private final OwnServerLocks ownLocks;
@@ -264,13 +270,16 @@ public final class HengstCore {
         weather = (WeatherTweak) registry.byId("weather");
         tntCountdown = (TntCountdownTweak) registry.byId("tnt_countdown");
         chunkBorders = (ChunkBordersTweak) registry.byId("chunk_borders");
-        chat =(ChatTweak) registry.byId("chat");
+        chat = (ChatTweak) registry.byId("chat");
         autoText = (AutoTextFeature) registry.byId("auto_text");
         nametags = (NametagTweak) registry.byId("nametags");
         nickHider = (NickHiderTweak) registry.byId("nick_hider");
         // The only way out for chat messages; the feature decides what and when (its rules: AutoTextFeature).
         autoText.setOutput(platform::sendChat);
         autoText.setTriggers(AutoGgTriggers.loadShipped(platform::logWarning));
+        motionBlur = (MotionBlurTweak) registry.byId("motion_blur");
+        glintColor = (GlintColorTweak) registry.byId("glint_color");
+        menuBlur = (MenuBlurTweak) registry.byId("menu_blur");
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -1128,6 +1137,21 @@ public final class HengstCore {
         } catch (RuntimeException e) {
             failure(SITE_CHAT, "a chat line", e);
         }
+    }
+
+    /** 28 for the adapters' frame hook: which motion blur level to draw, if any. */
+    public MotionBlurTweak motionBlurTweak() {
+        return motionBlur;
+    }
+
+    /** 40 for the adapters' glint hooks (1.8.9 and 1.21.11). */
+    public GlintColorTweak glintColorTweak() {
+        return glintColor;
+    }
+
+    /** 48 for the adapters' menu blur and GUI scale hooks. */
+    public MenuBlurTweak menuBlurTweak() {
+        return menuBlur;
     }
 
     /**

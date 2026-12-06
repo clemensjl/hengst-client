@@ -474,14 +474,116 @@ class HengstLegacyModTest {
         sink += (int) f;
     }
 
+    // ----- M7: LegacyRender -----
+
+    private static final String[] RENDER = {"motion_blur", "glint_color", "menu_blur"};
+
+    @Test
+    void render_hooks_answer_the_game_unless_their_tweak_runs(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        HengstLegacyMod.ENABLED = true;
+        try {
+            for (HengstCore c : new HengstCore[] {core, null}) {
+                assertEquals(0f, LegacyRender.motionBlend(c));
+                assertEquals(-8372020, LegacyRender.itemGlint(c, -8372020));
+                for (int ch = 0; ch < 3; ch++) assertEquals(1f, LegacyRender.armorGlintFactor(c, ch));
+                assertEquals(0, LegacyRender.menuBlurRadius(c), "1.8.9 has no menu blur of its own");
+                assertEquals(3, LegacyRender.guiScale(c, 3));
+                assertDoesNotThrow(() -> LegacyRender.afterWorld(null, c), "off: the client is not touched");
+                assertDoesNotThrow(() -> LegacyRender.blurBehindScreen(null, c), "off: the client is not touched");
+            }
+            for (String id : RENDER) setEnabled(core, id, true);
+            core.activeProfile().module("motion_blur").setOption("strength", "low");
+            core.activeProfile().module("glint_color").setOption("colour", "red");
+            core.activeProfile().module("menu_blur").setOption("blur", 4);
+            core.activeProfile().module("menu_blur").setOption("gui_scale", "auto");
+            core.applyConfigForTest();
+            HengstLegacyMod.ENABLED = false;
+            assertEquals(0f, LegacyRender.motionBlend(core), "mod off: the game's values");
+            assertEquals(-8372020, LegacyRender.itemGlint(core, -8372020));
+            assertEquals(0, LegacyRender.menuBlurRadius(core));
+            assertEquals(3, LegacyRender.guiScale(core, 3));
+            HengstLegacyMod.ENABLED = true;
+            assertEquals(0.5f, LegacyRender.motionBlend(core), 1e-6f);
+            assertEquals(0xFFE02020, LegacyRender.itemGlint(core, -8372020), "red, the game's alpha");
+            assertEquals(0xE0 / 128f, LegacyRender.armorGlintFactor(core, 0), 1e-6f);
+            assertEquals(0x20 / 64f, LegacyRender.armorGlintFactor(core, 1), 1e-6f);
+            assertEquals(0x20 / 204f, LegacyRender.armorGlintFactor(core, 2), 1e-6f);
+            assertEquals(8f, LegacyRender.menuBlurRadius(core), "twice the blur: the game's blur shader at 20 is 10");
+            assertEquals(0, LegacyRender.guiScale(core, 3), "auto");
+            core.activeProfile().module("menu_blur").setOption("blur", 0);
+            core.applyConfigForTest();
+            assertEquals(0, LegacyRender.menuBlurRadius(core), "0: no blur");
+        } finally {
+            for (String id : RENDER) setEnabled(core, id, false);
+        }
+    }
+
+    @Test
+    void the_gui_scale_change_rebuilds_an_open_screen_once(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        int[] resizes = new int[1];
+        Runnable resize = () -> resizes[0]++;
+        HengstLegacyMod.ENABLED = true;
+        try {
+            LegacyRender.guiScaleTick(core, 2, resize);
+            LegacyRender.guiScaleTick(core, 2, resize);
+            int base = resizes[0];
+            assertTrue(base <= 1, "at most one resize to settle the state left by other tests");
+            setEnabled(core, "menu_blur", true);
+            core.activeProfile().module("menu_blur").setOption("gui_scale", "4");
+            core.applyConfigForTest();
+            LegacyRender.guiScaleTick(core, 2, resize);
+            LegacyRender.guiScaleTick(core, 2, resize);
+            assertEquals(base + 1, resizes[0], "once per change of the mod's value");
+            LegacyRender.guiScaleTick(core, 3, resize);
+            assertEquals(base + 1, resizes[0], "the game's own change: the game rebuilds its screen");
+            setEnabled(core, "menu_blur", false);
+            LegacyRender.guiScaleTick(core, 3, resize);
+            assertEquals(base + 2, resizes[0], "switched off: back to the game's scale");
+        } finally {
+            setEnabled(core, "menu_blur", false);
+        }
+    }
+
+    @Test
+    void render_hooks_allocate_nothing(@TempDir Path dir) {
+        HengstCore core = HengstCore.start(workingPlatform(dir, new UiScreen[1]), TimeSource.SYSTEM);
+        Runnable resize = () -> sink++;
+        HengstLegacyMod.ENABLED = true;
+        try {
+            for (String id : RENDER) setEnabled(core, id, true);
+            for (int i = 0; i < 20_000; i++) renderQueries(core, i, resize);
+            com.sun.management.ThreadMXBean mx =
+                    (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
+            for (int i = 0; i < 20_000; i++) renderQueries(core, i, resize);
+            long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        } finally {
+            for (String id : RENDER) setEnabled(core, id, false);
+        }
+    }
+
+    private static void renderQueries(HengstCore core, int i, Runnable resize) {
+        float f = LegacyRender.motionBlend(core) + LegacyRender.itemGlint(core, -8372020)
+                + LegacyRender.armorGlintFactor(core, i % 3) + LegacyRender.menuBlurRadius(core)
+                + LegacyRender.guiScale(core, i % 5);
+        LegacyRender.guiScaleTick(core, 2, resize);
+        sink += (int) f;
+    }
+
     @Test
     void mixins_declare_require_one() throws Exception {
-        assertEquals(Arrays.asList("AttackMixin", "BlockSwingMixin", "BossBarMixin", "CameraMixin",
+        assertEquals(Arrays.asList("ArmorGlintMixin", "AttackMixin", "BlockSwingMixin", "BossBarMixin", "CameraMixin",
                 "ChunkBordersMixin", "CrosshairMixin",
-                "FireOverlayMixin", "HitboxMixin", "HurtTintMixin", "InGameHudMixin", "ItemEntityRendererMixin",
-                "KeyBindingAccessor", "KeyBindingMixin", "LightmapMixin", "MinecraftClientMixin", "OutlineMixin",
+                "FireOverlayMixin", "GuiScaleMixin", "HitboxMixin", "HurtTintMixin", "InGameHudMixin",
+                "ItemEntityRendererMixin", "ItemGlintMixin",
+                "KeyBindingAccessor", "KeyBindingMixin", "LightmapMixin", "MenuBlurMixin", "MinecraftClientMixin",
+                "MotionBlurMixin", "OutlineMixin",
                 "ParticleManagerMixin", "PlayerListHudMixin", "PumpkinMixin", "ResourceReloadMixin",
-                "ScoreboardMixin", "ScreenMixin", "StatusBarsMixin", "TntRendererMixin", "WorldMixin",
+                "ScoreboardMixin", "ScreenMixin", "ShaderEffectAccessor", "StatusBarsMixin", "TntRendererMixin",
+                "WorldMixin",
                 // M6
                 "ChatHudMixin", "ChatScreenMixin", "ClientPlayNetworkHandlerMixin", "LivingEntityRendererMixin",
                 "PlayerListHudNamesMixin"), MixinConfig.clientMixins());

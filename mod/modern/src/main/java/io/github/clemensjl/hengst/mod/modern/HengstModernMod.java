@@ -115,6 +115,8 @@ public final class HengstModernMod implements ClientModInitializer {
             ModernWorld.register();
             // M6: system lines for AutoGG, the chat search bar (ModernChat); the rest are mixins.
             ModernChat.register();
+            // M7: the GUI scale resize, after the core's tick (ModernRender); the rest are mixins.
+            ModernRender.register();
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
         if (!hooked) {

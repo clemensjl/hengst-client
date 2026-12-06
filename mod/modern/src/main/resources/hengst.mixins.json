@@ -9,6 +9,7 @@
     "DayTimeMixin",
     "EntityHitboxDebugRendererMixin",
     "GameRendererMixin",
+    "GuiScaleMixin",
     "GuiTweaksMixin",
     "ItemCooldownsAccessor",
     "ItemEntityRendererMixin",
@@ -17,6 +18,8 @@
     "LevelMixin",
     "LevelRendererMixin",
     "LightmapMixin",
+    "MenuBlurMixin",
+    "MotionBlurMixin",
     "MouseHandlerMixin",
     "OverlayTextureAccessor",
     "ParticleEngineMixin",
@@ -26,7 +29,7 @@
     "ChatComponentMixin",
     "EntityRendererMixin",
     "LivingEntityRendererMixin",
-    "PlayerTabOverlayNamesMixin"
+    "PlayerTabOverlayNamesMixin"${node_mixins}
   ],
   "injectors": {
     "defaultRequire": 1

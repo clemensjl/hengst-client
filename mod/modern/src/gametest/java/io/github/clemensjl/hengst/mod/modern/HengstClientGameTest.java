@@ -359,6 +359,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         cameraFeatures(ctx, world, core);
         worldFeatures(ctx, world, core);
         ChatGameSteps.run(ctx, world, core); // M6
+        renderFeatures(ctx, world, core);
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
@@ -2752,6 +2753,93 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(ctx.computeOnClient(HengstClientGameTest::chunkBordersOn) == before, "the second press switched back");
         setEnabled(ctx, core, "chunk_borders", false);
         pass("chunk borders: own key on the game's renderer");
+    }
+
+    // ---- M7: render effects (prepared, not yet run in the game) ----
+
+    /**
+     * M7-modern, single player: menu blur and GUI scale replace the game's values while the options keep the player's;
+     * the motion blur chain compiles and runs; on 1.21.11 the glint takes the chosen colour.
+     */
+    private static void renderFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        command(world, "time set noon");
+        command(world, "weather clear");
+        command(world, "kill @e[type=!minecraft:player]");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        ctx.waitTicks(5);
+
+        // 48 menu blur: the game reads the mod's radius, the option keeps the player's.
+        int playerBlur = ctx.computeOnClient(mc -> mc.options.menuBackgroundBlurriness().get());
+        setEnabled(ctx, core, "menu_blur", true);
+        setOption(ctx, core, "menu_blur", "blur", playerBlur == 0 ? 7 : 0);
+        int read = ctx.computeOnClient(mc -> mc.options.getMenuBackgroundBlurriness());
+        check(read == (playerBlur == 0 ? 7 : 0), "the game reads the mod's blur: " + read);
+        check(ctx.computeOnClient(mc -> mc.options.menuBackgroundBlurriness().get()) == playerBlur,
+                "the blur option keeps the player's value");
+
+        // 48 GUI scale: the window's scale follows the mod's value after one tick, and goes back when off.
+        int gameScale = ctx.computeOnClient(mc -> mc.getWindow().getGuiScale());
+        int playerOption = ctx.computeOnClient(mc -> mc.options.guiScale().get());
+        int target = gameScale == 1 ? 2 : 1;
+        setOption(ctx, core, "menu_blur", "gui_scale", Integer.toString(target));
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == target, "GUI scale " + target);
+        check(ctx.computeOnClient(mc -> mc.options.guiScale().get()) == playerOption,
+                "the GUI scale option keeps the player's value");
+        BufferedImage scaled = shot(ctx, "hengst-m7-gui-scale");
+        setEnabled(ctx, core, "menu_blur", false);
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == gameScale, "the game's GUI scale is back");
+        check(ctx.computeOnClient(mc -> mc.options.getMenuBackgroundBlurriness()) == playerBlur, "the game's blur back");
+        check(differingPixels(scaled, shot(ctx, "hengst-m7-gui-scale-off")) > 100, "the HUD changed its size");
+        pass("menu blur and GUI scale: the mod's values while on, the player's options untouched");
+
+        // 28 motion blur: each level's chain compiles; a still scene converges to itself, a turning one smears.
+        for (int level = 0; level < io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak.LEVELS;
+                level++) {
+            net.minecraft.resources.Identifier id = ModernRender.effectId(level);
+            check(ctx.computeOnClient(mc -> mc.getShaderManager().getPostChain(id,
+                    net.minecraft.client.renderer.LevelTargetBundle.MAIN_TARGETS)) != null, id + " compiles");
+        }
+        BufferedImage still = shot(ctx, "hengst-m7-still");
+        setEnabled(ctx, core, "motion_blur", true);
+        setOption(ctx, core, "motion_blur", "strength", "high");
+        ctx.waitTicks(20);
+        //? if >=26.1 {
+        check(ctx.computeOnClient(mc -> mc.gameRenderer.getRequestedPostEffects().contains(ModernRender.effectId(2))),
+                "the effect is requested");
+        //?}
+        int stillDiff = differingPixels(still, shot(ctx, "hengst-m7-still-blur"));
+        check(stillDiff < 2000, "a still scene stays sharp under motion blur: " + stillDiff + " pixels differ");
+        for (int i = 0; i < 6; i++) {
+            float yaw = 15f * (i + 1);
+            ctx.runOnClient(mc -> mc.player.setYRot(yaw));
+            ctx.waitTick();
+        }
+        shot(ctx, "hengst-m7-turning-blur"); // look at it: smeared edges
+        setEnabled(ctx, core, "motion_blur", false);
+        face(ctx, 0f);
+        ctx.waitTicks(5);
+        int afterDiff = differingPixels(still, shot(ctx, "hengst-m7-still-off"));
+        check(afterDiff < 2000, "off: the picture is the game's again: " + afterDiff + " pixels differ");
+        pass("motion blur: chains compile, still scene sharp, switched off cleanly");
+
+        //? if <26.1 {
+        /*// 40 glint colour: a glinting sword in hand looks different in red than in the game's purple.
+        command(world, "item replace entity @p weapon.mainhand with "
+                + "minecraft:diamond_sword[minecraft:enchantment_glint_override=true]");
+        ctx.waitTicks(5);
+        BufferedImage purple = shot(ctx, "hengst-m7-glint-game");
+        setEnabled(ctx, core, "glint_color", true);
+        setOption(ctx, core, "glint_color", "colour", "red");
+        ctx.waitTicks(5);
+        BufferedImage red = shot(ctx, "hengst-m7-glint-red");
+        check(differingPixels(purple, red) > 30, "the glint changed its colour");
+        setEnabled(ctx, core, "glint_color", false);
+        command(world, "item replace entity @p weapon.mainhand with minecraft:air");
+        pass("glint colour: red instead of purple (look at the screenshots)");
+        *///?}
     }
 
     /** The overworld's time of day on the server, 0 to 23999. */

@@ -79,6 +79,8 @@ public final class HengstLegacyMod implements ClientModInitializer {
             LegacyCamera.register();
             // M5: the chunk border key, after the core's tick (LegacyWorld); the rest are mixins.
             LegacyWorld.register();
+            // M7: the GUI scale rebuild of an open screen, after the core's tick (LegacyRender); the rest are mixins.
+            LegacyRender.register();
             // Legacy Fabric API injects this at the HEAD of MinecraftClient.stop(), which run() calls on the client
             // thread when the game loop ends (window closed, quit button), before Display.destroy and System.exit.
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstLegacyMod::onStopping);
