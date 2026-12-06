@@ -137,6 +137,59 @@ final class LegacyChatGameSteps {
         check(!onClient(() -> LegacyChat.onHasLabel(MinecraftClient.getInstance().player)),
                 "no own nametag in first person");
         pass("35 own nametag (screenshot in the manual block)");
+        nickHiderCost(core);
+    }
+
+    /**
+     * Cost of 47 in the two places that run once per frame for the own entry: the tab list name (while the list is
+     * open; the game's getPlayerName with the mixin) and the nametag text (while the own nametag is drawn; the game's
+     * text as the label call builds it, then what the mixin does). 2000 calls after 2000 warm-up calls, nick hider on
+     * and off; the difference per call is what the feature adds per frame. Reported only.
+     */
+    private static void nickHiderCost(final HengstCore core) throws Exception {
+        String report = onClient(() -> {
+            final MinecraftClient mc = MinecraftClient.getInstance();
+            final PlayerListEntry entry = mc.getNetworkHandler().getPlayerListEntry(mc.player.getUuid());
+            StringBuilder out = new StringBuilder();
+            for (final boolean on : new boolean[] {true, false}) {
+                core.activeProfile().module("nick_hider").setEnabled(on);
+                core.applyConfigForTest();
+                long[] t = perCall(() -> mc.inGameHud.getPlayerListWidget().getPlayerName(entry));
+                long[] n = perCall(() -> {
+                    String shown = mc.player.getName().asFormattedString();
+                    return HengstLegacyMod.ENABLED && FeatureState.on(47) ? LegacyChat.onLabel(mc.player, shown)
+                            : shown;
+                });
+                out.append(on ? "nick on" : "nick off").append(": tab ").append(t[0]).append(" B/call ")
+                        .append(t[1]).append(" ns/call, nametag ").append(n[0]).append(" B/call ").append(n[1])
+                        .append(" ns/call; ");
+            }
+            core.activeProfile().module("nick_hider").setEnabled(true);
+            core.applyConfigForTest();
+            return out.toString();
+        });
+        LOGGER.info("[hengst-gametest] COST nick hider per frame (one call each per frame): {}", report);
+        pass("47 cost measured (reported, not judged)");
+    }
+
+    private static Object costSink;
+
+    /** Bytes and nanoseconds per call over 2000 calls after 2000 warm-up calls, on the calling thread. */
+    private static long[] perCall(Callable<Object> call) throws Exception {
+        com.sun.management.ThreadMXBean mx =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long id = Thread.currentThread().getId();
+        for (int i = 0; i < 2000; i++) {
+            costSink = call.call();
+        }
+        long b0 = mx.getThreadAllocatedBytes(id);
+        long t0 = System.nanoTime();
+        for (int i = 0; i < 2000; i++) {
+            costSink = call.call();
+        }
+        long t1 = System.nanoTime();
+        long b1 = mx.getThreadAllocatedBytes(id);
+        return new long[] {(b1 - b0) / 2000, (t1 - t0) / 2000};
     }
 
     private static void sender() throws Exception {
