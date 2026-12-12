@@ -123,6 +123,11 @@ impl SkinFile {
             height,
         })
     }
+
+    /// The checked bytes, as they would be uploaded (the app's preview shows exactly these).
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 /// Skin and cape ids: letters, digits and hyphens, 1 to 64 characters.

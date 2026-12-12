@@ -118,6 +118,11 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::servers::server_favorite_add,
             crate::commands::servers::server_favorite_remove,
             crate::commands::servers::play_join,
+            crate::commands::skins::skins_profile,
+            crate::commands::skins::skin_upload,
+            crate::commands::skins::skin_reset,
+            crate::commands::skins::cape_show,
+            crate::commands::skins::cape_hide,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -740,6 +745,65 @@ fn server_commands_take_only_listed_addresses_and_only_the_main_window_may_call_
         "server_favorite_add",
         "server_favorite_remove",
         "play_join",
+    ] {
+        let err = call(&app, "other", cmd).unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
+    }
+}
+
+/// The skin commands take an account id from the list and a preview id, never a path or a
+/// token; only the main window may call them. `skin_choose` (generic over the runtime, as
+/// `pack_choose`) is granted to the main window by `main.json` like the others.
+#[test]
+fn skin_commands_take_only_ids_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    for (cmd, body, code) in [
+        (
+            "skins_profile",
+            serde_json::json!({ "accountId": "offline-dev" }),
+            "skinsNeedMicrosoft",
+        ),
+        (
+            "skins_profile",
+            serde_json::json!({ "accountId": "C:\\Users\\x\\accounts.json" }),
+            "accountNotFound",
+        ),
+        (
+            "skin_upload",
+            serde_json::json!({ "accountId": "0123456789abcdef0123456789abcdef", "previewId": "C:\\x.png", "variant": "slim" }),
+            "invalidInput",
+        ),
+        (
+            "skin_reset",
+            serde_json::json!({ "accountId": "0123456789abcdef0123456789abcdef" }),
+            "accountNotFound",
+        ),
+        (
+            "cape_show",
+            serde_json::json!({ "accountId": "offline-dev", "capeId": "x" }),
+            "skinsNeedMicrosoft",
+        ),
+        (
+            "cape_hide",
+            serde_json::json!({ "accountId": "offline-dev" }),
+            "skinsNeedMicrosoft",
+        ),
+    ] {
+        let err = call_with(&app, "main", cmd, InvokeBody::Json(body)).unwrap_err();
+        assert_eq!(err["code"], code, "{cmd}: {err}");
+    }
+    let main = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/capabilities/main.json"
+    ))
+    .unwrap();
+    assert!(main.contains("\"allow-skin-choose\""));
+    for cmd in [
+        "skins_profile",
+        "skin_upload",
+        "skin_reset",
+        "cape_show",
+        "cape_hide",
     ] {
         let err = call(&app, "other", cmd).unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");

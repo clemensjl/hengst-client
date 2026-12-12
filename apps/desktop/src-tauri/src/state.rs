@@ -45,6 +45,9 @@ pub struct AppState {
     pub imports: Arc<crate::commands::import::ImportStore>,
     /// The ping rounds of the server lists and their app-wide limit (`commands/servers.rs`).
     pub pings: Arc<crate::commands::servers::PingService>,
+    /// Skins and capes: the profile service, the texture host, the picked skin files and their
+    /// file dialog (`commands/skins.rs`). Tests and the `e2e` build point it at mocks.
+    pub skins: Arc<crate::commands::skins::SkinService>,
     /// The instance the app is preparing or running. A game of an earlier session of the app is not
     /// in here; its run lock (`hengst_core::runlock`) covers it in `play` and `instance_delete`. A
     /// game the CLI started is invisible to the app and not covered. Only `game` changes it, together with its state; a start sets it
@@ -137,6 +140,7 @@ impl AppState {
             import_dialog: JavaDialog::default(),
             imports: Arc::default(),
             pings: Arc::default(),
+            skins: Arc::default(),
             active_instance,
             trasher: Arc::new(crate::recycle::move_to_recycle_bin),
             java_dialog: JavaDialog::default(),

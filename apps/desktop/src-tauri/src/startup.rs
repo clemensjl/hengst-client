@@ -575,6 +575,11 @@ pub fn run() {
             hengst_core::content::curseforge::curseforge_key(),
         ));
         state.companion = e2e_companion(&paths, &base);
+        // Skins: the kit's profile service and a texture path under the mock.
+        state.skins = std::sync::Arc::new(crate::commands::skins::SkinService::new(
+            hengst_testkit::auth_endpoints(&base).minecraft,
+            format!("{base}/textures/"),
+        ));
     }
     let theme = state.settings.get().theme;
     let mut context = tauri::generate_context!();

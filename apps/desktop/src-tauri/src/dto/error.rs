@@ -160,6 +160,13 @@ pub enum ErrorCode {
     ServerAnswerInvalid,
     /// Joining a server at start does not work for game version `params.game`.
     JoinUnsupported,
+    /// The skin file was refused (not a PNG, not 64 x 64 or 64 x 32 pixels, larger than 24 KiB,
+    /// an unknown cape). The core's English reason is in the detail only.
+    SkinInvalid,
+    /// Skins and capes need a Microsoft account.
+    SkinsNeedMicrosoft,
+    /// The skin service asks to wait before the next change.
+    SkinsRateLimited,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

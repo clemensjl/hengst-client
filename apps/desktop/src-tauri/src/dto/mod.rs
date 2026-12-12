@@ -16,6 +16,7 @@ pub mod play;
 pub mod profiles;
 pub mod servers;
 pub mod settings;
+pub mod skins;
 pub mod versions;
 
 use ts_rs::{Config, ExportError, TS};
@@ -142,4 +143,10 @@ pub const ALL_TYPES: &[Export] = &[
     servers::ServerDto::export_all,
     servers::ServerStatusDto::export_all,
     servers::PingEvent::export_all,
+    skins::SkinVariantDto::export_all,
+    skins::SkinDto::export_all,
+    skins::CapeDto::export_all,
+    skins::SkinProfileDto::export_all,
+    skins::SkinPickDto::export_all,
+    skins::SkinChoice::export_all,
 ];

@@ -92,6 +92,9 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   serverTimeout: keys("serverTimeout"),
   serverAnswerInvalid: keys("serverAnswerInvalid"),
   joinUnsupported: keys("joinUnsupported"),
+  skinInvalid: keys("skinInvalid"),
+  skinsNeedMicrosoft: keys("skinsNeedMicrosoft"),
+  skinsRateLimited: keys("skinsRateLimited"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];

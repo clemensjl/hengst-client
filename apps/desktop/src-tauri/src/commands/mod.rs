@@ -14,4 +14,5 @@ pub mod play;
 pub mod profiles;
 pub mod servers;
 pub mod settings;
+pub mod skins;
 pub mod versions;

@@ -33,6 +33,9 @@ tauri-build = { version = "=2.7.6", features = [] }
 getrandom.workspace = true
 hengst-core = { path = "../../../crates/hengst-core" }
 hengst-testkit = { path = "../../../crates/hengst-testkit", optional = true }
+# The skin and cape textures (`commands/skins.rs`): a client of its own without redirects and
+# without a token. Already in the tree through the core.
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # The hash of a picked `.mrpack`, checked again before the import.

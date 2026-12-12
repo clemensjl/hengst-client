@@ -55,6 +55,9 @@ import type { RestoredDto } from "./bindings/RestoredDto";
 import type { ServerDto } from "./bindings/ServerDto";
 import type { SettingsDto } from "./bindings/SettingsDto";
 import type { SettingsPatch } from "./bindings/SettingsPatch";
+import type { SkinChoice } from "./bindings/SkinChoice";
+import type { SkinProfileDto } from "./bindings/SkinProfileDto";
+import type { SkinVariantDto } from "./bindings/SkinVariantDto";
 import type { StopResult } from "./bindings/StopResult";
 import type { UrlTarget } from "./bindings/UrlTarget";
 import type { VersionFilter } from "./bindings/VersionFilter";
@@ -503,4 +506,28 @@ export const api = {
     channel.onmessage = onEvent;
     return guard(invoke<number>("play_join", { instanceId, address, channel }));
   },
+  /**
+   * The skin and capes of a Microsoft account (`accountId` from `accountsList`), with checked
+   * textures as `data:` URLs. Not checked against the real service yet.
+   */
+  skinsProfile: (accountId: string): Promise<SkinProfileDto> =>
+    guard(invoke<SkinProfileDto>("skins_profile", { accountId })),
+  /** "Choose skin file": the native dialog in Rust, then the core's check; never a path. */
+  skinChoose: (): Promise<SkinChoice> => guard(invoke<SkinChoice>("skin_choose")),
+  /** Uploads the picked file of `previewId` with the arm model `variant`. */
+  skinUpload: (
+    accountId: string,
+    previewId: string,
+    variant: SkinVariantDto,
+  ): Promise<SkinProfileDto> =>
+    guard(invoke<SkinProfileDto>("skin_upload", { accountId, previewId, variant })),
+  /** Back to the game's default skin. */
+  skinReset: (accountId: string): Promise<SkinProfileDto> =>
+    guard(invoke<SkinProfileDto>("skin_reset", { accountId })),
+  /** Shows the cape `capeId` from the profile's list. */
+  capeShow: (accountId: string, capeId: string): Promise<SkinProfileDto> =>
+    guard(invoke<SkinProfileDto>("cape_show", { accountId, capeId })),
+  /** Shows no cape. */
+  capeHide: (accountId: string): Promise<SkinProfileDto> =>
+    guard(invoke<SkinProfileDto>("cape_hide", { accountId })),
 };

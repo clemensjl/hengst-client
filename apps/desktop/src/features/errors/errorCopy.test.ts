@@ -172,6 +172,9 @@ const ALL_CODES = [
   "serverTimeout",
   "serverAnswerInvalid",
   "joinUnsupported",
+  "skinInvalid",
+  "skinsNeedMicrosoft",
+  "skinsRateLimited",
 ];
 
 describe("wire codes and copy groups", () => {
@@ -491,6 +494,17 @@ describe("outcomes that do not claim that nothing was deleted", () => {
     expect(describeError(join, en).title).toContain("b1.7.3");
     expect(describeError(join, de).title).toContain("b1.7.3");
     expect(describeError(join, en).body).toContain("1.0");
+  });
+
+  it("a refused skin file names the rules a skin file follows, the reason stays in the detail", () => {
+    const skin = dto("skinInvalid");
+    for (const t of [en, de]) {
+      const { body } = describeError(skin, t);
+      expect(body).toContain("PNG");
+      expect(body).toContain("64\u{d7}64");
+      expect(body).toContain("64\u{d7}32");
+      expect(body).toContain("24 KB");
+    }
   });
 
   it("missing space names both amounts in the number format of the language", () => {

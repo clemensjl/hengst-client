@@ -77,7 +77,13 @@ macro_rules! with_commands {
             servers::servers_ping_cancel,
             servers::server_favorite_add,
             servers::server_favorite_remove,
-            servers::play_join
+            servers::play_join,
+            skins::skins_profile,
+            skins::skin_choose,
+            skins::skin_upload,
+            skins::skin_reset,
+            skins::cape_show,
+            skins::cape_hide
         )
     };
 }

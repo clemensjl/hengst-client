@@ -311,6 +311,134 @@ async fn run_mock_play_with_token() -> Vec<String> {
     seen
 }
 
+/// The skin commands for an account whose token is `FAKE`, against a mocked profile service and
+/// texture host on 127.0.0.1 (the profile echoes the token in fields the app does not read, the
+/// refusals carry it in their bodies): every answer and error as serialized for the web view.
+async fn run_mock_skins_with_token() -> Vec<String> {
+    use hengst_desktop_lib::commands::skins::{self, SkinService};
+    use hengst_desktop_lib::dto::skins::{SkinChoice, SkinVariantDto};
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let server = MockServer::builder().start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().join("home"));
+    std::fs::create_dir_all(paths.root()).unwrap();
+    let secrets = Arc::new(MemorySecretStore::default());
+    let id = "0123456789abcdef0123456789abcdef";
+    AccountStore::new(paths.accounts_file(), SharedStore(secrets.clone()))
+        .save_session(&LoginSession {
+            profile: Profile {
+                id: id.into(),
+                name: "Mira_K".into(),
+            },
+            xuid: "2535".into(),
+            minecraft_token: Secret::new(FAKE),
+            minecraft_expires_at: u64::MAX,
+            refresh_token: Secret::new(format!("{FAKE}-refresh")),
+        })
+        .unwrap();
+    let accounts = Accounts::new(
+        &paths,
+        Box::new(SharedStore(secrets)),
+        None,
+        Arc::new(|_| Err(())),
+    );
+    let mut state = AppState::with_accounts(paths.clone(), Endpoints::default(), accounts);
+    state.skins = Arc::new(SkinService::new(
+        format!("{}/api", server.uri()),
+        format!("{}/textures/", server.uri()),
+    ));
+    let png = |w: u32, h: u32| {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        out.extend(13u32.to_be_bytes());
+        out.extend(b"IHDR");
+        out.extend(w.to_be_bytes());
+        out.extend(h.to_be_bytes());
+        out.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        out
+    };
+    let profile = serde_json::json!({
+        "id": id, "name": "Mira_K", "token": FAKE,
+        "skins": [{"id": "6a6e65e5-76dd-4c3c-a625-162924514568", "state": "ACTIVE",
+                   "url": "https://textures.minecraft.net/texture/skin1", "variant": "SLIM",
+                   "textureKey": FAKE}],
+        "capes": [{"id": "1981aad3-73b9-4b46-9ae8-7e1d8cbcc9f8", "state": "ACTIVE",
+                   "url": "https://textures.minecraft.net/texture/cape1", "alias": "Mira_K cape"}]
+    });
+    let bearer = format!("Bearer {FAKE}");
+    for (verb, route) in [
+        ("GET", ""),
+        ("POST", "/skins"),
+        ("DELETE", "/skins/active"),
+        ("PUT", "/capes/active"),
+        ("DELETE", "/capes/active"),
+    ] {
+        Mock::given(method(verb))
+            .and(path(format!("/api/minecraft/profile{route}")))
+            .and(header("Authorization", bearer.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(profile.clone()))
+            .mount(&server)
+            .await;
+    }
+    for (name, w, h) in [("skin1", 64, 64), ("cape1", 64, 32)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/textures/texture/{name}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(png(w, h)))
+            .mount(&server)
+            .await;
+    }
+    let mut seen = Vec::new();
+    let mut push = |s: String| seen.push(s);
+    let shown = skins::profile(&state, id.into()).await.unwrap();
+    assert!(
+        shown.skin.as_ref().is_some_and(|s| s.texture.is_some()),
+        "the texture is covered: {shown:?}"
+    );
+    push(serde_json::to_string(&shown).unwrap());
+    let file = dir.path().join("skin.png");
+    std::fs::write(&file, png(64, 32)).unwrap();
+    let choice = skins::pick_from(&state, Some(file)).unwrap();
+    push(serde_json::to_string(&choice).unwrap());
+    let SkinChoice::Picked { pick } = choice else {
+        panic!("not picked");
+    };
+    let uploaded = skins::upload(&state, id.into(), pick.preview_id, SkinVariantDto::Slim)
+        .await
+        .unwrap();
+    push(serde_json::to_string(&uploaded).unwrap());
+    push(serde_json::to_string(&skins::reset(&state, id.into()).await.unwrap()).unwrap());
+    push(
+        serde_json::to_string(
+            &skins::show_cape(
+                &state,
+                id.into(),
+                "1981aad3-73b9-4b46-9ae8-7e1d8cbcc9f8".into(),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    push(serde_json::to_string(&skins::hide_cape(&state, id.into()).await.unwrap()).unwrap());
+    // The checks are only meaningful if the token really travelled.
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().any(|r| r
+        .headers
+        .get("authorization")
+        .is_some_and(|v| v.to_str().unwrap_or("").contains(FAKE))));
+    // Refusals whose bodies quote the token.
+    for status in [401, 429, 500] {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(format!("bad {bearer}")))
+            .mount(&server)
+            .await;
+        let err = skins::profile(&state, id.into()).await.unwrap_err();
+        push(serde_json::to_string(&err).unwrap());
+    }
+    seen
+}
+
 /// Errors whose message can carry a token in a form a log or an HTTP library produces: a URL with
 /// the token in its query, an `Authorization` header or a bearer token in the text, a JSON error
 /// that quotes the offending value. (A token pasted into a free-text field with no such marker,
@@ -793,6 +921,12 @@ async fn no_dto_or_event_contains_a_token() {
             seen.push(serde_json::to_string(e).unwrap());
         }
     }
+    let shown = run_mock_skins_with_token().await;
+    assert!(
+        shown.iter().any(|s| s.contains("Mira_K cape")),
+        "the skins are covered"
+    );
+    seen.extend(shown);
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

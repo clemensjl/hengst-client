@@ -202,11 +202,10 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             put("game", game.clone());
             (ErrorCode::JoinUnsupported, None)
         }
-        // Phase 8: the app has no view for these yet (the CLI has); codes of their own come with
-        // the views.
-        Error::SkinInvalid(_) | Error::SkinsNeedMicrosoft | Error::SkinsRateLimited => {
-            (ErrorCode::Internal, None)
-        }
+        // The reason of a refused skin is the core's fixed English text: in the detail only.
+        Error::SkinInvalid(_) => (ErrorCode::SkinInvalid, None),
+        Error::SkinsNeedMicrosoft => (ErrorCode::SkinsNeedMicrosoft, None),
+        Error::SkinsRateLimited => (ErrorCode::SkinsRateLimited, Some(Retry)),
         Error::CompanionUnsupported { game, loader } => {
             loader_params(&mut put, loader, game);
             (ErrorCode::CompanionUnsupported, None)
@@ -525,8 +524,7 @@ mod mapping_tests {
     use hengst_core::loaders::LoaderHint;
     use std::path::PathBuf;
 
-    // The desktop crate does not depend on reqwest: the transport error is built by the core's
-    // client and its type is only ever inferred.
+    // The transport error is built by the core's client and its type is only ever inferred.
     fn http(url: &str) -> Error {
         let source = hengst_core::download::http_client()
             .get("not a url")
@@ -1306,14 +1304,25 @@ mod mapping_tests {
                 None,
                 &[("game", "b1.7.3")],
             ),
+            // The reason stays in the detail.
             row(
                 Error::SkinInvalid("not a PNG image".into()),
-                ErrorCode::Internal,
+                ErrorCode::SkinInvalid,
                 None,
                 &[],
             ),
-            row(Error::SkinsNeedMicrosoft, ErrorCode::Internal, None, &[]),
-            row(Error::SkinsRateLimited, ErrorCode::Internal, None, &[]),
+            row(
+                Error::SkinsNeedMicrosoft,
+                ErrorCode::SkinsNeedMicrosoft,
+                None,
+                &[],
+            ),
+            row(
+                Error::SkinsRateLimited,
+                ErrorCode::SkinsRateLimited,
+                Some(Retry),
+                &[],
+            ),
             row(
                 Error::CompanionUnsupported {
                     game: "1.12.2".into(),
@@ -1702,10 +1711,13 @@ mod mapping_tests {
             ErrorCode::ServerTimeout => "serverTimeout",
             ErrorCode::ServerAnswerInvalid => "serverAnswerInvalid",
             ErrorCode::JoinUnsupported => "joinUnsupported",
+            ErrorCode::SkinInvalid => "skinInvalid",
+            ErrorCode::SkinsNeedMicrosoft => "skinsNeedMicrosoft",
+            ErrorCode::SkinsRateLimited => "skinsRateLimited",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 86] = [
+    const ALL_CODES: [ErrorCode; 89] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1792,6 +1804,9 @@ mod mapping_tests {
         ErrorCode::ServerTimeout,
         ErrorCode::ServerAnswerInvalid,
         ErrorCode::JoinUnsupported,
+        ErrorCode::SkinInvalid,
+        ErrorCode::SkinsNeedMicrosoft,
+        ErrorCode::SkinsRateLimited,
     ];
 
     #[test]

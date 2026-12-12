@@ -585,6 +585,29 @@ impl Accounts {
             Ok(stored) => stored,
             Err(e) => return (Err(e), false),
         };
+        self.renewed(stored).await
+    }
+
+    /// The Microsoft account with exactly this UUID for the skin commands, renewed and marked
+    /// like the account of a start (`play_account`); the flag says it was marked "sign in again".
+    /// The development account is `SkinsNeedMicrosoft`.
+    pub async fn skins_account(&self, id: &str) -> (Result<Account>, bool) {
+        if id == DEV_ACCOUNT_ID {
+            return (Err(Error::SkinsNeedMicrosoft), false);
+        }
+        let stored = match self.exact(id) {
+            Ok(stored) => stored,
+            Err(e) => return (Err(e), false),
+        };
+        let (result, marked) = self.renewed(stored).await;
+        (result.map(|(account, _)| account), marked)
+    }
+
+    /// The account step of `play_account` and `skins_account` for the stored entry `stored`.
+    async fn renewed(
+        &self,
+        stored: StoredAccount,
+    ) -> (Result<(Account, Option<StoredAccount>)>, bool) {
         // Already flagged (also by a sign-out that failed halfway, which can leave the Minecraft
         // token stored): refused before any token is read or renewed; nothing new to mark.
         if stored.sign_in_required {
