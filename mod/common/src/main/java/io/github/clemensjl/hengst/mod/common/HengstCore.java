@@ -16,11 +16,55 @@ import io.github.clemensjl.hengst.mod.common.feature.FeatureRegistry;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.feature.RestrictionPolicy;
+import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.BossBarTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.FreelookTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.HitboxTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.OldAnimationsTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.OverlaysTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.SaturationTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.StaticFovTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TabPingTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ZoomTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.BlockOutlineTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ChunkBordersTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.FullbrightTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ItemPhysicsTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.ParticlesTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TimeTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.TntCountdownTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.WeatherTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.GlintColorTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.MenuBlurTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ReachModule;
+import io.github.clemensjl.hengst.mod.common.restrict.Lockable;
+import io.github.clemensjl.hengst.mod.common.restrict.OwnServerLocks;
+import io.github.clemensjl.hengst.mod.common.restrict.ServerRestrictions;
+import io.github.clemensjl.hengst.mod.common.ui.LockView;
 import io.github.clemensjl.hengst.mod.common.hud.CpsCounter;
 import io.github.clemensjl.hengst.mod.common.hud.FrameCounter;
 import io.github.clemensjl.hengst.mod.common.hud.HudContext;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
 import io.github.clemensjl.hengst.mod.common.hud.HudRenderer;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ComboModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ToggleSprintModule;
+import io.github.clemensjl.hengst.mod.common.chat.AutoGgTriggers;
+import io.github.clemensjl.hengst.mod.common.chat.AutoTextFeature;
+import io.github.clemensjl.hengst.mod.common.chat.ChatTweak;
+import io.github.clemensjl.hengst.mod.common.chat.NametagTweak;
+import io.github.clemensjl.hengst.mod.common.chat.NickHiderTweak;
+import io.github.clemensjl.hengst.mod.common.files.IoWorker;
+import io.github.clemensjl.hengst.mod.common.map.MinimapModule;
+import io.github.clemensjl.hengst.mod.common.map.WaypointListScreen;
+import io.github.clemensjl.hengst.mod.common.map.WaypointStore;
+import io.github.clemensjl.hengst.mod.common.map.WaypointsFeature;
+import io.github.clemensjl.hengst.mod.common.shots.GalleryScreen;
+import io.github.clemensjl.hengst.mod.common.shots.ScreenshotsFeature;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
@@ -91,11 +135,16 @@ public final class HengstCore {
     private static final int SITE_HUD_TICK = 10;
     private static final int SITE_KEY = 11;
     private static final int SITE_BENCH = 12;
-    private static final int SITES = 13;
+    private static final int SITE_TWEAK_TICK = 13;
+    private static final int SITE_TWEAK_RENDER = 14;
+    private static final int SITE_CHAT = 15;
+    private static final int SITES = 16;
     private static final int MAX_CONFIG_KINDS = 32;
     private static final int MAX_KINDS = 4;
     // Key handler failures remembered at once (feature and exception class); further ones stay silent until a success.
     private static final int MAX_KEY_FAILURES = 8;
+    // The largest reach (blocks) the display takes; vanilla attacks reach about 3 to 6.
+    private static final double MAX_REACH = 64.0;
 
     private final Platform platform;
     private final TimeSource time;
@@ -140,6 +189,8 @@ public final class HengstCore {
     private String loadedLanguage;
     private long lastLanguageCheckNanos;
     private String lastServer;
+    // The host actually connected to (a server transfer keeps the typed address), null when unknown or no server.
+    private String lastTarget;
     // A language code whose load failed, and how often it was tried; given up after MAX_LANGUAGE_ATTEMPTS.
     private String failedLanguage;
     private int languageAttempts;
@@ -147,19 +198,115 @@ public final class HengstCore {
     private Function<String, I18n> languageLoader;
     // The measuring run; null unless -Dhengst.bench is set and its config was valid (or a test attached one).
     private BenchRun bench;
+    // The HUD of the measured case, built from a profile that exists only in memory; null while no run is attached
+    // and for the case "off". While a run is attached it replaces the player's HUD in tick and render.
+    private HudRenderer benchHud;
+    // The tweaks of game elements (M2), from the registry; the adapters' hooks ask them.
+    private final ScoreboardTweak scoreboard;
+    private final BossBarTweak bossBar;
+    private final TabPingTweak tabPing;
+    private final SaturationTweak saturation;
+    private final CrosshairTweak crosshair;
+    private final OverlaysTweak overlays;
+    // M3: the render tweaks the adapters ask, and the two modules the core feeds directly.
+    private final HitColorTweak hitColor;
+    private final OldAnimationsTweak oldAnimations;
+    private final ComboModule combo;
+    private final ToggleSprintModule toggleSprint;
+    // The tweaks that run now, rebuilt with every configuration pass; ticked by onClientTick.
+    private VanillaTweak[] activeTweaks = new VanillaTweak[0];
+    // M4: the reach display and the camera tweaks the adapters ask.
+    private final ReachModule reach;
+    private final ZoomTweak zoom;
+    private final FreelookTweak freelook;
+    private final HitboxTweak hitboxes;
+    private final StaticFovTweak staticFov;
+    // M5: the world tweaks the adapters ask.
+    private final FullbrightTweak fullbright;
+    private final BlockOutlineTweak blockOutline;
+    private final ItemPhysicsTweak itemPhysics;
+    private final ParticlesTweak particles;
+    private final TimeTweak timeTweak;
+    private final WeatherTweak weather;
+    private final TntCountdownTweak tntCountdown;
+    private final ChunkBordersTweak chunkBorders;
+    private final MotionBlurTweak motionBlur;
+    private final GlintColorTweak glintColor;
+    private final MenuBlurTweak menuBlur;
+    // Server locks (spec 9): the shipped list as passed to start, and the player's own switches from settings.json.
+    private final RestrictionPolicy listPolicy;
+    private final OwnServerLocks ownLocks;
+    // Which features ran after the last configuration pass, for Feature.onGateChanged.
+    private boolean[] lastOn = new boolean[0];
+    // M6: chat, auto text, nametags and the nick hider, for the adapters' chat and name hooks.
+    private final ChatTweak chat;
+    private final AutoTextFeature autoText;
+    private final NametagTweak nametags;
+    private final NickHiderTweak nickHider;
+    // M8: screenshots, waypoints, minimap, and the one file thread they read and write on.
+    private final ScreenshotsFeature screenshots;
+    private final WaypointsFeature waypoints;
+    private final MinimapModule minimap;
+    private final Clock clock;
+    private IoWorker io = new IoWorker();
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
         this.platform = platform;
         this.time = time;
-        gate = new FeatureGate(platform.version(), policy);
+        this.listPolicy = policy;
+        // The shipped list (binding) or the player's own switch for this server; both can only switch features off.
+        gate = new FeatureGate(platform.version(), (f, server) -> policy.restricted(f, server) || ownLocked(f, server));
         for (Feature f : FeatureCatalog.create()) {
             registry.register(f);
         }
+        scoreboard = (ScoreboardTweak) registry.byId("scoreboard");
+        bossBar = (BossBarTweak) registry.byId("boss_bar");
+        tabPing = (TabPingTweak) registry.byId("tab_ping");
+        saturation = (SaturationTweak) registry.byId("saturation");
+        crosshair = (CrosshairTweak) registry.byId("crosshair");
+        overlays = (OverlaysTweak) registry.byId("overlays");
+        hitColor = (HitColorTweak) registry.byId("hit_color");
+        oldAnimations = (OldAnimationsTweak) registry.byId("old_animations");
+        combo = (ComboModule) registry.byId("combo");
+        toggleSprint = (ToggleSprintModule) registry.byId("toggle_sprint");
+        reach = (ReachModule) registry.byId("reach");
+        zoom = (ZoomTweak) registry.byId("zoom");
+        freelook = (FreelookTweak) registry.byId("freelook");
+        hitboxes = (HitboxTweak) registry.byId("hitboxes");
+        staticFov = (StaticFovTweak) registry.byId("static_fov");
+        fullbright = (FullbrightTweak) registry.byId("fullbright");
+        blockOutline = (BlockOutlineTweak) registry.byId("block_outline");
+        itemPhysics = (ItemPhysicsTweak) registry.byId("item_physics");
+        particles = (ParticlesTweak) registry.byId("particles");
+        timeTweak = (TimeTweak) registry.byId("time");
+        weather = (WeatherTweak) registry.byId("weather");
+        tntCountdown = (TntCountdownTweak) registry.byId("tnt_countdown");
+        chunkBorders = (ChunkBordersTweak) registry.byId("chunk_borders");
+        chat = (ChatTweak) registry.byId("chat");
+        autoText = (AutoTextFeature) registry.byId("auto_text");
+        nametags = (NametagTweak) registry.byId("nametags");
+        nickHider = (NickHiderTweak) registry.byId("nick_hider");
+        // The only way out for chat messages; the feature decides what and when (its rules: AutoTextFeature).
+        autoText.setOutput(platform::sendChat);
+        autoText.setTriggers(AutoGgTriggers.loadShipped(platform::logWarning));
+        motionBlur = (MotionBlurTweak) registry.byId("motion_blur");
+        glintColor = (GlintColorTweak) registry.byId("glint_color");
+        menuBlur = (MenuBlurTweak) registry.byId("menu_blur");
+        this.clock = clock;
+        screenshots = (ScreenshotsFeature) registry.byId("screenshots");
+        waypoints = (WaypointsFeature) registry.byId("waypoints");
+        minimap = (MinimapModule) registry.byId("minimap");
+        screenshots.setOpener(this::openGallery);
+        waypoints.setStore(new WaypointStore(platform.configDir(), io, clock));
+        waypoints.setWarnings(platform::logWarning);
+        waypoints.setListOpener(this::openWaypointList);
+        minimap.setWaypoints(waypoints);
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
         settings = settingsStore.load();
+        ownLocks = OwnServerLocks.fromJson(settings.extra(OwnServerLocks.KEY), platform::logWarning);
         profileName = settings.activeProfile();
         profile = profileStore.load(profileName);
         boolean firstStart = ProfileStore.sameName(profileName, ProfileStore.DEFAULT)
@@ -218,7 +365,8 @@ public final class HengstCore {
 
     /** See the class comment for when to call it. Throws only if the platform itself fails. */
     public static HengstCore start(Platform platform, TimeSource time) {
-        return start(platform, time, Clock.systemDefaultZone());
+        return start(platform, time, Clock.systemDefaultZone(), WallClock.SYSTEM,
+                ServerRestrictions.loadShipped(platform::logWarning));
     }
 
     static HengstCore start(Platform platform, TimeSource time, Clock clock) {
@@ -256,6 +404,28 @@ public final class HengstCore {
         p.module("cps").setEnabled(true);
         p.module("coordinates").setEnabled(true);
         p.module("keystrokes").setEnabled(true);
+    }
+
+    /**
+     * The profile of a measured HUD case, in memory only: every HUD module of this version at its default place, all
+     * on for {@code ALL}, the first-start selection for {@code DEFAULT}. The player's profile is not consulted.
+     */
+    private Profile benchProfile(BenchConfig.Hud hud) {
+        Profile p = new Profile();
+        for (Feature f : registry.supportedOn(platform.version())) {
+            if (f instanceof HudModule) {
+                HudModule m = (HudModule) f;
+                ModuleConfig c = p.module(m.id());
+                c.setEnabled(hud == BenchConfig.Hud.ALL);
+                c.setAnchor(m.defaultAnchor());
+                c.setOffsetX(m.defaultOffsetX());
+                c.setOffsetY(m.defaultOffsetY());
+            }
+        }
+        if (hud == BenchConfig.Hud.DEFAULT) {
+            applyFirstStartDefaults(p);
+        }
+        return p;
     }
 
     /**
@@ -317,10 +487,76 @@ public final class HengstCore {
             if (!broken.isEmpty()) {
                 FeatureState.withdraw(broken);
             }
+            failClosed(all);
         }
+        notifyGateChanges(all);
+        // After the state: a tweak ticks exactly while FeatureState says it runs (a lock included).
+        List<VanillaTweak> on = new ArrayList<VanillaTweak>();
+        for (Feature f : all) {
+            if (f instanceof VanillaTweak && FeatureState.on(f.number())) {
+                on.add((VanillaTweak) f);
+            }
+        }
+        activeTweaks = on.toArray(new VanillaTweak[0]);
         if (!failed) {
             configLogged.clear();
         }
+    }
+
+    /**
+     * Fail closed: on a server, a state that could not be decided must not leave a lockable feature running, so every
+     * lockable feature is withdrawn. The next pass that publishes cleanly (at the latest on leaving the server)
+     * decides again. Outside a server nothing is locked, so the previous state stays.
+     */
+    private void failClosed(List<Feature> all) {
+        if (gate.server() == null) {
+            return;
+        }
+        try {
+            List<Feature> lockable = new ArrayList<Feature>();
+            for (Feature f : all) {
+                if (Lockable.is(f.id())) {
+                    lockable.add(f);
+                }
+            }
+            FeatureState.withdraw(lockable);
+        } catch (RuntimeException | LinkageError e) {
+            configFailure("withdrawing the lockable features", e);
+        }
+    }
+
+    /**
+     * Tells every feature whose published state flipped since the last pass (spec 7.3, defined in M4). Before the first
+     * pass every feature counts as off, so a feature that is on from the start hears {@code true} once.
+     */
+    private void notifyGateChanges(List<Feature> all) {
+        int max = 0;
+        for (Feature f : all) {
+            max = Math.max(max, f.number());
+        }
+        boolean[] now = new boolean[max + 1];
+        for (Feature f : all) {
+            if (f.number() < 0) {
+                continue;
+            }
+            boolean on = FeatureState.on(f.number());
+            now[f.number()] = on;
+            boolean before = f.number() < lastOn.length && lastOn[f.number()];
+            if (on != before) {
+                try {
+                    f.onGateChanged(on);
+                } catch (RuntimeException | LinkageError e) {
+                    configFailure("the gate change of " + f.id(), e);
+                }
+            }
+        }
+        lastOn = now;
+    }
+
+    /** The player's own lock for this server (settings.json); false before settings are read. */
+    private boolean ownLocked(Feature f, String server) {
+        OwnServerLocks own = ownLocks;
+        return own != null && own.restricted(f, server);
     }
 
     /** Logs a failure of {@link #applyConfig} once per step or feature and exception class until a clean pass. */
@@ -354,18 +590,34 @@ public final class HengstCore {
      * From the version's HUD hook, with a valid canvas of the current GUI scale. Draws the active modules unless the
      * HUD is hidden (F1), the player is not in a world, the debug overlay (F3) is open or one of the mod's own
      * screens is open; vanilla screens such as chat and inventory do not hide it. {@code partialTick} is currently
-     * unused. Draws nothing while a measuring run is attached (the measurement runs with every module off). Allocation
-     * free.
+     * unused. While a measuring run is attached it draws the run's HUD case instead of the player's modules: nothing
+     * for "off", otherwise the modules of the run's memory-only profile. Allocation free.
      */
     public void onHudRender(Canvas canvas, float partialTick) {
+        HudRenderer r = renderer;
         if (bench != null) {
-            return;
+            r = benchHud;
+            if (r == null) {
+                return;
+            }
         }
         try {
-            renderer.render(canvas, ctx);
+            r.render(canvas, ctx);
             ok(SITE_RENDER);
         } catch (RuntimeException e) {
             failure(SITE_RENDER, "HUD render", e);
+        }
+        if (bench == null && current == null && waypoints.active()) {
+            // M8: waypoint markers, under the same rules as the HUD (not under F1, not over the mod's screens).
+            try {
+                GameView game = platform.game();
+                if (!game.hudHidden()) {
+                    waypoints.renderMarkers(canvas, game);
+                }
+                ok(SITE_TWEAK_RENDER);
+            } catch (RuntimeException e) {
+                failure(SITE_TWEAK_RENDER, "the waypoint markers", e);
+            }
         }
     }
 
@@ -406,10 +658,23 @@ public final class HengstCore {
                 failure(SITE_LANGUAGE, "the language check", e);
             }
             try {
-                renderer.tick(ctx);
+                // While measuring only the measured case's modules tick (none for "off").
+                HudRenderer hud = bench == null ? renderer : benchHud;
+                if (hud != null) {
+                    hud.tick(ctx);
+                }
                 ok(SITE_HUD_TICK);
             } catch (RuntimeException e) {
                 failure(SITE_HUD_TICK, "the HUD tick", e);
+            }
+            try {
+                VanillaTweak[] tweaks = activeTweaks;
+                for (int i = 0; i < tweaks.length; i++) {
+                    tweaks[i].tick(game);
+                }
+                ok(SITE_TWEAK_TICK);
+            } catch (RuntimeException e) {
+                failure(SITE_TWEAK_TICK, "the tick of a game element tweak", e);
             }
             if (s != null && s.editorModel != null && s.editorModel.dirty()) {
                 dirty = true;
@@ -448,19 +713,25 @@ public final class HengstCore {
         }
     }
 
+    private static boolean same(String a, String b) {
+        return a == b || (a != null && a.equals(b));
+    }
+
     /**
-     * A join, a leave or a switch from one server to another (single player is "no server"): feeds the gate and
-     * follows with the one configuration path. Same string, even another object: nothing happens, nothing is built.
+     * A join, a leave, a switch from one server to another (single player is "no server") or a transfer to another
+     * host behind the same typed address: feeds the gate and follows with the one configuration path. Same strings,
+     * even other objects: nothing happens, nothing is built.
      */
     private void checkServer(GameView game) {
         String server = game.serverAddress();
-        String last = lastServer;
-        if (server == last || (server != null && server.equals(last))) {
+        String target = server == null ? null : game.serverTarget();
+        if (same(server, lastServer) && same(target, lastTarget)) {
             return;
         }
         // Recorded first: a failure below is logged once and not retried every tick.
         lastServer = server;
-        gate.setServer(server);
+        lastTarget = target;
+        gate.setServer(server, target);
         try {
             applyConfig();
         } catch (RuntimeException | LinkageError e) {
@@ -596,7 +867,8 @@ public final class HengstCore {
      * {@code onFeatureKey(i, false)} if the key is no longer down. The core keeps the held state: a press of a held
      * key and a release of a key that is not held do nothing. A press counts only in a world without an open screen
      * and, for a feature key, while {@link FeatureState#on} is true for its feature (a disabled, unsupported or
-     * restricted feature does nothing); it then needs a real release before the next press counts. Index 0 opens the
+     * restricted feature does nothing; a server switch since the last tick is applied first); it then needs a real
+     * release before the next press counts. Index 0 opens the
      * settings, 1 the HUD editor. A release goes only to HOLD keys whose press was delivered; the tick sends it when a
      * screen opens or the world is left. Indexes outside the list are ignored. Allocation free in the healthy case; a
      * throwing handler is logged once per feature and exception class and stops nothing.
@@ -622,6 +894,14 @@ public final class HengstCore {
             GameView game = platform.game();
             if (!game.inWorld() || game.screenOpen()) {
                 return;
+            }
+            // The adapters read the keys before the tick: a server switch since the last tick must reach the gate
+            // first, or a key could act once on a host that locks it. Nothing happens if the server is the same.
+            try {
+                checkServer(game);
+                ok(SITE_SERVER);
+            } catch (RuntimeException e) {
+                failure(SITE_SERVER, "the server check", e);
             }
             Feature owner = keyOwner[index];
             if (owner == null) {
@@ -710,6 +990,305 @@ public final class HengstCore {
     }
 
     /**
+     * Whether the adapter should hide the game's own effect icons this frame: true while the potion effects module
+     * runs (in the player's HUD, or in a measuring run's HUD case) with {@code hide_vanilla} on, on a version whose HUD
+     * has such icons (not 1.8.9). Modern adapters call it from their effect-overlay hook. Allocation free.
+     */
+    public boolean hideVanillaEffects() {
+        HudRenderer r = bench != null ? benchHud : renderer;
+        if (r == null) {
+            return false;
+        }
+        HudModule[] m = r.activeModules();
+        ModuleConfig[] c = r.activeConfigs();
+        for (int i = 0; i < m.length && i < c.length; i++) {
+            if (m[i] instanceof PotionEffectsModule) {
+                return ((PotionEffectsModule) m[i]).hidesVanilla(c[i], platform.version());
+            }
+        }
+        return false;
+    }
+
+    /** 17 for the adapters' scoreboard hook. */
+    public ScoreboardTweak scoreboardTweak() {
+        return scoreboard;
+    }
+
+    /** 18 for the adapters' boss bar hook. */
+    public BossBarTweak bossBarTweak() {
+        return bossBar;
+    }
+
+    /**
+     * 26: from the version's crosshair hook, exactly where the game would draw its normal crosshair (first person, not
+     * the F3 debug axes, not as a spectator without a target), with a canvas of the current GUI scale. Returns true if
+     * the adapter must not draw the game's crosshair: the feature is active (then the core drew its own, or nothing
+     * under F1, with a screen open or outside a world). False while the feature is off, unsupported or locked, and
+     * after a failure (logged once): the game's crosshair then appears as usual. Allocation free.
+     */
+    public boolean onCrosshairRender(Canvas canvas) {
+        if (!FeatureState.on(CrosshairTweak.NUMBER)) {
+            return false;
+        }
+        try {
+            crosshair.render(canvas, platform.game());
+            ok(SITE_TWEAK_RENDER);
+            return true;
+        } catch (RuntimeException e) {
+            failure(SITE_TWEAK_RENDER, "the crosshair", e);
+            return false;
+        }
+    }
+
+    /** 38 for the adapters' fire, pumpkin and shield hooks. */
+    public OverlaysTweak overlaysTweak() {
+        return overlays;
+    }
+
+    /** 27 for the adapters' hurt tint hook (1.8.9: the GL colour; modern: the overlay texture). */
+    public HitColorTweak hitColorTweak() {
+        return hitColor;
+    }
+
+    /** 30 for the 1.8.9 adapter's first-person item hook. */
+    public OldAnimationsTweak oldAnimationsTweak() {
+        return oldAnimations;
+    }
+
+    /**
+     * 12: the client sends an attack on the entity with this id (modern: {@code MultiPlayerGameMode.attack}; 1.8.9:
+     * {@code ClientPlayerInteractionManager.attackEntity}), client thread. Only the id is passed, never the entity.
+     * Counts while the combo counter is on, nothing otherwise (one volatile read). Allocation free.
+     */
+    public void onAttack(int targetEntityId) {
+        if (!FeatureState.on(ComboModule.NUMBER)) {
+            return;
+        }
+        combo.onAttack(targetEntityId, time.nanoTime());
+    }
+
+    /**
+     * 13: the distance in blocks from the player's eyes to the point where the crosshair met the attacked entity, from
+     * the same attack hook as {@link #onAttack}, client thread. Taken only while the reach display runs and only if
+     * finite and from 0 to 64; anything else is dropped. Allocation free.
+     */
+    public void onReach(double distance) {
+        if (!FeatureState.on(ReachModule.NUMBER) || !(distance >= 0.0 && distance <= MAX_REACH)) {
+            return;
+        }
+        reach.onReach(distance, time.nanoTime());
+    }
+
+    /** 23 for the adapters' FOV and mouse hooks. */
+    public ZoomTweak zoomTweak() {
+        return zoom;
+    }
+
+    /** 24 for the adapters' camera and mouse hooks. */
+    public FreelookTweak freelookTweak() {
+        return freelook;
+    }
+
+    /** 36 for the adapters' hitbox hooks. */
+    public HitboxTweak hitboxTweak() {
+        return hitboxes;
+    }
+
+    /** 39 for the adapters' FOV modifier hook. */
+    public StaticFovTweak staticFovTweak() {
+        return staticFov;
+    }
+
+    /** 25 for the adapters' lightmap hook. */
+    public FullbrightTweak fullbrightTweak() {
+        return fullbright;
+    }
+
+    /** 29 for the adapters' block outline hook. */
+    public BlockOutlineTweak blockOutlineTweak() {
+        return blockOutline;
+    }
+
+    /** 31 for the adapters' item entity renderer hooks. */
+    public ItemPhysicsTweak itemPhysicsTweak() {
+        return itemPhysics;
+    }
+
+    /** 32 for the adapters' particle hook. */
+    public ParticlesTweak particlesTweak() {
+        return particles;
+    }
+
+    /** 33 for the adapters' day time hook. */
+    public TimeTweak timeTweak() {
+        return timeTweak;
+    }
+
+    /** 34 for the adapters' rain and thunder hooks. */
+    public WeatherTweak weatherTweak() {
+        return weather;
+    }
+
+    /** 37 for the adapters' TNT renderer hooks. */
+    public TntCountdownTweak tntCountdownTweak() {
+        return tntCountdown;
+    }
+
+    /** 49 for the adapters' tick: one chunk border toggle per press. */
+    public ChunkBordersTweak chunkBordersTweak() {
+        return chunkBorders;
+    }
+
+    /** 42 for the adapters' chat hooks (time stamp, stacking, search, history). */
+    public ChatTweak chatTweak() {
+        return chat;
+    }
+
+    /** 44: the waypoints (its markers are drawn by {@link #onHudRender}). */
+    public WaypointsFeature waypoints() {
+        return waypoints;
+    }
+
+    /** 46; the adapters pass server lines through {@link #onServerChat}. */
+    public AutoTextFeature autoText() {
+        return autoText;
+    }
+
+    /** 35 for the adapters' nametag hook. */
+    public NametagTweak nametagTweak() {
+        return nametags;
+    }
+
+    /** 47 for the adapters' chat, tab list and nametag hooks. */
+    public NickHiderTweak nickHider() {
+        return nickHider;
+    }
+
+    /** A text of the mod's own language files in the current language, for adapter widgets (chat search hint). */
+    public String text(String key) {
+        return ctx.i18n().get(key);
+    }
+
+    /**
+     * 46: a chat line the server sent (modern: system lines only; 1.8.9: every line the chat shows), client thread.
+     * Only decides whether AutoGG fires on the server the core knows from the last tick; the line itself is never
+     * stored or sent. One volatile read while auto text is off. A failure is logged once and stops nothing.
+     */
+    public void onServerChat(String line) {
+        if (!FeatureState.on(AutoTextFeature.NUMBER) || line == null) {
+            return;
+        }
+        try {
+            String server = lastTarget != null ? lastTarget : lastServer;
+            autoText.onServerLine(line, server, time.nanoTime());
+            ok(SITE_CHAT);
+        } catch (RuntimeException e) {
+            failure(SITE_CHAT, "a chat line", e);
+        }
+    }
+
+    /** 28 for the adapters' frame hook: which motion blur level to draw, if any. */
+    public MotionBlurTweak motionBlurTweak() {
+        return motionBlur;
+    }
+
+    /** 40 for the adapters' glint hooks (1.8.9 and 1.21.11). */
+    public GlintColorTweak glintColorTweak() {
+        return glintColor;
+    }
+
+    /** 48 for the adapters' menu blur and GUI scale hooks. */
+    public MenuBlurTweak menuBlurTweak() {
+        return menuBlur;
+    }
+
+    /**
+     * The server locks as the settings show them, for the server the core knows from the last tick. Client thread.
+     * Package-private: the settings get it, tests use it.
+     */
+    LockView lockView() {
+        return new LockView() {
+            @Override
+            public String server() {
+                return ownLocks.hostOf(lastServer);
+            }
+
+            @Override
+            public boolean lockable(Feature f) {
+                return Lockable.is(f.id());
+            }
+
+            @Override
+            public boolean listLocked(Feature f) {
+                return lastServer != null && (listPolicy.restricted(f, lastServer)
+                        || (lastTarget != null && listPolicy.restricted(f, lastTarget)));
+            }
+
+            @Override
+            public boolean ownLocked(Feature f) {
+                return ownLocks.restricted(f, lastServer)
+                        || (lastServer != null && lastTarget != null && ownLocks.restricted(f, lastTarget));
+            }
+
+            @Override
+            public void setOwnLocked(Feature f, boolean locked) {
+                String host = server();
+                if (host == null) {
+                    throw new IllegalStateException("not on a server");
+                }
+                if (!Lockable.is(f.id())) {
+                    throw new IllegalArgumentException("not lockable: " + f.id());
+                }
+                if (ownLocks.set(host, f.id(), locked)) {
+                    settings.setExtra(OwnServerLocks.KEY, ownLocks.toJson());
+                    settingsDirty = true;
+                }
+            }
+        };
+    }
+
+    /**
+     * 41: whether the adapter keeps the game's sprint key held down this tick. True only while toggle sprint is on, in a
+     * world without an open screen, and sprint is toggled or always on. When it turns false the adapter gives the key
+     * back its physical state. Asked every client tick; allocation free.
+     */
+    public boolean forceSprintKey() {
+        return FeatureState.on(ToggleSprintModule.NUMBER) && toggleSprint.sprintHeld() && freeInWorld();
+    }
+
+    /** 41: like {@link #forceSprintKey} for the sneak key. */
+    public boolean forceSneakKey() {
+        return FeatureState.on(ToggleSprintModule.NUMBER) && toggleSprint.sneakHeld() && freeInWorld();
+    }
+
+    private boolean freeInWorld() {
+        GameView game = platform.game();
+        return game.inWorld() && !game.screenOpen();
+    }
+
+    /** 19 for the adapters' player list hook. */
+    public TabPingTweak tabPingTweak() {
+        return tabPing;
+    }
+
+    /**
+     * 20: from the version's hook right after the game drew its hunger bar (modern: an element attached after the food
+     * bar; 1.8.9: after the status bars), with a canvas of the current GUI scale. Draws the saturation next to the bar
+     * while the feature is active, nothing otherwise (one volatile read). Allocation free; nothing leaves the hook.
+     */
+    public void onSaturationRender(Canvas canvas) {
+        if (!FeatureState.on(SaturationTweak.NUMBER)) {
+            return;
+        }
+        try {
+            saturation.render(canvas, platform.game());
+            ok(SITE_TWEAK_RENDER);
+        } catch (RuntimeException e) {
+            failure(SITE_TWEAK_RENDER, "the saturation display", e);
+        }
+    }
+
+    /**
      * When the client stops (client thread, never from a JVM shutdown hook): writes pending changes. Safe to call
      * more than once; hooks stay usable afterwards.
      */
@@ -721,6 +1300,12 @@ public final class HengstCore {
         if (dirty || settingsDirty) {
             trySave();
         }
+        try {
+            waypoints.flush();
+        } catch (RuntimeException e) {
+            platform.logWarning("Hengst: saving the waypoints failed: " + e);
+        }
+        io.shutdown(2000);
     }
 
     /**
@@ -735,16 +1320,29 @@ public final class HengstCore {
         }
         BenchConfig config = BenchConfig.load(System.getProperty(BenchConfig.PROPERTY), platform::logWarning);
         if (config != null) {
-            bench = new BenchRun(config, control, platform.game(), platform.version(), time, platform::logWarning);
-            platform.logWarning("Hengst bench: measuring mode on, result to " + config.resultFile());
+            attach(control, config);
+            platform.logWarning("Hengst bench: measuring mode on, HUD " + config.hud().id() + ", result to "
+                    + config.resultFile());
         }
+    }
+
+    /** Builds the run and, unless the case is "off", its HUD from a memory-only profile. Cold path. */
+    private void attach(BenchControl control, BenchConfig config) {
+        HudRenderer hud = null;
+        if (config.hud() != BenchConfig.Hud.OFF) {
+            hud = new HudRenderer(registry, gate);
+            hud.rebuild(benchProfile(config.hud()));
+        }
+        benchHud = hud;
+        bench = new BenchRun(config, control, platform.game(), platform.version(), time, ctx.wallClock(),
+                platform::logWarning);
     }
 
     // ---- for tests ----
 
     /** Test access only, not for adapters or features: attaches a measuring run without the system property. */
     public void attachBenchForTest(BenchControl control, BenchConfig config) {
-        bench = new BenchRun(config, control, platform.game(), platform.version(), time, platform::logWarning);
+        attach(control, config);
     }
 
     /** Test access only, not for adapters or features: the attached measuring run, or null. */
@@ -752,9 +1350,15 @@ public final class HengstCore {
         return bench;
     }
 
+    /** Test access only, not for adapters or features: the HUD of the attached run's case, or null ("off", no run). */
+    public HudRenderer benchHudForTest() {
+        return benchHud;
+    }
+
     /** Test access only, not for adapters or features: removes the measuring run (the HUD is drawn again). */
     public void detachBenchForTest() {
         bench = null;
+        benchHud = null;
     }
     // Test access only: adapters and features must not use these. They are public because the adapters' in-game tests
     // live in other packages.
@@ -792,6 +1396,13 @@ public final class HengstCore {
         applyConfig();
     }
 
+    /** Test access only, not for adapters or features: file work runs at once on the caller instead of the file thread. */
+    public void useDirectIoForTest() {
+        io.shutdown(0);
+        io = IoWorker.direct();
+        waypoints.setStore(new WaypointStore(platform.configDir(), io, clock));
+    }
+
     /** Test access only, not for adapters or features: registers an extra feature after start and applies the config. */
     public void registerForTest(Feature feature) {
         registry.unseal();
@@ -817,6 +1428,7 @@ public final class HengstCore {
                 this::saveForModel,
                 platform::logWarning);
         model.setSettingsLoadFailedCheck(settingsStore::settingsLoadFailed);
+        model.setLocks(lockView());
         Session session = new Session(null);
         session.delegate = new ScreenClose(model::saveIfDirty, this::applyConfig, platform, "the settings");
         show(session, new SettingsScreen(model, ctx.i18n(), session));
@@ -850,6 +1462,24 @@ public final class HengstCore {
             }
             throw e;
         }
+    }
+
+    /** M8: the screenshot gallery; closing it (or the game dropping it) releases its textures. */
+    private void openGallery() {
+        Session session = new Session(null);
+        final GalleryScreen screen = new GalleryScreen(platform, io, ctx.i18n()::get, session);
+        session.delegate = () -> {
+            screen.release();
+            platform.closeScreen();
+        };
+        show(session, screen);
+    }
+
+    /** M8: the waypoint list; its changes are saved by the feature. */
+    private void openWaypointList() {
+        Session session = new Session(null);
+        session.delegate = platform::closeScreen;
+        show(session, new WaypointListScreen(waypoints, ctx.i18n()::get, session));
     }
 
     private void show(Session session, UiScreen screen) {
@@ -1115,6 +1745,18 @@ public final class HengstCore {
                 ok(SITE_SCREEN);
             } catch (RuntimeException e) {
                 failure(SITE_SCREEN, "closing a screen", e);
+            }
+        }
+
+        @Override
+        public boolean charTyped(char c) {
+            try {
+                boolean r = screen.charTyped(c);
+                ok(SITE_SCREEN);
+                return r;
+            } catch (RuntimeException e) {
+                failure(SITE_SCREEN, "a typed character on a screen", e);
+                return false;
             }
         }
     }

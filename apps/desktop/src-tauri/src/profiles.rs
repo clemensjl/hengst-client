@@ -35,7 +35,7 @@ pub struct ProfilePlanEntry {
     pub plan_ids: Vec<String>,
 }
 
-fn catalog(state: &AppState) -> Result<Arc<Catalog>, ErrorDto> {
+pub(crate) fn catalog(state: &AppState) -> Result<Arc<Catalog>, ErrorDto> {
     state.catalog.clone().ok_or_else(|| {
         error_dto(&hengst_core::Error::ProfileData(
             "the profile data could not be read".into(),

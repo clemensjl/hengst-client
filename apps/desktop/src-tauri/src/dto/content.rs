@@ -10,14 +10,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-/// A mod platform. `pack` only appears in the installed list (a file a `.mrpack` brought in from
-/// another host than Modrinth); a search or install with it is refused.
+/// A mod platform. `pack` (a file a `.mrpack` brought in from another host than Modrinth) and
+/// `companion` (the Hengst mod from the launcher's own manifest) only appear in the installed
+/// list; a search or install with them is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderDto {
     Modrinth,
     CurseForge,
     Pack,
+    Companion,
 }
 
 impl From<Provider> for ProviderDto {
@@ -26,6 +28,7 @@ impl From<Provider> for ProviderDto {
             Provider::Modrinth => ProviderDto::Modrinth,
             Provider::CurseForge => ProviderDto::CurseForge,
             Provider::Pack => ProviderDto::Pack,
+            Provider::Companion => ProviderDto::Companion,
         }
     }
 }
@@ -36,6 +39,7 @@ impl From<ProviderDto> for Provider {
             ProviderDto::Modrinth => Provider::Modrinth,
             ProviderDto::CurseForge => Provider::CurseForge,
             ProviderDto::Pack => Provider::Pack,
+            ProviderDto::Companion => Provider::Companion,
         }
     }
 }

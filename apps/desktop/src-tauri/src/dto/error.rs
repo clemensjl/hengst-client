@@ -122,6 +122,11 @@ pub enum ErrorCode {
     ProfileNoRange,
     /// The Windows graphics preference for Java could not be changed.
     GpuPreference,
+    /// A Hengst mod jar `params.file` was put into the mods folder by hand; the shipped one is not
+    /// installed next to it.
+    CompanionManualCopy,
+    /// This build has no Hengst mod for `params.loader` on game version `params.game`.
+    CompanionUnsupported,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

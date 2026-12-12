@@ -80,6 +80,11 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    /// The id of the instance this start was prepared for.
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
     /// Arguments safe to print: the secrets `Redactor` knows (a Microsoft access token, also
     /// URL- or JSON-encoded) are replaced everywhere.
     pub fn redacted_args(&self) -> Vec<String> {
@@ -392,6 +397,16 @@ pub async fn run(p: &Prepared) -> Result<i32> {
 /// `run` with a time limit: when the game has not ended after `limit`, the process this call
 /// started is killed (nothing else) and the answer is `None`.
 pub async fn run_until(p: &Prepared, limit: Option<std::time::Duration>) -> Result<Option<i32>> {
+    run_until_with(p, limit, |_| {}).await
+}
+
+/// `run_until` that tells `started` the id of the process it started (`hengst bench` watches
+/// whether that process stays in front).
+pub async fn run_until_with(
+    p: &Prepared,
+    limit: Option<std::time::Duration>,
+    started: impl FnOnce(u32),
+) -> Result<Option<i32>> {
     ensure_launch_allowed(p.account.kind(), DEV_OFFLINE)?;
     #[cfg(windows)]
     let lock = {
@@ -407,6 +422,9 @@ pub async fn run_until(p: &Prepared, limit: Option<std::time::Duration>) -> Resu
     #[cfg(windows)]
     cmd.creation_flags(p.priority.creation_flags());
     let mut child = cmd.spawn()?;
+    if let Some(id) = child.id() {
+        started(id);
+    }
     #[cfg(windows)]
     if let Some(raw) = child.raw_handle() {
         // SAFETY: `raw` is the child's process handle, owned by `child`, which outlives this use.

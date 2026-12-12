@@ -19,14 +19,46 @@ import java.util.regex.Pattern;
  * {@code seed} (integer), {@code resultFile} (relative path below the folder of this file), and optional
  * {@code schema} (1), {@code warmupSeconds} (0 to 600, default 30), {@code measureSeconds} (1 to 600, default 60),
  * {@code degreesPerSecond} (-360 to 360, default 6: one turn a minute), {@code pitch} (-90 to 90, default 0),
- * {@code firstRun} (default false; copied into the result, the run is otherwise the same).
+ * {@code firstRun} (default false; copied into the result, the run is otherwise the same), {@code hud}
+ * ({@code "off"}, {@code "default"} or {@code "all"}, default off; see {@link Hud}), {@code focusWaitSeconds} (0 to
+ * 1800, default 300: how long the run waits for the window focus before the warm-up).
  */
 public final class BenchConfig {
     /** The system property that switches the measuring mode on; its value is the path of the config file. */
     public static final String PROPERTY = "hengst.bench";
 
+    /**
+     * The HUD a run draws, from a profile built only in memory (the player's profile is neither read nor written):
+     * nothing, the four modules that are on at first start at their default places, or every HUD module the version
+     * supports at its default place.
+     */
+    public enum Hud {
+        OFF("off"), DEFAULT("default"), ALL("all");
+
+        private final String id;
+
+        Hud(String id) {
+            this.id = id;
+        }
+
+        /** The value in the config and the result file. */
+        public String id() {
+            return id;
+        }
+
+        static Hud parse(String id) {
+            for (Hud h : values()) {
+                if (h.id.equals(id)) {
+                    return h;
+                }
+            }
+            return null;
+        }
+    }
+
     static final int SCHEMA = 1;
     private static final int MAX_FILE_BYTES = 64 * 1024;
+    private static final int DEFAULT_FOCUS_WAIT_SECONDS = 300;
     private static final Pattern WORLD = Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     private final String world;
@@ -37,10 +69,19 @@ public final class BenchConfig {
     private final double pitch;
     private final Path resultFile;
     private final boolean firstRun;
+    private final Hud hud;
+    private final int focusWaitSeconds;
+
+    /** As the full constructor with the HUD off and a focus wait of 300 s (the Phase 6 behaviour). */
+    public BenchConfig(String world, long seed, int warmupSeconds, int measureSeconds, double degreesPerSecond,
+            double pitch, Path resultFile, boolean firstRun) {
+        this(world, seed, warmupSeconds, measureSeconds, degreesPerSecond, pitch, resultFile, firstRun, Hud.OFF,
+                DEFAULT_FOCUS_WAIT_SECONDS);
+    }
 
     /** Checks every value; {@link IllegalArgumentException} names the first that is out of range. */
     public BenchConfig(String world, long seed, int warmupSeconds, int measureSeconds, double degreesPerSecond,
-            double pitch, Path resultFile, boolean firstRun) {
+            double pitch, Path resultFile, boolean firstRun, Hud hud, int focusWaitSeconds) {
         if (world == null || !WORLD.matcher(world).matches()) {
             throw new IllegalArgumentException("world must be 1 to 32 characters of A-Z, a-z, 0-9, _ and -");
         }
@@ -59,6 +100,14 @@ public final class BenchConfig {
         if (resultFile == null) {
             throw new IllegalArgumentException("resultFile is missing");
         }
+        if (hud == null) {
+            throw new IllegalArgumentException("hud is missing");
+        }
+        if (focusWaitSeconds < 0 || focusWaitSeconds > 1800) {
+            throw new IllegalArgumentException("focusWaitSeconds must be 0 to 1800");
+        }
+        this.hud = hud;
+        this.focusWaitSeconds = focusWaitSeconds;
         this.world = world;
         this.seed = seed;
         this.warmupSeconds = warmupSeconds;
@@ -124,8 +173,17 @@ public final class BenchConfig {
         if (!(first instanceof Boolean)) {
             throw new IllegalArgumentException("firstRun is not a boolean");
         }
+        Hud hud = Hud.OFF;
+        if (m.containsKey("hud")) {
+            Object h = m.get("hud");
+            hud = h instanceof String ? Hud.parse((String) h) : null;
+            if (hud == null) {
+                throw new IllegalArgumentException("hud must be \"off\", \"default\" or \"all\"");
+            }
+        }
+        int focusWait = intField(m, "focusWaitSeconds", DEFAULT_FOCUS_WAIT_SECONDS);
         return new BenchConfig((String) world, seed, warmup, measure, degrees, pitch,
-                resultPath((String) result, base), (Boolean) first);
+                resultPath((String) result, base), (Boolean) first, hud, focusWait);
     }
 
     /** A relative path that stays inside the config file's folder. */
@@ -206,5 +264,13 @@ public final class BenchConfig {
 
     public boolean firstRun() {
         return firstRun;
+    }
+
+    public Hud hud() {
+        return hud;
+    }
+
+    public int focusWaitSeconds() {
+        return focusWaitSeconds;
     }
 }

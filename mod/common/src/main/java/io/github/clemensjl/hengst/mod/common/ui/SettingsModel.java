@@ -6,6 +6,7 @@ import io.github.clemensjl.hengst.mod.common.config.ProfileStore;
 import io.github.clemensjl.hengst.mod.common.config.Settings;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureRegistry;
+import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import java.io.IOException;
 import java.util.List;
@@ -36,8 +37,10 @@ public final class SettingsModel {
     private final Runnable openHudEditor;
     private final Runnable saveNow;
     private final Consumer<String> warn;
+    private final GameVersion version;
     private final List<Feature> features;
     private Feature selected;
+    private LockView locks = LockView.NONE;
     private boolean dirty;
     private BooleanSupplier settingsLoadFailed;
     private String failureKey;
@@ -64,8 +67,46 @@ public final class SettingsModel {
         this.openHudEditor = openHudEditor;
         this.saveNow = saveNow;
         this.warn = warn;
+        this.version = version;
         this.features = registry.supportedOn(version);
         this.selected = features.isEmpty() ? null : features.get(0);
+    }
+
+    /** The options of this feature that the running game version has. */
+    public List<OptionSpec> options(Feature f) {
+        return f.options(version);
+    }
+
+    /** Optional: the server locks of the current server (the core sets it; without it nothing is locked). */
+    public void setLocks(LockView locks) {
+        this.locks = locks == null ? LockView.NONE : locks;
+    }
+
+    /** The host whose lock (list or own) switches this feature off now, or null. Allocation free. */
+    public String lockReason(Feature f) {
+        String server = locks.server();
+        if (server == null) {
+            return null;
+        }
+        return locks.listLocked(f) || locks.ownLocked(f) ? server : null;
+    }
+
+    /** Whether the player can switch this feature off for the current server. */
+    public boolean canLockHere(Feature f) {
+        return locks.server() != null && locks.lockable(f);
+    }
+
+    public boolean ownLocked(Feature f) {
+        return locks.ownLocked(f);
+    }
+
+    /** The player's own switch; a failure (the server was left meanwhile) is reported, never thrown. */
+    public void setOwnLocked(Feature f, boolean locked) {
+        try {
+            locks.setOwnLocked(f, locked);
+        } catch (RuntimeException e) {
+            fail(KEY_SAVE_FAILED, "Could not change the own server lock of " + f.id() + ": " + e);
+        }
     }
 
     /** Optional: lets the screen report a failed load of settings.json (the store lives in the core). */

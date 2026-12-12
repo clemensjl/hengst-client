@@ -60,6 +60,8 @@ export interface InstanceDraft {
   nameEdited: boolean;
   /** The performance profile chosen; unset means the default (Max FPS with a loader). */
   profile?: ProfileIdDto;
+  /** The Hengst mod switch; unset means on wherever the mod exists for the choice. */
+  companion?: boolean;
 }
 
 /**

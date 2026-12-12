@@ -15,4 +15,12 @@ public interface UiScreen {
     boolean keyPressed(UiKey key, boolean shift, boolean control);
 
     void closed();
+
+    /**
+     * A typed character (M6 text fields), after its key went to {@link #keyPressed}. The adapters pass printable
+     * characters only; the screen still filters. The default takes none.
+     */
+    default boolean charTyped(char c) {
+        return false;
+    }
 }

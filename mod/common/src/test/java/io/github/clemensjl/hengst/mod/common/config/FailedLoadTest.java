@@ -25,6 +25,28 @@ class FailedLoadTest {
 
     @AfterEach void restoreMover() { AtomicFiles.mover = real; }
 
+    /** A leftover .tmp is replaced, never written through: a hard link there must not change the file it points to. */
+    @Test void a_leftover_temp_file_is_replaced_not_written_through() throws IOException {
+        Path outside = Files.writeString(dir.resolve("outside.txt"), "keep me", UTF_8);
+        Path target = dir.resolve("profile.json");
+        try {
+            Files.createLink(target.resolveSibling("profile.json.tmp"), outside);
+        } catch (IOException | UnsupportedOperationException e) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "hard links are not available here");
+        }
+        AtomicFiles.writeUtf8(target, "{\"new\":1}");
+        assertEquals("{\"new\":1}", Files.readString(target, UTF_8));
+        assertEquals("keep me", Files.readString(outside, UTF_8), "the linked file is untouched");
+        assertFalse(Files.exists(target.resolveSibling("profile.json.tmp")));
+    }
+
+    @Test void a_leftover_temp_folder_does_not_block_the_save() throws IOException {
+        Path target = dir.resolve("settings.json");
+        Files.createDirectory(target.resolveSibling("settings.json.tmp"));
+        AtomicFiles.writeUtf8(target, "{}");
+        assertEquals("{}", Files.readString(target, UTF_8));
+    }
+
     ProfileStore store() { return new ProfileStore(dir, clock, warnings::add); }
     SettingsStore settings() { return new SettingsStore(dir.resolve("settings.json"), clock, warnings::add); }
 

@@ -156,6 +156,8 @@ const ALL_CODES = [
   "profileNeedsLoader",
   "profileNoRange",
   "gpuPreference",
+  "companionManualCopy",
+  "companionUnsupported",
 ];
 
 describe("wire codes and copy groups", () => {

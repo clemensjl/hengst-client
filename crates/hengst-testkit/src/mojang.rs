@@ -67,6 +67,12 @@ pub async fn mount_mojang(server: &MockServer) {
 /// `mount_mojang` whose every answer (Mojang and Fabric) waits `delay` first, so a preparation
 /// against it lasts long enough to watch its progress or cancel it.
 pub async fn mount_mojang_delayed(server: &MockServer, delay: Duration) {
+    mount_mojang_versions(server, delay, &[]).await;
+}
+
+/// `mount_mojang_delayed` whose manifest also lists the releases `extra` (older than `9.9`, so
+/// `9.9` stays the newest), each with the Fabric list of `9.9`.
+pub async fn mount_mojang_versions(server: &MockServer, delay: Duration, extra: &[&str]) {
     let base = server.uri();
     let jar = native_jar();
     let asset_hash = sha1_hex(b"snd");
@@ -82,7 +88,12 @@ pub async fn mount_mojang_delayed(server: &MockServer, delay: Duration) {
         "url": format!("{base}/mojang/runtime/manifest.json")}}]}});
 
     let mut entries = Vec::new();
-    for (i, (id, kind)) in VERSIONS.iter().enumerate() {
+    let listed: Vec<(&str, &str)> = VERSIONS
+        .iter()
+        .copied()
+        .chain(extra.iter().map(|id| (*id, "release")))
+        .collect();
+    for (i, (id, kind)) in listed.iter().enumerate() {
         let version = serde_json::to_vec(&json!({
             "id": id, "type": kind, "mainClass": "net.minecraft.client.main.Main",
             "arguments": {
@@ -106,7 +117,11 @@ pub async fn mount_mojang_delayed(server: &MockServer, delay: Duration) {
             "id": id, "type": kind,
             "url": format!("{base}/mojang/versions/{id}.json"),
             "sha1": sha1_hex(&version),
-            "releaseTime": format!("2099-01-0{}T00:00:00+00:00", 4 - i),
+            // The four fixed versions in January 2099, the extra ones before them.
+            "releaseTime": match 4usize.checked_sub(i) {
+                Some(day) if day > 0 => format!("2099-01-0{day}T00:00:00+00:00"),
+                _ => format!("2098-12-{:02}T00:00:00+00:00", 28 - i),
+            },
         }));
         serve(
             server,
@@ -161,13 +176,15 @@ pub async fn mount_mojang_delayed(server: &MockServer, delay: Duration) {
         fabric_entry("0.100.0-beta.1", false),
         fabric_entry("0.99.0", true)
     ]);
-    serve(
-        server,
-        delay,
-        "/fabric/versions/loader/9.9",
-        serde_json::to_vec(&list).expect("json"),
-    )
-    .await;
+    for game in std::iter::once("9.9").chain(extra.iter().copied()) {
+        serve(
+            server,
+            delay,
+            &format!("/fabric/versions/loader/{game}"),
+            serde_json::to_vec(&list).expect("json"),
+        )
+        .await;
+    }
     serve(
         server,
         delay,

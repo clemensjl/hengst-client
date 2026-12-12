@@ -8,6 +8,9 @@ repository.workspace = true
 
 [features]
 dev-offline = []
+# `companion::e2e`: plan and install the Hengst mod by another manifest from another download
+# prefix. Only the desktop app's tests and its `e2e` build (debug only) turn it on.
+e2e = []
 
 [dependencies]
 base64.workspace = true

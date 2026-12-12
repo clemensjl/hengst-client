@@ -171,7 +171,7 @@ export const config: WebdriverIO.Config = {
     home = makeHome(setup.seed);
     process.env.HENGST_E2E_HOME = home;
     try {
-      mock = await startMock(setup.scenario, setup.mojangDelayMs);
+      mock = await startMock(setup.scenario, setup.mojangDelayMs, setup.companion);
     } catch (e) {
       await abortRun(`hengst-mock did not start: ${String(e)}`, false);
       return;

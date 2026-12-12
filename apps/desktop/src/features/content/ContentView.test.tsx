@@ -141,6 +141,7 @@ describe("Installed", () => {
       item("hand.jar", { origin: "manual", provider: null, title: null }),
       item("gone.jar", { missing: true, title: "Gone" }),
       item("pk.jar", { provider: "pack", title: "From pack" }),
+      item("hengst-mod-0.9.0+1.21.11.jar", { provider: "companion", title: "Hengst" }),
     ];
     render(
       <TooltipProvider>
@@ -154,6 +155,7 @@ describe("Installed", () => {
     expect(rows[1].textContent).toContain("hand.jar");
     expect(rows[2].textContent).toContain("File missing");
     expect(rows[3].textContent).toContain("From a modpack");
+    expect(rows[4].textContent).toContain("Hengst Client");
   });
 
   it("a mod added by hand shows its file name once", async () => {
