@@ -137,8 +137,15 @@ fn valid_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The profile service may name textures with plain `http://` on the texture host; those are moved
+/// to `https://` on the same host, everything else outside `TEXTURES_PREFIX` is dropped.
 fn texture(url: Option<String>) -> Option<String> {
-    url.filter(|u| {
+    const PLAIN: &str = "http://textures.minecraft.net/";
+    url.map(|u| match u.strip_prefix(PLAIN) {
+        Some(rest) => format!("{TEXTURES_PREFIX}{rest}"),
+        None => u,
+    })
+    .filter(|u| {
         u.len() <= URL_CHARS
             && u.starts_with(TEXTURES_PREFIX)
             && u.bytes().all(|b| b.is_ascii_graphic())

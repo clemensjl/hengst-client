@@ -109,6 +109,26 @@ fn skin_files_are_read_with_a_size_limit_and_never_through_a_link() {
     }
 }
 
+#[test]
+fn plain_http_texture_urls_of_the_texture_host_are_moved_to_https() {
+    assert_eq!(
+        texture(Some("http://textures.minecraft.net/texture/abc".into())).as_deref(),
+        Some("https://textures.minecraft.net/texture/abc")
+    );
+    assert_eq!(
+        texture(Some("https://textures.minecraft.net/texture/abc".into())).as_deref(),
+        Some("https://textures.minecraft.net/texture/abc")
+    );
+    for foreign in [
+        "http://textures.minecraft.net.evil.example/texture/abc",
+        "http://textures.minecraft.net@evil.example/x",
+        "HTTP://textures.minecraft.net/texture/abc",
+        "http://evil.example/http://textures.minecraft.net/",
+    ] {
+        assert_eq!(texture(Some(foreign.into())), None, "{foreign}");
+    }
+}
+
 #[tokio::test]
 async fn the_profile_lists_skins_and_capes_and_hides_foreign_urls_and_odd_ids() {
     let server = server_with_profile().await;
