@@ -6,7 +6,7 @@ import {
   LoaderCircleIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Delayed } from "@/components/Delayed";
 import { PathText } from "@/components/PathText";
@@ -26,9 +26,14 @@ import type { PrioritySetting } from "@/ipc/bindings/PrioritySetting";
 import type { JavaProblem } from "@/ipc/bindings/JavaProblem";
 import { api } from "@/ipc/client";
 import { errorOf } from "@/ipc/errors";
-import type { Lang } from "@/i18n";
+import { languageChoices } from "@/i18n";
 import type { ThemeSetting } from "@/theme/theme";
 import { useApp } from "@/stores/app";
+
+const LanguageSelect = lazy(() => import("./LanguageSelect"));
+
+/** DESIGN.md 11.7 "Language": up to this many languages segments, from one more a select. */
+const MAX_LANGUAGE_SEGMENTS = 4;
 
 /** DESIGN.md 11.7: the memory range, as Rust checks it too (`MEMORY_MB`). */
 const MEMORY_MIN = 512;
@@ -691,6 +696,47 @@ function OpenDataFolder() {
   );
 }
 
+/**
+ * DESIGN.md 11.7 "Language": System, then every language file by its own name. A saved code this
+ * version has no file for runs as System (`pickLanguage`), so System shows as chosen.
+ */
+function LanguageSetting({ saved, titleId }: { saved: string | null; titleId: string }) {
+  const { t } = useTranslation();
+  const update = useApp((s) => s.updateSettings);
+  const choices = languageChoices();
+  const shown = saved !== null && choices.some((c) => c.code === saved) ? saved : "system";
+  // "system" cannot be a language code (two or three letters).
+  const choice = useChoice<string>(shown, (v) =>
+    update({ language: v === "system" ? { op: "clear" } : { op: "set", value: v } }),
+  );
+  const options: SegmentOption<string>[] = [
+    { value: "system", label: t("settings.language.system") },
+    ...choices.map((c) => ({ value: c.code, label: c.name })),
+  ];
+  return (
+    <>
+      {choices.length <= MAX_LANGUAGE_SEGMENTS ? (
+        <Segments
+          value={choice.value}
+          options={options}
+          onChange={choice.choose}
+          labelledBy={titleId}
+        />
+      ) : (
+        <Suspense fallback={<div className="h-10 w-60" />}>
+          <LanguageSelect
+            value={choice.value}
+            options={options}
+            onChange={(v) => void choice.choose(v)}
+            labelledBy={titleId}
+          />
+        </Suspense>
+      )}
+      <HelpLine failed={choice.failed} slow={choice.slow} />
+    </>
+  );
+}
+
 function SettingsSkeleton() {
   return (
     <Delayed>
@@ -718,18 +764,10 @@ export function SettingsView() {
     if (info.status === "idle") void loadInfo();
   }, [info.status, loadInfo]);
 
-  const language = useChoice<Lang | "system">(settings?.language ?? "system", (v) =>
-    update({ language: v === "system" ? { op: "clear" } : { op: "set", value: v } }),
-  );
   const theme = useChoice<ThemeSetting>(settings?.theme ?? "system", (v) => update({ theme: v }));
 
   if (!settings) return <SettingsSkeleton />;
 
-  const languages: SegmentOption<Lang | "system">[] = [
-    { value: "system", label: t("settings.language.system") },
-    { value: "de", label: t("settings.language.de") },
-    { value: "en", label: t("settings.language.en") },
-  ];
   const themes: SegmentOption<ThemeSetting>[] = [
     { value: "system", label: t("settings.theme.system") },
     { value: "light", label: t("settings.theme.light") },
@@ -758,13 +796,7 @@ export function SettingsView() {
   return (
     <div className="flex max-w-160 flex-col gap-12">
       <Section title={t("settings.language.title")} titleId={ids[0]}>
-        <Segments
-          value={language.value}
-          options={languages}
-          onChange={language.choose}
-          labelledBy={ids[0]}
-        />
-        <HelpLine failed={language.failed} slow={language.slow} />
+        <LanguageSetting saved={settings.language} titleId={ids[0]} />
       </Section>
       <Section title={t("settings.theme.title")} titleId={ids[1]}>
         <Segments

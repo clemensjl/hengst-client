@@ -83,6 +83,33 @@ describe("settings", () => {
     await expect(await byRole("textbox", "Arbeitsspeicher")).toHaveValue("3072");
   });
 
+  it("lists every language by its own name, and System clears the saved one", async () => {
+    // Still in German from the test before. The language group is the first one (Theme has a
+    // "System" too); its entries are System, then the languages by their own names.
+    const LANGUAGE_GROUP = '[role="radiogroup"]';
+    const labels = await browser.execute((group) => {
+      const radios = document.querySelector(group)?.querySelectorAll('[role="radio"]') ?? [];
+      return Array.from(radios, (r) => (r.textContent ?? "").trim());
+    }, LANGUAGE_GROUP);
+    expect(labels).toEqual(["System", "Deutsch", "English"]);
+
+    // System: the setting is cleared, the UI follows the Windows display language (de or en).
+    await (await byRole("radio", "System", undefined, LANGUAGE_GROUP)).click();
+    await browser.waitUntil(() => settingsFile().language == null, {
+      timeoutMsg: "the language was not cleared",
+    });
+    expect(["de", "en"]).toContain(await browser.execute(() => document.documentElement.lang));
+
+    // English, at once and without a reload; then back by keyboard (arrows choose in the group).
+    await (await byRole("radio", "English", undefined, LANGUAGE_GROUP)).click();
+    await expect($("header h1")).toHaveText("Settings");
+    expect(await browser.execute(() => document.documentElement.lang)).toBe("en");
+    await browser.waitUntil(() => settingsFile().language === "en");
+    await browser.keys("ArrowLeft");
+    await expect($("header h1")).toHaveText("Einstellungen");
+    await browser.waitUntil(() => settingsFile().language === "de");
+  });
+
   it("logged no Content Security Policy violation", async () => {
     expect(await cspViolations()).toEqual([]);
   });

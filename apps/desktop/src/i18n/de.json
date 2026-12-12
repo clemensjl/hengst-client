@@ -1,4 +1,5 @@
 {
+  "language.name": "Deutsch",
   "common.retry": "Erneut versuchen",
   "common.devBuild": "Entwicklungs-Build",
   "common.saving": "Wird gespeichert…",
@@ -7,8 +8,6 @@
   "nav.settings": "Einstellungen",
   "settings.language.title": "Sprache",
   "settings.language.system": "System",
-  "settings.language.de": "Deutsch",
-  "settings.language.en": "English",
   "settings.theme.title": "Design",
   "settings.theme.system": "System",
   "settings.theme.light": "Hell",

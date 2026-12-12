@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import de from "./de.json";
 import en from "./en.json";
-import i18n, { initI18n, LANGUAGES, pickLanguage } from "./index";
+import i18n, { initI18n, languageChoices, LANGUAGES, pickLanguage } from "./index";
 
 /** Every language file next to this test, by code. */
 const languageFiles = Object.fromEntries(
@@ -33,6 +33,7 @@ const PREFIXES = [
   "bench.",
   "servers.",
   "skins.",
+  "language.",
 ];
 const both = [...flat(de), ...flat(en)];
 
@@ -130,6 +131,30 @@ describe("translations", () => {
     expect(pickLanguage("pt-BR", "de-AT", files)).toBe("de");
     expect(pickLanguage("it", "ja-JP", files)).toBe("en");
     expect(pickLanguage("", "fr-FR", files)).toBe("fr");
+  });
+
+  it("every language names itself in its own file", () => {
+    for (const [lang, data] of Object.entries(languageFiles)) {
+      expect(data["language.name"]?.trim(), lang).toBeTruthy();
+    }
+    expect(de["language.name"]).toBe("Deutsch");
+    expect(en["language.name"]).toBe("English");
+  });
+
+  it("the choices are every file with its own name, sorted by that name", () => {
+    expect(languageChoices()).toEqual([
+      { code: "de", name: "Deutsch" },
+      { code: "en", name: "English" },
+    ]);
+    // The name never follows the UI language.
+    initI18n("en", "en-US");
+    expect(languageChoices()[0].name).toBe("Deutsch");
+    // A code without a name shows as its code.
+    expect(languageChoices(["en", "xx", "de"]).map((c) => c.name)).toEqual([
+      "Deutsch",
+      "English",
+      "xx",
+    ]);
   });
 
   it("<html lang> follows the language in use", () => {

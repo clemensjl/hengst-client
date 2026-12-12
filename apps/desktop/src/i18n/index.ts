@@ -17,6 +17,23 @@ const resources = Object.fromEntries(
  * a test); any other language falls back to English key by key. */
 export const LANGUAGES: readonly string[] = Object.keys(resources).sort();
 
+/**
+ * What the settings offer: every language with its own name (`language.name` in its own file, the
+ * code without one), sorted by that name.
+ */
+export function languageChoices(
+  available: readonly string[] = LANGUAGES,
+): { code: string; name: string }[] {
+  return available
+    .map((code) => ({ code, name: NAMES[code] ?? code }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Each file's own name, read once: i18next changes the resource objects it is given. */
+const NAMES: Record<string, string | undefined> = Object.fromEntries(
+  Object.entries(resources).map(([code, { translation }]) => [code, translation["language.name"]]),
+);
+
 /** A language code as the settings store it (`de`, `pt-BR`); there may be no file for it. */
 export type Lang = string;
 
