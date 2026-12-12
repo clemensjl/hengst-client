@@ -332,6 +332,7 @@ const SETUPS: Record<string, SpecSetup> = {
   "run-lock.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
   "backups.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
   "crash.e2e.ts": { scenario: "ok", seed: seedCrash },
+  "servers.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
   // Performance settings: a start with the graphics switch on (written to the e2e file store).
   "settings-perf.e2e.ts": { scenario: "ok", seed: seedGame({ devAccount: true }) },
   // A stored Java path on a network share: refused before any file-system call.

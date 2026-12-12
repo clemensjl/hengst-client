@@ -139,8 +139,13 @@ interface AppState {
   closeQuit: (id: number) => void;
   /** Loads the game state; an event that arrives meanwhile wins over the answer. */
   loadGame: () => Promise<void>;
-  /** Starts the instance; a second call while a start of this page runs does nothing. */
-  startGame: (instanceId: string) => Promise<void>;
+  /**
+   * Starts the instance; a second call while a start of this page runs does nothing. With `join`
+   * (an address of its server lists) the game joins that server right after the start. Resolves
+   * with the refusal when nothing started; a refused join is left to its caller to show (it is
+   * not the start page's `launchError`).
+   */
+  startGame: (instanceId: string, join?: string) => Promise<ErrorDto | null>;
   cancelStart: () => Promise<void>;
   stopGame: () => Promise<void>;
   forceStopGame: () => Promise<void>;
@@ -456,8 +461,8 @@ export const useApp = create<AppState>()((set, get) => ({
     }
   },
 
-  startGame: async (instanceId) => {
-    if (get().launch) return;
+  startGame: async (instanceId, join) => {
+    if (get().launch) return null;
     launchTokens += 1;
     const token = launchTokens;
     set({
@@ -466,11 +471,21 @@ export const useApp = create<AppState>()((set, get) => ({
       playActionError: null,
     });
     try {
-      await api.play(instanceId, (e) => onPlayEvent(token, e));
+      const onEvent = (e: PlayEvent) => onPlayEvent(token, e);
+      await (join === undefined
+        ? api.play(instanceId, onEvent)
+        : api.playJoin(instanceId, join, onEvent));
+      return null;
     } catch (e) {
       // Refused before anything started (busy, unknown instance): no event follows.
+      const error = errorOf(e);
       if (get().launch?.token === token)
-        set({ launch: null, launchError: { error: errorOf(e), installLog: null } });
+        set(
+          join === undefined
+            ? { launch: null, launchError: { error, installLog: null } }
+            : { launch: null },
+        );
+      return error;
     }
   },
 

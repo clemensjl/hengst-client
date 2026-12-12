@@ -79,7 +79,7 @@ describe("Backups entry", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((i) => i.textContent),
-    ).toEqual(["Open folder", "Backups…", "Crash cause…", "Delete"]);
+    ).toEqual(["Open folder", "Backups…", "Crash cause…", "Servers…", "Delete"]);
     fireEvent.keyDown(menu, { key: "Escape" });
     const broken = await openMenu("Bad");
     expect(within(broken).queryByRole("menuitem", { name: "Backups…" })).toBeNull();

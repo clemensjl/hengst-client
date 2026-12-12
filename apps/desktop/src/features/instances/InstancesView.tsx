@@ -16,6 +16,7 @@ import { useApp, type InstanceFocus } from "@/stores/app";
 import { useCreateDialogHost } from "./CreateDialogHost";
 import { BackupsDialog } from "@/features/backups/BackupsDialog";
 import { CrashDialog } from "@/features/crash/CrashDialog";
+import { ServersDialog } from "@/features/servers/ServersDialog";
 import { DeleteInstanceDialog } from "./DeleteInstanceDialog";
 import { InstanceRow, NARROW_GRID, ROW_GRID } from "./InstanceRow";
 import { effectiveSelection } from "./selection";
@@ -183,6 +184,10 @@ export function InstancesView() {
     instance: InstanceDto;
     returnTo: HTMLElement | null;
   } | null>(null);
+  const [servers, setServers] = useState<{
+    instance: InstanceDto;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   // An action on a row that failed (open folder, select); it shows above the list.
   const [actionError, setActionError] = useState<{ error: ErrorDto; folder: boolean } | null>(null);
   const parts = useRef(new Map<string, { row?: HTMLElement; action?: HTMLElement }>());
@@ -291,6 +296,7 @@ export function InstancesView() {
                   onOpenFolder={(id) => void openFolder(id)}
                   onBackups={(instance, returnTo) => setBackups({ instance, returnTo })}
                   onCrash={(instance, returnTo) => setCrash({ instance, returnTo })}
+                  onServers={(instance, returnTo) => setServers({ instance, returnTo })}
                   onDelete={requestDelete}
                   register={register}
                 />
@@ -324,6 +330,14 @@ export function InstancesView() {
           instance={crash.instance}
           returnTo={crash.returnTo}
           onClosed={() => setCrash(null)}
+        />
+      )}
+      {servers && (
+        <ServersDialog
+          key={servers.instance.id}
+          instance={servers.instance}
+          returnTo={servers.returnTo}
+          onClosed={() => setServers(null)}
         />
       )}
     </>

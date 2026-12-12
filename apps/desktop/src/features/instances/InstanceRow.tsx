@@ -3,6 +3,7 @@ import {
   CheckIcon,
   EllipsisIcon,
   FolderOpenIcon,
+  ServerIcon,
   StethoscopeIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -44,6 +45,8 @@ interface Props {
   onBackups: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Opens the crash cause of a readable instance; `from` is where focus returns. */
   onCrash: (instance: InstanceDto, from: HTMLElement | null) => void;
+  /** Opens the server lists of a readable instance; `from` is where focus returns. */
+  onServers: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Asks to delete; `from` is where focus returns when the dialog is left without deleting. */
   onDelete: (instance: InstanceDto, from: HTMLElement | null) => void;
   /** Hands the row button and the action button to the view, which moves focus between rows. */
@@ -59,6 +62,7 @@ export function InstanceRow({
   onOpenFolder,
   onBackups,
   onCrash,
+  onServers,
   onDelete,
   register,
 }: Props) {
@@ -215,6 +219,12 @@ export function InstanceRow({
             <DropdownMenuItem onClick={() => onCrash(instance, actionRef.current)}>
               <StethoscopeIcon aria-hidden="true" />
               {t("instances.crash")}
+            </DropdownMenuItem>
+          )}
+          {readable && (
+            <DropdownMenuItem onClick={() => onServers(instance, actionRef.current)}>
+              <ServerIcon aria-hidden="true" />
+              {t("instances.servers")}
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
