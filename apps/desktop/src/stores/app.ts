@@ -47,7 +47,8 @@ export type AccountDialog =
   /** `resign`: the account that is asked to sign in again. `id` tells one opening from the next. */
   | { kind: "signIn"; resign: { id: string; name: string } | null; id: number }
   | { kind: "noClientId" }
-  | { kind: "remove"; account: AccountDto };
+  | { kind: "remove"; account: AccountDto }
+  | { kind: "skins"; account: AccountDto };
 
 /** What the create dialog keeps when it is closed without creating (DESIGN.md 10.9). */
 export interface InstanceDraft {
@@ -177,6 +178,8 @@ interface AppState {
   openSignIn: (resign: { id: string; name: string } | null, from?: HTMLElement | null) => void;
   openNoClientId: () => void;
   openRemoveAccount: (account: AccountDto) => void;
+  /** DESIGN.md 11.23: skin and cape of a Microsoft account. */
+  openSkins: (account: AccountDto) => void;
   closeAccountDialog: () => void;
   /** Loads the instance list; the list shown so far stays while it loads and on a failure. */
   loadInstances: () => Promise<void>;
@@ -428,6 +431,7 @@ export const useApp = create<AppState>()((set, get) => ({
     set({ accountDialog: { kind: "noClientId" } });
   },
   openRemoveAccount: (account) => set({ accountDialog: { kind: "remove", account } }),
+  openSkins: (account) => set({ accountDialog: { kind: "skins", account } }),
   closeAccountDialog: () => set({ accountDialog: null }),
 
   loadInstances: async () => {

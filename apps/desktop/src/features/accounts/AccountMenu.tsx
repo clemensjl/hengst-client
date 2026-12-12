@@ -1,4 +1,4 @@
-import { LogOutIcon, RefreshCwIcon, UserPlusIcon } from "lucide-react";
+import { LogOutIcon, RefreshCwIcon, ShirtIcon, UserPlusIcon } from "lucide-react";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/Badge";
@@ -79,13 +79,19 @@ function SignOutItem({ account }: { account: AccountDto }) {
   );
 }
 
-/** DESIGN.md 10.3: the accounts as a radio group, "Add account", and the sign-out submenu. */
+/**
+ * DESIGN.md 10.3: the accounts as a radio group, "Skin and cape…" for the selected Microsoft
+ * account (11.23), "Add account", and the sign-out submenu.
+ */
 export function AccountMenuContent({ accounts }: { accounts: AccountDto[] }) {
   const { t } = useTranslation();
   const openSignIn = useApp((s) => s.openSignIn);
-  const selected = accounts.find((a) => a.selected)?.id ?? "";
-  // The development account has nothing to sign out of.
+  const openSkins = useApp((s) => s.openSkins);
+  const chosen = accounts.find((a) => a.selected);
+  const selected = chosen?.id ?? "";
+  // The development account has nothing to sign out of and no skin to change.
   const signOutable = accounts.filter((a) => a.kind === "microsoft");
+  const skinnable = chosen?.kind === "microsoft" && !chosen.signInRequired ? chosen : null;
   return (
     <DropdownMenuContent align="end" aria-label={t("accounts.menu")}>
       <DropdownMenuRadioGroup value={selected}>
@@ -94,6 +100,12 @@ export function AccountMenuContent({ accounts }: { accounts: AccountDto[] }) {
         ))}
       </DropdownMenuRadioGroup>
       <DropdownMenuSeparator />
+      {skinnable && (
+        <DropdownMenuItem onClick={() => openSkins(skinnable)}>
+          <ShirtIcon aria-hidden="true" />
+          {t("accounts.skins")}
+        </DropdownMenuItem>
+      )}
       {/* Stays enabled without a client id: the store then shows the no-client-id dialog. */}
       <DropdownMenuItem onClick={() => openSignIn(null)}>
         <UserPlusIcon aria-hidden="true" />

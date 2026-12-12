@@ -1,3 +1,4 @@
+import { SkinsDialog } from "@/features/skins/SkinsDialog";
 import { useApp } from "@/stores/app";
 import { NoClientIdDialog } from "./NoClientIdDialog";
 import { RemoveAccountDialog } from "./RemoveAccountDialog";
@@ -16,5 +17,7 @@ export function AccountDialogs() {
       return <NoClientIdDialog onClosed={close} />;
     case "remove":
       return <RemoveAccountDialog account={dialog.account} onClosed={close} />;
+    case "skins":
+      return <SkinsDialog account={dialog.account} onClosed={close} />;
   }
 }
