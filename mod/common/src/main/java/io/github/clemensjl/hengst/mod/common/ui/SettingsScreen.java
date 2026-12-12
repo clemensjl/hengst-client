@@ -1,11 +1,15 @@
 package io.github.clemensjl.hengst.mod.common.ui;
 
 import io.github.clemensjl.hengst.mod.common.I18n;
+import io.github.clemensjl.hengst.mod.common.chat.ChatText;
 import io.github.clemensjl.hengst.mod.common.config.ModuleConfig;
 import io.github.clemensjl.hengst.mod.common.config.ProfileStore;
 import io.github.clemensjl.hengst.mod.common.feature.Feature;
 import io.github.clemensjl.hengst.mod.common.feature.FeatureGroup;
 import io.github.clemensjl.hengst.mod.common.feature.OptionSpec;
+import io.github.clemensjl.hengst.mod.common.feature.VanillaTweak;
+import io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak;
+import io.github.clemensjl.hengst.mod.common.hud.CrosshairModel;
 import io.github.clemensjl.hengst.mod.common.hud.HudModule;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.UiKey;
@@ -41,6 +45,9 @@ public final class SettingsScreen implements UiScreen {
     private static final int NOTICE = 0xFFAAAAAA;
     private static final int GROUP_TEXT = 0xFFAAAAAA;
     private static final String[] NO_LINES = new String[0];
+    // Crosshair preview box: tall enough for the largest crosshair (21 px each way from the centre) on a sky-like blue.
+    private static final int PREVIEW_H = 44;
+    private static final int PREVIEW_BG = 0xFF5B7FA6;
 
     private static final String[] COLOR_KEYS = {"white", "yellow", "lime", "aqua", "red", "orange", "gray", "black"};
     private static final int[] COLORS = {
@@ -60,6 +67,11 @@ public final class SettingsScreen implements UiScreen {
     private final String confirmLabel;
     private final Set<String> unsupportedWarned = new HashSet<String>();
     private ButtonWidget deleteButton;
+    // M6: the search field (bottom left, beside Done), its query, and the text fields of the selected feature's options.
+    private static final int MAX_SEARCH = 32;
+    private final TextFieldWidget search;
+    private String query = "";
+    private final List<TextFieldWidget> optionFields = new ArrayList<TextFieldWidget>();
     private boolean confirmDelete;
     private boolean closed;
 
@@ -75,6 +87,9 @@ public final class SettingsScreen implements UiScreen {
     // The selected feature's hint above its options: wrapped to the option panel, rebuilt on selection and layout.
     private String[] hintLines = NO_LINES;
     private boolean hintDirty = true;
+    // The crosshair preview: top of its box, -1 while the selected feature is not the crosshair.
+    private final CrosshairModel preview = new CrosshairModel();
+    private int previewY = -1;
     private int optX;
     private int optW;
     private int listH;
@@ -95,11 +110,26 @@ public final class SettingsScreen implements UiScreen {
                 close();
             }
         });
+        // M6: the search below the feature list filters it by the shown name (a literal, case-insensitive contains).
+        this.search = new TextFieldWidget("", i18n.get("hengst.search"), MAX_SEARCH, "", new Consumer<String>() {
+            @Override
+            public void accept(String s) {
+                query = s.trim().toLowerCase(Locale.ROOT);
+                buildFeatureRows();
+            }
+        });
+        buildFeatureRows();
+        refresh();
+        model.warnLoadProblems();
+    }
+
+    /** The feature list under the current search query; a group heading only above a group with a match. */
+    private void buildFeatureRows() {
         List<Widget> rows = new ArrayList<Widget>();
         for (FeatureGroup group : FeatureGroup.values()) {
             boolean headed = false;
             for (Feature f : model.features()) {
-                if (f.group() != group) {
+                if (f.group() != group || !matchesSearch(f)) {
                     continue;
                 }
                 if (!headed) {
@@ -110,8 +140,12 @@ public final class SettingsScreen implements UiScreen {
             }
         }
         featureList.setWidgets(rows, ROW);
-        refresh();
-        model.warnLoadProblems();
+        featureList.reset();
+    }
+
+    private boolean matchesSearch(Feature f) {
+        return query.isEmpty() || ChatText.containsIgnoreCase(i18n.get("hengst.feature." + f.id()), query)
+                || ChatText.containsIgnoreCase(f.id(), query);
     }
 
     /** Rebuilds everything that depends on the active profile. */
@@ -190,12 +224,29 @@ public final class SettingsScreen implements UiScreen {
 
     private void buildOptions() {
         hintDirty = true;
+        optionFields.clear();
         List<Widget> out = new ArrayList<Widget>();
         final Feature f = model.selected();
+        if (f != null && model.canLockHere(f)) {
+            // The player's own off switch for this server (spec 9.2): only stricter, stored in settings.json.
+            out.add(new ToggleWidget(i18n.get("hengst.lock.own"), new BooleanSupplier() {
+                @Override
+                public boolean getAsBoolean() {
+                    return model.ownLocked(f);
+                }
+            }, new Consumer<Boolean>() {
+                @Override
+                public void accept(Boolean b) {
+                    model.setOwnLocked(f, b);
+                    hintDirty = true;
+                }
+            }));
+        }
         if (f != null) {
             final String id = f.id();
-            // Background, shadow and colour style the HUD text; a feature that is not a HUD module has no use for them.
-            if (f.group() == FeatureGroup.HUD || f instanceof HudModule) {
+            // Background, shadow and colour style the HUD text; a feature that is not a HUD module has no use for them,
+            // and neither has a tweak of an element the game draws itself.
+            if ((f.group() == FeatureGroup.HUD || f instanceof HudModule) && !(f instanceof VanillaTweak)) {
                 out.add(new ToggleWidget(i18n.get("hengst.option.background"), new BooleanSupplier() {
                     @Override
                     public boolean getAsBoolean() {
@@ -222,7 +273,7 @@ public final class SettingsScreen implements UiScreen {
                 }));
                 out.add(colorChoice(id));
             }
-            for (OptionSpec spec : f.options()) {
+            for (OptionSpec spec : model.options(f)) {
                 Widget w = optionWidget(id, spec);
                 if (w != null) {
                     out.add(w);
@@ -329,6 +380,19 @@ public final class SettingsScreen implements UiScreen {
                                 model.markChanged();
                             }
                         });
+            case TEXT: {
+                // The field keeps what is typed; the store gets it cleaned (no codes, trimmed, bounded) on every change.
+                TextFieldWidget field = new TextFieldWidget(label, "", spec.maxLength(),
+                        (String) model.config(id).option(spec), new Consumer<String>() {
+                            @Override
+                            public void accept(String s) {
+                                model.config(id).setOption(spec.key(), spec.coerce(s));
+                                model.markChanged();
+                            }
+                        });
+                optionFields.add(field);
+                return field;
+            }
             default:
                 if (unsupportedWarned.add(spec.kind().name())) {
                     model.log("Settings screen: option kind " + spec.kind() + " of " + id + "." + spec.key() + " is not supported");
@@ -349,6 +413,10 @@ public final class SettingsScreen implements UiScreen {
         done.h = DONE_H;
         done.x = sw - MARGIN - done.w;
         done.y = sh - MARGIN - DONE_H;
+        search.x = MARGIN;
+        search.y = done.y;
+        search.w = Math.max(0, Math.min(160, done.x - GAP - MARGIN));
+        search.h = DONE_H;
         // Bottom up: Done button, the failure sentence above it, the legal notice above that, then the lists.
         warnY = done.y - 2 - warnLines.length * lineHeight;
         noticeY = warnY - noticeLines.length * lineHeight;
@@ -366,10 +434,25 @@ public final class SettingsScreen implements UiScreen {
         hintDirty = false;
         Feature f = model.selected();
         String key = f == null ? null : f.hintKey();
+        String lockHost = f == null ? null : model.lockReason(f);
         hintLines = key == null ? NO_LINES : TextFit.wrap(c, i18n.get(key), optW);
+        if (lockHost != null) {
+            // The reason on lines of its own above the hint; the host is inserted by replace, never as a format string.
+            // A long host (up to 253 characters) is shortened in the middle to the panel width, for the display only.
+            String shownHost = TextFit.middle(c, lockHost, optW);
+            String[] reason = TextFit.wrap(c, i18n.get("hengst.lock.reason", shownHost), optW);
+            String[] both = new String[reason.length + hintLines.length];
+            System.arraycopy(reason, 0, both, 0, reason.length);
+            System.arraycopy(hintLines, 0, both, reason.length, hintLines.length);
+            hintLines = both;
+        }
         int hintH = hintLines.length == 0 ? 0 : hintLines.length * lineHeight + GAP;
-        int h = Math.max(ROW, listH - hintH);
-        optionList.setBounds(optX, LIST_Y + hintH, optW, h);
+        // The crosshair shows a preview of its options between the hint and the option rows.
+        boolean preview = f instanceof CrosshairTweak;
+        previewY = preview ? LIST_Y + hintH : -1;
+        int previewH = preview ? PREVIEW_H + GAP : 0;
+        int h = Math.max(ROW, listH - hintH - previewH);
+        optionList.setBounds(optX, LIST_Y + hintH + previewH, optW, h);
     }
 
     private void positionHeader() {
@@ -407,6 +490,13 @@ public final class SettingsScreen implements UiScreen {
         for (int k = 0; k < hintLines.length; k++) {
             c.text(hintLines[k], optX, LIST_Y + k * lineHeight, NOTICE, true);
         }
+        Feature selected = model.selected();
+        if (previewY >= 0 && selected != null) {
+            c.fill(optX, previewY, optX + optW, previewY + PREVIEW_H, PREVIEW_BG);
+            // rebuilds only when an option changed since the last frame
+            CrosshairTweak.configure(preview, model.config(selected.id()));
+            preview.draw(c, optX + optW / 2, previewY + PREVIEW_H / 2);
+        }
         for (int k = 0; k < noticeLines.length; k++) {
             c.text(noticeLines[k], MARGIN, noticeY + k * lineHeight, NOTICE, true);
         }
@@ -414,12 +504,20 @@ public final class SettingsScreen implements UiScreen {
             c.text(warnLines[k], MARGIN, warnY + k * lineHeight, WARNING, true);
         }
         done.render(c, mx, my);
+        search.render(c, mx, my);
     }
 
     @Override
     public boolean mouseClicked(int mx, int my, int button) {
         if (confirmDelete && !deleteButton.inside(mx, my)) {
             cancelConfirm();
+        }
+        // One focused text field at most: a click takes the focus from every field it is not inside.
+        for (int i = 0; i < optionFields.size(); i++) {
+            optionFields.get(i).setFocused(false);
+        }
+        if (search.mouseClicked(mx, my, button)) {
+            return true;
         }
         for (int i = 0; i < header.size(); i++) {
             if (header.get(i).mouseClicked(mx, my, button)) {
@@ -461,11 +559,40 @@ public final class SettingsScreen implements UiScreen {
         if (confirmDelete) {
             cancelConfirm();
         }
+        TextFieldWidget field = focusedField();
+        if (field != null) {
+            // Escape first leaves the field; the next one closes the screen.
+            if (key == UiKey.ESCAPE) {
+                field.setFocused(false);
+                return true;
+            }
+            if (field.keyPressed(key)) {
+                return true;
+            }
+        }
         if (key == UiKey.ESCAPE) {
             close();
             return true;
         }
         return false;
+    }
+
+    @Override
+    public boolean charTyped(char c) {
+        TextFieldWidget field = focusedField();
+        return field != null && field.charTyped(c);
+    }
+
+    private TextFieldWidget focusedField() {
+        if (search.focused()) {
+            return search;
+        }
+        for (int i = 0; i < optionFields.size(); i++) {
+            if (optionFields.get(i).focused()) {
+                return optionFields.get(i);
+            }
+        }
+        return null;
     }
 
     @Override
@@ -497,6 +624,10 @@ public final class SettingsScreen implements UiScreen {
         return done;
     }
 
+    TextFieldWidget searchField() {
+        return search;
+    }
+
     /** A group heading in the feature list: text only, no fill, not clickable. */
     private static final class GroupRow extends Widget {
         private final String name;
@@ -508,6 +639,11 @@ public final class SettingsScreen implements UiScreen {
         @Override
         public void render(Canvas c, int mx, int my) {
             c.text(fitted(c, name, w - 6), x + 4, y + (h - c.fontHeight()) / 2, GROUP_TEXT, true);
+        }
+
+        @Override
+        public String toString() {
+            return "group " + name;
         }
     }
 
@@ -545,7 +681,9 @@ public final class SettingsScreen implements UiScreen {
             toggle.h = h;
             toggle.render(c, mx, my);
             String s = fitted(c, name, w - TOGGLE_W - 6);
-            c.text(s, x + TOGGLE_W + 4, y + (h - c.fontHeight()) / 2, TEXT, true);
+            // A feature a server lock switches off is greyed; the reason stands above its options.
+            int colour = model.lockReason(feature) != null ? NOTICE : TEXT;
+            c.text(s, x + TOGGLE_W + 4, y + (h - c.fontHeight()) / 2, colour, true);
         }
 
         @Override
@@ -564,6 +702,11 @@ public final class SettingsScreen implements UiScreen {
             buildOptions();
             optionList.reset();
             return true;
+        }
+
+        @Override
+        public String toString() {
+            return "feature " + feature.id();
         }
     }
 }

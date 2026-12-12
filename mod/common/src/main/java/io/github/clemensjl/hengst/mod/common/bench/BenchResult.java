@@ -21,7 +21,10 @@ import java.util.Map;
  * {@code measureSeconds}, {@code degreesPerSecond}, {@code pitch}, {@code frames}, {@code durationMs},
  * {@code avgFps}, {@code onePercentLowFps}, {@code medianFrameMs}, {@code p99FrameMs}, {@code maxFrameMs},
  * {@code focusShare} (0 to 1), {@code gameVersion}, {@code javaVersion}, {@code gc} (names of the JVM's collectors),
- * {@code maxMemoryMb}, {@code modCount}, {@code renderer}. The statistics are defined in {@link BenchStats}.
+ * {@code maxMemoryMb}, {@code modCount}, {@code renderer}, {@code hud} (the config's HUD case, echoed),
+ * {@code measureStartMillis} and {@code measureEndMillis} (wall clock, milliseconds since the epoch, at the begin and
+ * end of the measurement; both 0 if it never began). The last three were added in Phase 7 under schema 1 (additive).
+ * The statistics are defined in {@link BenchStats}.
  */
 public final class BenchResult {
     static final int SCHEMA = 1;
@@ -58,7 +61,8 @@ public final class BenchResult {
         }
     }
 
-    static Map<String, Object> toJson(BenchConfig c, BenchStats s, List<String> problems, Environment env) {
+    static Map<String, Object> toJson(BenchConfig c, BenchStats s, List<String> problems, Environment env,
+            long measureStartMillis, long measureEndMillis) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
         m.put("schema", (long) SCHEMA);
         m.put("valid", problems.isEmpty());
@@ -84,6 +88,9 @@ public final class BenchResult {
         m.put("maxMemoryMb", env.maxMemoryMb);
         m.put("modCount", (long) env.modCount);
         m.put("renderer", env.renderer);
+        m.put("hud", c.hud().id());
+        m.put("measureStartMillis", measureStartMillis);
+        m.put("measureEndMillis", measureEndMillis);
         return m;
     }
 

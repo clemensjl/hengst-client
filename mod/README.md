@@ -38,11 +38,11 @@ In-game test of the modern mod (starts the game in a window, not part of `build`
 
 In-game test of the 1.8.9 mod: `./gradlew -p legacy gameTests` runs `runGameTest` (fresh run directory `legacy/build/run/gameTest`) and then `runGameTestRestart` (same directory, checks the saved layout). 1.8.9 has no client gametest API: a dev-only second mod (`legacy/src/gametest`, never in the jar) creates a flat world, feeds input events into LWJGL's queues and asserts on framebuffer screenshots in `legacy/build/run/gameTest/screenshots/`; a failed check exits the game with code 1. The game window opens on the desktop but never grabs the system cursor.
 
-The three in-game suites are `-p modern :26.3:clientGameTests`, `-p modern :1.21.11:clientGameTests` and `-p legacy gameTests`. Run them one at a time: each starts a game window, and two games or a game next to a Gradle build compete for memory. Each suite runs the seven M1a modules (and the M0 modules) one by one in a real world and checks the core's text and the framebuffer pixels (for ping and server address only that nothing is drawn in single player), and it measures the frame cost per module (spec 8.8).
+The three in-game suites are `-p modern :26.3:clientGameTests`, `-p modern :1.21.11:clientGameTests` and `-p legacy gameTests`. Run them one at a time: each starts a game window, and two games or a game next to a Gradle build compete for memory. Each suite runs the M0, M1a and M1b modules and the M2 tweaks one by one in a real world and checks the core's text and the framebuffer pixels (for ping and server address only that nothing is drawn in single player), and it measures the frame cost per module (spec 8.8).
 
 Production check (the built jar with Fabric API in Loom's production launch, intermediary names on 1.21.11): `./gradlew -p modern :<node>:runProductionClient -PwithGameTest` runs the same in-game test against the shipped jar; without `-PwithGameTest` it only starts the game.
 
-Result: `dist/hengst-mod-0.1.0+1.8.9.jar`, `dist/hengst-mod-0.1.0+1.21.11.jar`, `dist/hengst-mod-0.1.0+26.3.jar`.
+Result: `dist/hengst-mod-0.2.0+1.8.9.jar`, `dist/hengst-mod-0.2.0+1.21.11.jar`, `dist/hengst-mod-0.2.0+26.3.jar`.
 
 Unit tests of the adapters: `./gradlew -p legacy test`, `./gradlew -p modern :1.21.11:test`, `./gradlew -p modern :26.3:test`.
 
@@ -76,9 +76,9 @@ Put the jar for the game version into the instance's `mods/` folder together wit
 
 | Jar | Loader | API mod |
 |---|---|---|
-| `hengst-mod-0.1.0+1.8.9.jar` | Legacy Fabric, loader 0.20.1 or newer, Java 8 or newer | Legacy Fabric API 1.13.5 or newer |
-| `hengst-mod-0.1.0+1.21.11.jar` | Fabric, loader 0.20.1 or newer, Java 21 or newer | Fabric API 0.141.6+1.21.11 or newer |
-| `hengst-mod-0.1.0+26.3.jar` | Fabric, loader 0.20.1 or newer, Java 25 or newer | Fabric API 0.166.2+26.3 or newer |
+| `hengst-mod-0.2.0+1.8.9.jar` | Legacy Fabric, loader 0.20.1 or newer, Java 8 or newer | Legacy Fabric API 1.13.5 or newer |
+| `hengst-mod-0.2.0+1.21.11.jar` | Fabric, loader 0.20.1 or newer, Java 21 or newer | Fabric API 0.141.6+1.21.11 or newer |
+| `hengst-mod-0.2.0+26.3.jar` | Fabric, loader 0.20.1 or newer, Java 25 or newer | Fabric API 0.166.2+26.3 or newer |
 
 Use the Legacy Fabric API jar from Modrinth (it bundles the modules), not the `legacy-fabric-api` artifact from the Legacy Fabric Maven, which is an empty aggregator without them.
 
@@ -87,6 +87,81 @@ With the Hengst launcher: `hengst launch <version> --loader fabric` (or `legacy-
 Both keys open their screen only in a world with no other screen open. The stopwatch has two key bindings, "Stopwatch start/stop" and "Stopwatch reset", both unbound by default: bind them under Options > Controls in the category "Hengst" (the stopwatch's options in the settings say so). Do not put both on the same physical key: on 1.21.11 and 26.3 the stopwatch then toggles and resets in the same tick and ends stopped at zero, and on 1.8.9 only one of the two bindings receives the key.
 
 HUD modules added in M1a, all off at first start (enable them in the settings): Direction, Ping, Clock, Server address, Memory, Speed, Stopwatch (the stopwatch sits in the group Comfort, the others in HUD). Ping and Server address show something only on a multiplayer server. Coordinates, Direction and Speed show nothing while the server asks for reduced debug info (the game rule `reducedDebugInfo`, `reduced_debug_info` from 1.21.11) or the game's own reduced-debug-info option is set: the game's F3 screen hides the absolute position and the facing then (a chunk-relative position stays), and the mod hides Coordinates entirely, as well as Direction and Speed.
+
+HUD modules added in M1b (mod 0.2.0), all off at first start, on all three versions: Armor (equipped armor, optionally the main hand, with durability as a number, percent, number/maximum or not at all; yellow below 50 %, red below 25 %), Potion effects (icon, name with level and remaining time, sorted by time, unlimited last; on 1.21.11 and 26.3 the game's own effect icons at the top right are hidden while the module runs, option "Hide the game's effect icons"), Resource pack (the top active pack, "Pack: <name> (+n)"; read only after the resources were reloaded). Options and default places: specification section 7.4.
+
+Vanilla HUD tweaks added in M2 (also in 0.2.0), all off at first start; switched off, the game draws its own element unchanged: Scoreboard (scale, vertical offset, hide numbers, background opacity), Boss bar (scale, offset, hide), Tab ping (the latency in ms instead of the bars in the player list, coloured by threshold), Saturation (number or bar next to the hunger bar), Crosshair (cross, dot, cross with dot or circle; length, thickness, gap, colour, outline), Overlays (fire lower by 0 to 0.2, default 0.1; fire hidden only with fire resistance; pumpkin overlay hidden; on 1.21.11 and 26.3 the shield lower by 0 to 0.05, default 0.05). Details: specification section 7.5.
+
+Combat and movement features added in M3 (no version bump yet, the jars still say 0.2.0), all off at first start. **They have not run in the game yet**: they are covered by unit tests of the core and the adapters, and the in-game test steps are written and compile on all three versions, but no in-game suite has run them.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Combo (HUD) | yes | yes | yes | "Combo: 3": attacks the client sends on the same entity, at most 3 s apart; reset by own damage, a new world or switching it off. Counts sent attacks, not hits the server confirmed. |
+| Item counter (HUD) | arrows, potions | arrows, potions, totems | same as 1.21.11 | One line such as "Arrows: 79  Potions: 3  Totems: 1", read every 10 ticks; kinds with 0 hidden by default. |
+| Cooldowns (HUD) | not built (1.8.9 has no item cooldowns) | yes | yes | One row per cooldown group with the item icon and the seconds left, at most 10. |
+| Hit colour | yes | yes | yes | Colour (eight choices) and strength (0 to 100 %) of the hurt tint; the defaults are the game's red at 30 %. |
+| Old animations | yes | no | no | `block_hit`: the arm swings while blocking with a sword, as in 1.7. No other 1.7 animation is built. |
+| Toggle sprint/sneak (HUD, Comfort) | yes | yes | yes | Two own keys, unbound by default, toggle holding the game's sprint or sneak key; `always_sprint` holds sprint all the time. The key is released once when a screen opens or the feature ends. HUD line "Sprinting", "Auto sprint" or "Sneaking". |
+
+Options and default places: specification section 7.6.
+
+Camera features and server locks added in M4 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the locks have not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Reach (HUD) | yes | yes | yes | "Reach: 3.14": distance from the eyes to the point the crosshair hit, for the client's last attack, shown for 3 s. Display only. |
+| Zoom | yes | yes | yes | While its own key (unbound by default) is held, the world's field of view is divided by 2 to 10 (default 4); the mouse turns slower in the same ratio unless `slow_mouse` is off. |
+| Freelook | yes | yes | yes | While its own key (unbound by default) is held, the mouse turns only the camera; by default it switches to third person and back. |
+| Hitboxes | yes | yes | yes | The game's own hitboxes (F3+B): colour, filter for players, mobs and other entities, eye height box and view line on or off. |
+| Static FOV | yes | yes | yes | Sprinting, speed effects, flying and the bow no longer change the field of view (the spyglass keeps its zoom). |
+
+Server locks: a shipped list (`common/src/main/resources/hengst/server-restrictions.json`, every entry with its public rules page and check date) switches features off on servers that forbid them; today Hypixel (reach, freelook, minimap) and MCC Island (freelook). Lockable are reach, freelook, hitboxes, minimap, waypoints, combo, cooldowns, hit colour, old animations, toggle sprint and (since M6) auto text. A lock only switches off, never on, and ends when you leave or change the server. On any server each lockable feature also has an own "Off on this server" switch in the settings, saved per server. Single player and LAN have no locks. Details: specification sections 7.7 and 9.
+
+Chat and name features added in M6 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and AutoGG has not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Chat | yes | yes | yes | Time stamps, a repeated line replaced by one line with " (xN)", up to 1000 lines of history (default 300), and a search bar above the open chat that filters the shown lines (plain text, not a pattern). Nothing of the chat or the search is saved. |
+| Auto text | yes | yes | yes | AutoGG sends your own text (default "gg") when a server line starts with a trigger from the shipped list (`common/src/main/resources/hengst/autogg-triggers.json`, today Hypixel only). Three unbound keys send your own texts. Never a command (no leading '/'), at most 100 characters, at most one message per 3 s, AutoGG at most once per 10 s. Lockable per server. |
+| Own nametag | yes | yes | yes | Shows your own nametag in third person (not when invisible or with the HUD hidden). |
+| Nick hider | yes | yes | yes | Replaces your account name with a nick (default "You") in new chat lines, your tab list entry and your nametag, on your screen only. |
+
+The settings screen also gets a search field (bottom left) that filters the feature list, and text options with a text field. Details: specification section 7.9.
+
+World look features added in M5 (no version bump, still 0.2.0), all off at first start and none of them lockable. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the mixins have never been applied in a running game.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Fullbright | yes | yes | yes | Lights the world as night vision does, with a strength of 0 to 100 % (default 100). |
+| Block outline | yes | yes | yes | Colour and opacity (10 to 100 %, default 40 like the game) of the line around the targeted block. No fill. |
+| Item physics | yes | yes | yes | Dropped items stop bobbing and spinning; flat items lie on the ground, blocks stand. |
+| Particles | yes | yes | yes | Keeps 0 to 100 % of new particles (default 50); never adds any. The item pickup animation stays. |
+| Time | yes | yes | yes | Shows a fixed hour (default 12, noon) on the client only; the server's time is untouched. |
+| Weather | yes | yes | yes | Shows clear weather, rain or thunder on the client only. |
+| TNT countdown | yes | yes | yes | Seconds left above primed TNT, from the fuse the server already sends; green, yellow, red; never through blocks. |
+| Chunk borders | yes | yes | yes | Its own key (unbound by default) toggles the chunk borders: on 1.21.11 and 26.3 the game's own (as F3+G), on 1.8.9, which has none, own lines. Refused when the server asks for reduced debug info. |
+
+Options: specification section 7.8.
+
+Render effects added in M7 (no version bump, still 0.2.0), all off at first start and none of them lockable. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, the mixins have never been applied in a running game and the shaders have never been compiled.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Motion blur | yes | yes | yes | Blends each frame with the previous one (strength low, medium or high). The world only; HUD and menus stay sharp. Costs frame time; the trail is longer at high frame rates. |
+| Enchantment glint colour | yes | yes | no | Nine colours for the glint of items and armour. 26.3 draws the glint in its shaders without a colour input, so the feature is not offered there. |
+| Menu blur and GUI scale | yes | yes | yes | While on, a menu blur of 0 to 10 (default 5) and a GUI scale (the game's, auto or 1 to 6) replace the game's settings; the game's options stay unchanged. 1.8.9 has no menu blur of its own: the mod runs the game's blur shader behind screens while a world is open. |
+
+Resource packs can replace the mod's post effects and shaders (`assets/hengst/`) and, on 1.8.9, the game's `shaders/post/blur.json`; the game's own loader reads them. Options and details: specification section 7.10.
+
+Screenshots, waypoints and minimap added in M8 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the locks have not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Screenshot manager | yes | yes | yes | An unbound key opens a gallery of the PNG files in the instance's `screenshots` folder: pages of thumbnails, a click shows one larger. Read only: nothing is deleted, renamed, uploaded or copied to the clipboard. |
+| Waypoints | yes | yes | yes | An unbound key sets a waypoint where you stand, another opens the list (rename, hide, remove). One list per server and per single-player world, saved under `config/hengst/waypoints/` with hashed file names. Markers with name and distance are drawn for visible points of the current dimension. Lockable per server. |
+| Minimap | yes | yes | yes | A north-up map of the 128 x 128 blocks around you, from the surface of the chunks the game has loaded, with your waypoints as dots. No players, mobs or caves. Lockable per server. |
+
+Waypoint files are read with limits (64 KiB, 200 points, names of at most 32 characters); a damaged file is renamed to `.broken-<time>` and the list starts empty. Screenshots are decoded by the mod's own bounded PNG reader on one background thread ("Hengst IO"), the only thread the mod starts. Details: specification section 7.11.
 
 ## Known limitations
 
@@ -97,10 +172,24 @@ HUD modules added in M1a, all off at first start (enable them in the settings): 
 - After a profile or settings change the speed shows 0 for one tick, and ping and server address are blank for one tick.
 - The clock reads the system time zone once, when the mod loads; a time zone change of the operating system during a session is not followed (daylight saving changes are).
 - A font change through a resource pack without a language change leaves cached text widths stale until the next text or language change (no platform signal exists).
-- Proxy networks that switch the backend server behind one address are not detected as a server change. The server address is compared as typed, case-sensitive.
-- A feature that a server restriction would switch off while it is enabled in the configuration gets no "disabled" notification yet (a running stopwatch would keep running invisibly); to be defined with the restriction rules in M4.
+- Proxy networks that switch the backend server behind one address are not detected as a server change.
+- Server locks match the address as you typed it (normalised: lower case, port and trailing dot removed). A server reached through another address (an IP, a different domain, a proxy) is not recognised.
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
+- M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
+- M8: waypoint markers are drawn over the HUD, so blocks do not hide them. In the Nether the minimap shows the level of the player (up to 32 blocks below the head), not the roof; columns without a floor in that range stay dark. Screenshots cannot be deleted from the gallery. Screenshots above 4096 x 4096 pixels show a placeholder instead of a thumbnail.
+- M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced; a name glued to other letters or digits by a formatting code ("X§cSteve") is a different name and stays. The nick hider keeps the last replaced tab list name and nametag and compares the game's new name each frame by content, so a steady frame allocates nothing extra (unit test; not measured in game after the change).
+
+## What was verified (M1b and M2, mod 0.2.0)
+
+Checked on 2026-12-06 with the in-game suites on the development classes, run on a second, invisible Windows desktop of the same machine (no other game or build running):
+
+- 1.21.11 and 1.8.9: both phases green (every M0, M1a, M1b module and every M2 tweak, the saved layout after a restart, zero allocation in steady-state frames and in the key dispatch, the cost per module). Pixel checks cover armor with durability colour and percent style, effect icons, sort order and the unlimited glyph, hiding the game's effect icons (1.21.11), the resource pack name after a reload, the scoreboard's scale, offset and hidden numbers, the hidden boss bar, saturation next to the hunger bar (shown in a boat on 1.21.11, not on a horse with a health bar), the crosshair shape and colour, fire lower and hidden with fire resistance, the pumpkin overlay hidden, the shield lower (1.21.11).
+- 26.3: every functional step green; the measuring run at the end of the first phase and the restart phase did not run, because the bench mode on 26.3 waits for the window's input focus, which a window on the invisible desktop never gets. They need the visible desktop.
+
+Cost per frame (one run per version, median, microseconds; 1.8.9 / 1.21.11 / 26.3): four M0 modules 13.8 / 21.3 / 21.9 (budget 50), all fourteen 51.6 / 68.1 / 64.8 (budget 120), marginal Armor 8.0 / 11.9 / 9.8 and Potion effects 11.6 / 16.8 / 14.8 (budget 30), Resource pack 3.6 / 4.0 / 3.8 (budget 10). The judgement over at least three runs and the frame-time budget with the bench mode (spec 8.8) are still to do.
+
+Not verified: the resource pack generation after a language change on 1.21.11 and 26.3 (no test step); a server resource pack; the tab ping number itself and every other multiplayer check (they need a server); the crosshair while the chat is open (no test step); a separate cost measurement of the crosshair, saturation and tab ping hooks.
 
 ## What was verified (M1a)
 

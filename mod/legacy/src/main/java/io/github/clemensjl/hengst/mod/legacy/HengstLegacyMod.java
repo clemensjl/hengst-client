@@ -41,8 +41,10 @@ public final class HengstLegacyMod implements ClientModInitializer {
     static final int SITE_STOP = 2;
     static final int SITE_FRAME = 3;
     static final int SITE_MOUSE = 4;
+    static final int SITE_TWEAKS = 5;
     static final AdapterGuard GUARD = new AdapterGuard(
-            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button"}, new AdapterGuard.Log() {
+            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button", "vanilla tweaks"},
+            new AdapterGuard.Log() {
                 @Override
                 public void info(String message) {
                     LOGGER.info(message);
@@ -72,6 +74,13 @@ public final class HengstLegacyMod implements ClientModInitializer {
         // player list, see the mixin).
         boolean hooked = registerHooks(() -> {
             ClientTickEvents.END_CLIENT_TICK.register(HengstLegacyMod::onEndTick);
+            LegacyCombat.register();
+            // M4: the perspective freelook borrows, after the core's tick (LegacyCamera); the rest are mixins.
+            LegacyCamera.register();
+            // M5: the chunk border key, after the core's tick (LegacyWorld); the rest are mixins.
+            LegacyWorld.register();
+            // M7: the GUI scale rebuild of an open screen, after the core's tick (LegacyRender); the rest are mixins.
+            LegacyRender.register();
             // Legacy Fabric API injects this at the HEAD of MinecraftClient.stop(), which run() calls on the client
             // thread when the game loop ends (window closed, quit button), before Display.destroy and System.exit.
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstLegacyMod::onStopping);
@@ -139,7 +148,11 @@ public final class HengstLegacyMod implements ClientModInitializer {
             HUD_CANVAS.begin(mc.textRenderer, LegacyInput.guiSize(mc.width, scale),
                     LegacyInput.guiSize(mc.height, scale));
             GlStateManager.disableDepthTest();
+            LegacyMap.frameDelta(tickDelta);                        // M8: the camera of this frame for the markers
             core.onHudRender(HUD_CANVAS, tickDelta);
+            if (HUD_CANVAS.endPass()) {
+                GlStateManager.clear(256);                        // the items' depth, see LegacyCanvas.item
+            }
             GlStateManager.enableDepthTest();
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_HUD, e);
@@ -153,6 +166,7 @@ public final class HengstLegacyMod implements ClientModInitializer {
         try {
             LegacyKeys.dispatch(client);
             core.onClientTick();
+            LegacyChat.onTick(core, client);
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_TICK, e);
         }

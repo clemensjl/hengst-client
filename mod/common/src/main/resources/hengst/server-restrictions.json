@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "servers": [
+    {
+      "hosts": ["hypixel.net"],
+      "deny": ["reach", "freelook", "minimap"],
+      "source": "https://support.hypixel.net/hc/en-us/articles/6472550754962",
+      "checked": "2026-12-06"
+    },
+    {
+      "hosts": ["mccisland.net"],
+      "deny": ["freelook"],
+      "source": "https://support.mccisland.net/Approved-Minecraft-Mods-ce2abc6a9c47488ca9a8c5cb4fd9fcfd",
+      "checked": "2026-12-06"
+    }
+  ]
+}

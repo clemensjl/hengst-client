@@ -11,6 +11,14 @@ public interface Platform {
     /** A long-lived object; must not allocate per call. */
     InputView input();
 
+    /**
+     * The player's equipment and effects. A long-lived object; must not allocate per call. The default has nothing
+     * (adapters override it from M1b on).
+     */
+    default ItemView items() {
+        return ItemView.NONE;
+    }
+
     /** The config folder inside the game directory. */
     Path configDir();
 
@@ -35,4 +43,28 @@ public interface Platform {
      * re-entrantly.
      */
     void closeScreen();
+
+    /**
+     * M6: sends one chat message as the player (never a command: the core refuses texts that start with a slash, the
+     * adapter uses the game's chat path, not its command path). Client thread. True if the game took it; false without
+     * a connection. The default sends nothing.
+     */
+    default boolean sendChat(String message) {
+        return false;
+    }
+
+    /** M8: the loaded top surface of the current world (minimap). A long-lived object. The default has no world. */
+    default MapView map() {
+        return MapView.NONE;
+    }
+
+    /** M8: a new texture of the given size, or null if the version cannot make one. Client (render) thread. */
+    default DynamicImage createImage(int width, int height) {
+        return null;
+    }
+
+    /** M8: the game's screenshot folder of this instance, or null. Only read, never written by the mod. */
+    default Path screenshotsDir() {
+        return null;
+    }
 }

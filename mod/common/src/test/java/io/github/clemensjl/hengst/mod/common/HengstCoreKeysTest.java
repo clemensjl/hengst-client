@@ -71,7 +71,7 @@ class HengstCoreKeysTest {
     HengstCore start() { return HengstCore.start(platform, time, clock); }
 
     void startWithKeys() {
-        core = start(); platform.inWorld = true; f = new KeyFeature("keys", 47);
+        core = start(); platform.inWorld = true; f = new KeyFeature("keys", 91);
         core.activeProfile().module("keys").setEnabled(true);
         int base = core.keySpecs().size();
         core.registerForTest(f);
@@ -223,7 +223,7 @@ class HengstCoreKeysTest {
 
     @Test void a_throwing_press_handler_stops_neither_other_handlers_nor_later_presses_and_logs_once() {
         startWithKeys();
-        KeyFeature g = new KeyFeature("other", 48);
+        KeyFeature g = new KeyFeature("other", 58);
         int gBase = addSecond(g);
         f.failure = new IllegalStateException("boom");
         core.onFeatureKey(PRESS, true); core.onFeatureKey(PRESS, false);
@@ -236,7 +236,7 @@ class HengstCoreKeysTest {
 
     @Test void a_throwing_release_in_the_tick_does_not_stop_the_other_release() {
         startWithKeys();
-        KeyFeature g = new KeyFeature("other", 48);
+        KeyFeature g = new KeyFeature("other", 58);
         int gBase = addSecond(g);
         core.onFeatureKey(HOLD, true);
         core.onFeatureKey(gBase, true);
@@ -250,7 +250,7 @@ class HengstCoreKeysTest {
 
     @Test void a_second_feature_with_the_same_exception_class_is_logged_too() {
         startWithKeys();
-        KeyFeature g = new KeyFeature("other", 48);
+        KeyFeature g = new KeyFeature("other", 58);
         int gBase = addSecond(g);
         f.failure = new IllegalStateException("boom-f");
         g.failure = new IllegalStateException("boom-g");
@@ -276,12 +276,12 @@ class HengstCoreKeysTest {
         core = start(); platform.inWorld = true;
         int base = core.keySpecs().size();
         List<String> before = ids(core.keySpecs());
-        KeyFeature other = new KeyFeature("modernonly", 47, EnumSet.of(GameVersion.V26_3));
+        KeyFeature other = new KeyFeature("modernonly", 91, EnumSet.of(GameVersion.V26_3));
         core.activeProfile().module("modernonly").setEnabled(true);
         core.registerForTest(other);
         assertEquals(base, core.keySpecs().size());
         assertEquals(before, ids(core.keySpecs()));
-        KeyFeature mine = new KeyFeature("mine", 49);
+        KeyFeature mine = new KeyFeature("mine", 50); // the last number: 49 is chunk_borders since M5
         core.activeProfile().module("mine").setEnabled(true);
         core.registerForTest(mine);
         assertEquals(base + 2, core.keySpecs().size());
@@ -296,7 +296,7 @@ class HengstCoreKeysTest {
         platform.inWorld = true;
         platform.serverAddress = "blocked.example";
         core = HengstCore.start(platform, time, clock, WallClock.SYSTEM, policy);
-        f = new KeyFeature("keys", 47);
+        f = new KeyFeature("keys", 91);
         core.activeProfile().module("keys").setEnabled(true);
         int base = core.keySpecs().size();
         core.registerForTest(f);
@@ -357,7 +357,25 @@ class HengstCoreKeysTest {
         assertEquals("key.hengst.stopwatch.reset", core.keySpecs().get(3).translationKey());
         assertEquals(DefaultKey.NONE, core.keySpecs().get(2).defaultKey());
         assertEquals(DefaultKey.NONE, core.keySpecs().get(3).defaultKey());
-        assertEquals(4, core.keySpecs().size());
+        assertEquals(4, keyIndex("zoom.hold")); // M4, features 23 and 24: after the stopwatch (21)
+        assertEquals(5, keyIndex("freelook.hold"));
+        assertEquals("key.hengst.zoom.hold", core.keySpecs().get(4).translationKey());
+        assertEquals("key.hengst.freelook.hold", core.keySpecs().get(5).translationKey());
+        assertEquals(6, keyIndex("toggle_sprint.sprint")); // M3, feature 41: after them
+        assertEquals(7, keyIndex("toggle_sprint.sneak"));
+        assertEquals("key.hengst.toggle_sprint.sprint", core.keySpecs().get(6).translationKey());
+        assertEquals(8, keyIndex("screenshots.open")); // M8, features 43 and 44: after them
+        assertEquals(9, keyIndex("waypoints.add"));
+        assertEquals(10, keyIndex("waypoints.list"));
+        assertEquals("key.hengst.waypoints.add", core.keySpecs().get(9).translationKey());
+        assertEquals(11, keyIndex("auto_text.1")); // M6, feature 46: after them
+        assertEquals(12, keyIndex("auto_text.2"));
+        assertEquals(13, keyIndex("auto_text.3"));
+        assertEquals("key.hengst.auto_text.1", core.keySpecs().get(11).translationKey());
+        assertEquals(14, keyIndex("chunk_borders.toggle")); // M5, feature 49: last
+        assertEquals("key.hengst.chunk_borders.toggle", core.keySpecs().get(14).translationKey());
+        assertEquals(DefaultKey.NONE, core.keySpecs().get(14).defaultKey());
+        assertEquals(15, core.keySpecs().size());
     }
 
     @Test void one_press_through_the_core_toggles_once() {

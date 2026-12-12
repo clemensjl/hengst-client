@@ -48,7 +48,10 @@ class ModernKeysTest {
             for (KeySpec k : FeatureCatalog.keys(v)) {
                 ids.add(k.id());
             }
-            assertEquals(Arrays.asList("settings", "hud_editor", "stopwatch.toggle", "stopwatch.reset"), ids, v.toString());
+            assertEquals(Arrays.asList("settings", "hud_editor", "stopwatch.toggle", "stopwatch.reset",
+                    "zoom.hold", "freelook.hold", "toggle_sprint.sprint", "toggle_sprint.sneak",
+                    "screenshots.open", "waypoints.add", "waypoints.list",
+                    "auto_text.1", "auto_text.2", "auto_text.3", "chunk_borders.toggle"), ids, v.toString());
         }
     }
 
