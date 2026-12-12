@@ -12,5 +12,6 @@ pub mod open;
 pub mod packs;
 pub mod play;
 pub mod profiles;
+pub mod servers;
 pub mod settings;
 pub mod versions;

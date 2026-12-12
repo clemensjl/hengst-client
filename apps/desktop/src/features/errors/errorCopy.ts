@@ -85,6 +85,13 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   notEnoughSpace: keys("notEnoughSpace"),
   importInvalid: keys("importInvalid"),
   importTooLarge: keys("importTooLarge"),
+  serverListInvalid: keys("serverListInvalid"),
+  serverAddressInvalid: keys("serverAddressInvalid"),
+  serverNotFound: keys("serverNotFound"),
+  serverUnreachable: keys("serverUnreachable"),
+  serverTimeout: keys("serverTimeout"),
+  serverAnswerInvalid: keys("serverAnswerInvalid"),
+  joinUnsupported: keys("joinUnsupported"),
 };
 
 const REASONS = ["tooLarge", "binOff", "noBin", "inUse", "other", "unchecked"];

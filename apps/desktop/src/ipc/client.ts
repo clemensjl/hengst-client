@@ -46,11 +46,13 @@ import type { LoginMethod } from "./bindings/LoginMethod";
 import type { OpenTarget } from "./bindings/OpenTarget";
 import type { PackChoice } from "./bindings/PackChoice";
 import type { PackEvent } from "./bindings/PackEvent";
+import type { PingEvent } from "./bindings/PingEvent";
 import type { PlayEvent } from "./bindings/PlayEvent";
 import type { ProfileIdDto } from "./bindings/ProfileIdDto";
 import type { ProfilePlanDto } from "./bindings/ProfilePlanDto";
 import type { ProfilesDto } from "./bindings/ProfilesDto";
 import type { RestoredDto } from "./bindings/RestoredDto";
+import type { ServerDto } from "./bindings/ServerDto";
 import type { SettingsDto } from "./bindings/SettingsDto";
 import type { SettingsPatch } from "./bindings/SettingsPatch";
 import type { StopResult } from "./bindings/StopResult";
@@ -460,4 +462,45 @@ export const api = {
   /** Forgets a chosen folder and its previews. */
   importDiscard: (sourceId: string): Promise<boolean> =>
     guard(invoke<boolean>("import_discard", { sourceId })),
+  /** The instance's `servers.dat` in the game's order, without the entries the game hides. */
+  serversList: (instance: string): Promise<ServerDto[]> =>
+    guard(invoke<ServerDto[]>("servers_list", { instance })),
+  /** The launcher's favorites, in the order they were added. */
+  serversFavorites: (): Promise<ServerDto[]> => guard(invoke<ServerDto[]>("servers_favorites")),
+  /**
+   * Pings `addresses` (as the two lists gave them, at most 40; anything else is refused before a
+   * connection). `onEvent` gets one `answered` or `failed` per address, then `done`. At most four
+   * pings run at once in the whole app.
+   */
+  serversPing: (
+    instance: string,
+    addresses: string[],
+    onEvent: (e: PingEvent) => void,
+  ): Promise<number> => {
+    const channel = new Channel<PingEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("servers_ping", { instance, addresses, channel }));
+  },
+  /** `true` if the round was running; the addresses not yet pinged are left out, then `done`. */
+  serversPingCancel: (op: number): Promise<boolean> =>
+    guard(invoke<boolean>("servers_ping_cancel", { op })),
+  /** Adds a favorite (stored, not contacted); an address already there comes back as it is. */
+  serverFavoriteAdd: (name: string, address: string): Promise<ServerDto> =>
+    guard(invoke<ServerDto>("server_favorite_add", { name, address })),
+  /** Removes a favorite; the instances' own lists stay as they are. */
+  serverFavoriteRemove: (address: string): Promise<void> =>
+    guard(invoke<void>("server_favorite_remove", { address })),
+  /**
+   * `play`, joining `address` (from the instance's lists) right after the start; a favorite not
+   * yet in the instance's list is added there. `joinUnsupported` for a game version that cannot.
+   */
+  playJoin: (
+    instanceId: string,
+    address: string,
+    onEvent: (e: PlayEvent) => void,
+  ): Promise<number> => {
+    const channel = new Channel<PlayEvent>();
+    channel.onmessage = onEvent;
+    return guard(invoke<number>("play_join", { instanceId, address, channel }));
+  },
 };

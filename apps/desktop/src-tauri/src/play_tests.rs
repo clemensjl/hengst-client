@@ -976,6 +976,54 @@ async fn no_play_event_or_state_carries_the_token() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_favorite_passes_its_address_and_adds_it_to_the_instance_list() {
+    let fx = fixture(Login::Valid).await;
+    fx.script("args\nout END\nexit 0\n");
+    let address: hengst_core::servers::Address = "127.0.0.1:25570".parse().unwrap();
+    hengst_core::servers::add_favorite(&fx.state.paths, "Home", &address).unwrap();
+    let events: Seen<PlayEvent> = Arc::default();
+    let sink = events.clone();
+    let op = crate::commands::servers::join(
+        &fx.state,
+        ID.into(),
+        "127.0.0.1:25570".into(),
+        Arc::new(move |e| sink.lock().unwrap().push(e)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(ended(&events).await, PlayEvent::Started { .. }),
+        "{:?}",
+        events.lock().unwrap()
+    );
+    assert_eq!(events.lock().unwrap()[0], PlayEvent::Preparing { op });
+    fx.idle().await;
+    // Separate arguments, the address as the core writes it.
+    fx.line("ARG --quickPlayMultiplayer").await;
+    fx.line("ARG 127.0.0.1:25570").await;
+    let listed = hengst_core::servers::list(&fx.state.paths, ID).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].name.as_str(), listed[0].address.as_str()),
+        ("Home", "127.0.0.1:25570")
+    );
+    // A plain start joins nothing.
+    let (_, events) = fx.play().await;
+    ended(&events).await;
+    fx.idle().await;
+    let count = |text: &str| {
+        fx.lines
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, l)| l == text)
+            .count()
+    };
+    until("the second run's arguments", || count("END") == 2).await;
+    assert_eq!(count("ARG --quickPlayMultiplayer"), 1);
+}
+
 #[test]
 fn progress_maps_one_to_one_and_keeps_paths_out() {
     let root = Path::new(r"C:\Users\Mira_K\AppData\Roaming\HengstClient");

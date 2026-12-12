@@ -187,19 +187,26 @@ pub fn error_dto(e: &Error) -> ErrorDto {
             (ErrorCode::ImportInvalid, None)
         }
         Error::ImportTooLarge => (ErrorCode::ImportTooLarge, None),
+        // The reasons are the core's fixed English texts: in the detail only. The address of a
+        // server that is not found is the web view's own argument: no param needed.
+        Error::ServerListInvalid(_) => (ErrorCode::ServerListInvalid, None),
+        Error::ServerAddressInvalid => (ErrorCode::ServerAddressInvalid, None),
+        Error::ServerNotFound { .. } => (ErrorCode::ServerNotFound, None),
+        Error::ServerUnreachable => (ErrorCode::ServerUnreachable, None),
+        Error::ServerTimeout => (ErrorCode::ServerTimeout, None),
+        // Both read as "the answer could not be read" to the user.
+        Error::ServerAnswerInvalid(_) | Error::ServerAnswerTooLarge => {
+            (ErrorCode::ServerAnswerInvalid, None)
+        }
+        Error::JoinUnsupported { game } => {
+            put("game", game.clone());
+            (ErrorCode::JoinUnsupported, None)
+        }
         // Phase 8: the app has no view for these yet (the CLI has); codes of their own come with
         // the views.
-        Error::ServerListInvalid(_)
-        | Error::ServerAddressInvalid
-        | Error::ServerNotFound { .. }
-        | Error::ServerUnreachable
-        | Error::ServerTimeout
-        | Error::ServerAnswerInvalid(_)
-        | Error::ServerAnswerTooLarge
-        | Error::JoinUnsupported { .. }
-        | Error::SkinInvalid(_)
-        | Error::SkinsNeedMicrosoft
-        | Error::SkinsRateLimited => (ErrorCode::Internal, None),
+        Error::SkinInvalid(_) | Error::SkinsNeedMicrosoft | Error::SkinsRateLimited => {
+            (ErrorCode::Internal, None)
+        }
         Error::CompanionUnsupported { game, loader } => {
             loader_params(&mut put, loader, game);
             (ErrorCode::CompanionUnsupported, None)
@@ -1254,35 +1261,50 @@ mod mapping_tests {
             row(Error::ImportTooLarge, ErrorCode::ImportTooLarge, None, &[]),
             row(
                 Error::ServerListInvalid("too deep".into()),
-                ErrorCode::Internal,
+                ErrorCode::ServerListInvalid,
                 None,
                 &[],
             ),
-            row(Error::ServerAddressInvalid, ErrorCode::Internal, None, &[]),
+            row(
+                Error::ServerAddressInvalid,
+                ErrorCode::ServerAddressInvalid,
+                None,
+                &[],
+            ),
             row(
                 Error::ServerNotFound {
                     address: "localhost".into(),
                 },
-                ErrorCode::Internal,
+                ErrorCode::ServerNotFound,
                 None,
                 &[],
             ),
-            row(Error::ServerUnreachable, ErrorCode::Internal, None, &[]),
-            row(Error::ServerTimeout, ErrorCode::Internal, None, &[]),
+            row(
+                Error::ServerUnreachable,
+                ErrorCode::ServerUnreachable,
+                None,
+                &[],
+            ),
+            row(Error::ServerTimeout, ErrorCode::ServerTimeout, None, &[]),
             row(
                 Error::ServerAnswerInvalid("bad length".into()),
-                ErrorCode::Internal,
+                ErrorCode::ServerAnswerInvalid,
                 None,
                 &[],
             ),
-            row(Error::ServerAnswerTooLarge, ErrorCode::Internal, None, &[]),
             row(
-                Error::JoinUnsupported {
-                    game: "24w14a".into(),
-                },
-                ErrorCode::Internal,
+                Error::ServerAnswerTooLarge,
+                ErrorCode::ServerAnswerInvalid,
                 None,
                 &[],
+            ),
+            row(
+                Error::JoinUnsupported {
+                    game: "b1.7.3".into(),
+                },
+                ErrorCode::JoinUnsupported,
+                None,
+                &[("game", "b1.7.3")],
             ),
             row(
                 Error::SkinInvalid("not a PNG image".into()),
@@ -1673,10 +1695,17 @@ mod mapping_tests {
             ErrorCode::NotEnoughSpace => "notEnoughSpace",
             ErrorCode::ImportInvalid => "importInvalid",
             ErrorCode::ImportTooLarge => "importTooLarge",
+            ErrorCode::ServerListInvalid => "serverListInvalid",
+            ErrorCode::ServerAddressInvalid => "serverAddressInvalid",
+            ErrorCode::ServerNotFound => "serverNotFound",
+            ErrorCode::ServerUnreachable => "serverUnreachable",
+            ErrorCode::ServerTimeout => "serverTimeout",
+            ErrorCode::ServerAnswerInvalid => "serverAnswerInvalid",
+            ErrorCode::JoinUnsupported => "joinUnsupported",
         }
     }
 
-    const ALL_CODES: [ErrorCode; 79] = [
+    const ALL_CODES: [ErrorCode; 86] = [
         ErrorCode::Internal,
         ErrorCode::InvalidInput,
         ErrorCode::Network,
@@ -1756,6 +1785,13 @@ mod mapping_tests {
         ErrorCode::NotEnoughSpace,
         ErrorCode::ImportInvalid,
         ErrorCode::ImportTooLarge,
+        ErrorCode::ServerListInvalid,
+        ErrorCode::ServerAddressInvalid,
+        ErrorCode::ServerNotFound,
+        ErrorCode::ServerUnreachable,
+        ErrorCode::ServerTimeout,
+        ErrorCode::ServerAnswerInvalid,
+        ErrorCode::JoinUnsupported,
     ];
 
     #[test]

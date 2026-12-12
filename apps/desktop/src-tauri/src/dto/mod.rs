@@ -14,6 +14,7 @@ pub mod log;
 pub mod packs;
 pub mod play;
 pub mod profiles;
+pub mod servers;
 pub mod settings;
 pub mod versions;
 
@@ -138,4 +139,7 @@ pub const ALL_TYPES: &[Export] = &[
     import::ImportDroppedDto::export_all,
     import::ImportPreviewDto::export_all,
     import::ImportEvent::export_all,
+    servers::ServerDto::export_all,
+    servers::ServerStatusDto::export_all,
+    servers::PingEvent::export_all,
 ];

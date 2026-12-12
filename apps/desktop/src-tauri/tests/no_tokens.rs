@@ -718,6 +718,81 @@ async fn no_dto_or_event_contains_a_token() {
             seen.push(serde_json::to_string(e).unwrap());
         }
     }
+    // The server lists of the instance with the fake token, a ping of a local mock and a join of
+    // it (its start fails before any download: no network).
+    {
+        state.game.set_preparer(Arc::new(|_| {
+            Box::pin(async { Err(hengst_core::Error::UnknownVersion("9.9".into())) })
+        }));
+        use hengst_desktop_lib::commands::servers;
+        use hengst_desktop_lib::dto::play::PlayEvent;
+        use hengst_desktop_lib::dto::servers::PingEvent;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut got = [0u8; 512];
+            let _ = sock.read(&mut got).await;
+            let json = r#"{"description":"Mira_K server","players":{"max":20,"online":1}}"#;
+            let mut packet = vec![json.len() as u8 + 2, 0, json.len() as u8];
+            packet.extend(json.as_bytes());
+            let _ = sock.write_all(&packet).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        });
+        let added = servers::favorite_add(&state, "Mira_K fav".into(), address.clone())
+            .await
+            .unwrap();
+        seen.push(serde_json::to_string(&added).unwrap());
+        seen.push(serde_json::to_string(&servers::favorites(&state).await.unwrap()).unwrap());
+        seen.push(
+            serde_json::to_string(&servers::list(&state, "9.9".into()).await.unwrap()).unwrap(),
+        );
+        let pings: Arc<Mutex<Vec<PingEvent>>> = Arc::default();
+        let sink = pings.clone();
+        servers::ping(
+            &state,
+            "9.9".into(),
+            vec![address.clone()],
+            Arc::new(move |e| sink.lock().unwrap().push(e)),
+        )
+        .await
+        .unwrap();
+        let start = Instant::now();
+        while pings.lock().unwrap().last() != Some(&PingEvent::Done) {
+            assert!(start.elapsed() < Duration::from_secs(30), "no end");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let pings = pings.lock().unwrap().clone();
+        assert!(
+            matches!(&pings[0], PingEvent::Answered { status, .. } if status.motd == ["Mira_K server"]),
+            "the ping is covered: {pings:?}"
+        );
+        for e in &pings {
+            seen.push(serde_json::to_string(e).unwrap());
+        }
+        let events: Arc<Mutex<Vec<PlayEvent>>> = Arc::default();
+        let sink = events.clone();
+        servers::join(
+            &state,
+            "9.9".into(),
+            address,
+            Arc::new(move |e| sink.lock().unwrap().push(e)),
+        )
+        .await
+        .unwrap();
+        let start = Instant::now();
+        while !matches!(
+            events.lock().unwrap().last(),
+            Some(PlayEvent::Failed { .. })
+        ) {
+            assert!(start.elapsed() < Duration::from_secs(30), "no end");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for e in events.lock().unwrap().iter() {
+            seen.push(serde_json::to_string(e).unwrap());
+        }
+    }
     let content = run_mock_content_with_key().await;
     assert!(
         content.iter().any(|s| s.contains("CF Mod 1001")),

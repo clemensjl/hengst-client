@@ -43,6 +43,8 @@ pub struct AppState {
     pub import_dialog: JavaDialog,
     /// The folders and previews of imports from other launchers (`commands/import.rs`).
     pub imports: Arc<crate::commands::import::ImportStore>,
+    /// The ping rounds of the server lists and their app-wide limit (`commands/servers.rs`).
+    pub pings: Arc<crate::commands::servers::PingService>,
     /// The instance the app is preparing or running. A game of an earlier session of the app is not
     /// in here; its run lock (`hengst_core::runlock`) covers it in `play` and `instance_delete`. A
     /// game the CLI started is invisible to the app and not covered. Only `game` changes it, together with its state; a start sets it
@@ -134,6 +136,7 @@ impl AppState {
             crash_dialog: JavaDialog::default(),
             import_dialog: JavaDialog::default(),
             imports: Arc::default(),
+            pings: Arc::default(),
             active_instance,
             trasher: Arc::new(crate::recycle::move_to_recycle_bin),
             java_dialog: JavaDialog::default(),

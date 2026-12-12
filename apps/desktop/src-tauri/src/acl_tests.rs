@@ -111,6 +111,13 @@ fn app() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
             crate::commands::import::import_start,
             crate::commands::import::import_cancel,
             crate::commands::import::import_discard,
+            crate::commands::servers::servers_list,
+            crate::commands::servers::servers_favorites,
+            crate::commands::servers::servers_ping,
+            crate::commands::servers::servers_ping_cancel,
+            crate::commands::servers::server_favorite_add,
+            crate::commands::servers::server_favorite_remove,
+            crate::commands::servers::play_join,
             not_in_the_list
         ])
         .build(tauri::generate_context!())
@@ -671,6 +678,71 @@ fn crash_commands_take_no_path_and_only_the_main_window_may_call_them() {
             granted.iter().any(|p| p == permission),
             "{permission} is not granted"
         );
+    }
+}
+
+/// The server commands take an instance id and addresses from its lists, never a path or a free
+/// address to connect to; only the main window may call them.
+#[test]
+fn server_commands_take_only_listed_addresses_and_only_the_main_window_may_call_them() {
+    let (app, _dir) = app();
+    for (cmd, body, code) in [
+        (
+            "servers_list",
+            serde_json::json!({ "instance": "..\\x" }),
+            "instanceNotFound",
+        ),
+        (
+            "servers_ping",
+            serde_json::json!({ "instance": "missing", "addresses": ["127.0.0.1:9"], "channel": "__CHANNEL__:1" }),
+            "instanceNotFound",
+        ),
+        (
+            "servers_ping",
+            serde_json::json!({ "instance": "missing", "addresses": [], "channel": "__CHANNEL__:1" }),
+            "invalidInput",
+        ),
+        (
+            "server_favorite_add",
+            serde_json::json!({ "name": "x", "address": "C:\\Users\\x" }),
+            "serverAddressInvalid",
+        ),
+        (
+            "server_favorite_remove",
+            serde_json::json!({ "address": "127.0.0.1:9" }),
+            "serverNotFound",
+        ),
+        (
+            "play_join",
+            serde_json::json!({ "instanceId": "missing", "address": "127.0.0.1:9", "channel": "__CHANNEL__:1" }),
+            "instanceNotFound",
+        ),
+    ] {
+        let err = call_with(&app, "main", cmd, InvokeBody::Json(body)).unwrap_err();
+        assert_eq!(err["code"], code, "{cmd}: {err}");
+    }
+    assert_eq!(
+        call(&app, "main", "servers_favorites").unwrap(),
+        serde_json::json!([])
+    );
+    let cancelled = call_with(
+        &app,
+        "main",
+        "servers_ping_cancel",
+        InvokeBody::Json(serde_json::json!({ "op": 5 })),
+    );
+    assert_eq!(cancelled.unwrap(), serde_json::json!(false));
+    for cmd in [
+        "servers_list",
+        "servers_favorites",
+        "servers_ping",
+        "servers_ping_cancel",
+        "server_favorite_add",
+        "server_favorite_remove",
+        "play_join",
+    ] {
+        let err = call(&app, "other", cmd).unwrap_err();
+        assert!(err.to_string().contains("not allowed"), "{cmd}: {err}");
     }
 }
 

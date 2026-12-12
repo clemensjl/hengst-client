@@ -70,7 +70,14 @@ macro_rules! with_commands {
             import::import_preview,
             import::import_start,
             import::import_cancel,
-            import::import_discard
+            import::import_discard,
+            servers::servers_list,
+            servers::servers_favorites,
+            servers::servers_ping,
+            servers::servers_ping_cancel,
+            servers::server_favorite_add,
+            servers::server_favorite_remove,
+            servers::play_join
         )
     };
 }

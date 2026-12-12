@@ -65,6 +65,7 @@ use hengst_core::paths::Paths;
 use hengst_core::perf::memory::Memory;
 use hengst_core::process::{CancelFlag, JobRunner};
 use hengst_core::progress::{NoticeKey, Progress, ProgressSink, Transfer};
+use hengst_core::servers::Address;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Component, Path};
@@ -558,6 +559,15 @@ pub struct PlayRequest {
     /// The instance's run lock is held: a game of it runs that this session did not start (an
     /// earlier session that crashed or was closed, `hengst_core::runlock`).
     pub running_elsewhere: bool,
+    /// A server to join right after the start (`play_join`).
+    pub join: Option<Join>,
+}
+
+/// A server to join at start: its address and the core's game arguments for it (separate
+/// arguments, appended after the prepared ones).
+pub struct Join {
+    pub address: Address,
+    pub args: Vec<String>,
 }
 
 /// Starts the game of `req.instance` as an operation and returns its id at once; the channel
@@ -728,7 +738,7 @@ impl PlayTask {
             })
         };
         let preparer = lock(&r.game.preparer).clone();
-        let prepared = preparer(PrepareJob {
+        let mut prepared = preparer(PrepareJob {
             paths: r.paths.clone(),
             opts,
             endpoints: r.endpoints.clone(),
@@ -742,6 +752,10 @@ impl PlayTask {
             r.accounts
                 .still_present(chosen)
                 .map_err(|e| error_dto(&e))?;
+        }
+        if let Some(join) = &r.join {
+            remember_join(r, &join.address).await;
+            prepared.args.extend(join.args.iter().cloned());
         }
         // From here on the start cannot be cancelled: an abort during the spawn would leave a
         // running game nobody watches.
@@ -896,6 +910,25 @@ impl Drop for RunGuard {
     }
 }
 
+/// Before a quick-join, as the CLI does: a favorite that is not yet in the instance's `servers.dat`
+/// is added there. A failure does not stop the start (one log line without paths).
+async fn remember_join(r: &PlayRequest, address: &Address) {
+    let (paths, id, address) = (r.paths.clone(), r.instance.id.clone(), address.clone());
+    let done = tokio::task::spawn_blocking(move || {
+        hengst_core::servers::remember_join(&paths, &id, &address)
+    })
+    .await;
+    match done {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => eprintln!(
+            "play: the server list of {} was not changed: {}",
+            r.instance.id,
+            strip_paths(&e.to_string())
+        ),
+        Err(_) => eprintln!("play: the task changing the server list failed"),
+    }
+}
+
 /// `last_played` and, for an instance whose loader version is still open, the resolved one.
 /// Only after a successful start; a failure here does not touch the running game.
 async fn record_launch(r: &PlayRequest, prepared: &Prepared) {
@@ -1036,6 +1069,27 @@ pub async fn play(
     instance_id: String,
     sink: EventSink<PlayEvent>,
 ) -> Result<OperationId, ErrorDto> {
+    play_with(state, instance_id, None, sink).await
+}
+
+/// `play`, joining `address` right after the start. A game version that cannot join at start is
+/// refused before anything starts (`joinUnsupported`). The caller has checked that the address is
+/// one of the instance's lists (`commands::servers::join`).
+pub async fn play_join(
+    state: &crate::state::AppState,
+    instance_id: String,
+    address: Address,
+    sink: EventSink<PlayEvent>,
+) -> Result<OperationId, ErrorDto> {
+    play_with(state, instance_id, Some(address), sink).await
+}
+
+async fn play_with(
+    state: &crate::state::AppState,
+    instance_id: String,
+    join: Option<Address>,
+    sink: EventSink<PlayEvent>,
+) -> Result<OperationId, ErrorDto> {
     let _instances = state.instance_lock.lock().await;
     // A content operation changes this instance's mods right now (claimed under the same lock).
     if state.content.busy_on(&instance_id) {
@@ -1050,6 +1104,14 @@ pub async fn play(
     .await
     .map_err(|_| internal("a background task failed"))?
     .map_err(|e| instance_id_error(&e, &instance_id))?;
+    let join = match join {
+        Some(address) => Some(Join {
+            args: hengst_core::servers::join_args(&instance.config.game, &address)
+                .map_err(|e| error_dto(&e))?,
+            address,
+        }),
+        None => None,
+    };
     start(
         PlayRequest {
             game: state.game.clone(),
@@ -1063,6 +1125,7 @@ pub async fn play(
             gpu: state.gpu.clone(),
             instance,
             running_elsewhere,
+            join,
         },
         sink,
     )

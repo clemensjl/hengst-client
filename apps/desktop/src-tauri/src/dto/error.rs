@@ -145,6 +145,21 @@ pub enum ErrorCode {
     ImportInvalid,
     /// The folder to import has more or larger files than the launcher accepts.
     ImportTooLarge,
+    /// A server list (`servers.dat` of an instance or the launcher's favorites) cannot be read or
+    /// is full. The reason is in the detail only.
+    ServerListInvalid,
+    /// Not a server address the launcher can use (host name or IP address, optional port).
+    ServerAddressInvalid,
+    /// The address is not in the instance's list or the favorites (any more).
+    ServerNotFound,
+    /// The server could not be reached (no such name, refused, no route).
+    ServerUnreachable,
+    /// The server did not answer in time.
+    ServerTimeout,
+    /// The server's answer could not be read (damaged, not a status, too large).
+    ServerAnswerInvalid,
+    /// Joining a server at start does not work for game version `params.game`.
+    JoinUnsupported,
 }
 
 /// A page the web view may ask the app to open. The addresses are fixed in Rust (`open::resolve_url`);

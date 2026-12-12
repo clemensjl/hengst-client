@@ -165,6 +165,13 @@ const ALL_CODES = [
   "notEnoughSpace",
   "importInvalid",
   "importTooLarge",
+  "serverListInvalid",
+  "serverAddressInvalid",
+  "serverNotFound",
+  "serverUnreachable",
+  "serverTimeout",
+  "serverAnswerInvalid",
+  "joinUnsupported",
 ];
 
 describe("wire codes and copy groups", () => {
@@ -477,6 +484,13 @@ describe("outcomes that do not claim that nothing was deleted", () => {
     expect(describeError(dto("importTooLarge", { reason: "changed" }), en).body).toBe(
       describeError(dto("importTooLarge"), en).body,
     );
+  });
+
+  it("a join that the game version cannot do names that version", () => {
+    const join = dto("joinUnsupported", { game: "b1.7.3" });
+    expect(describeError(join, en).title).toContain("b1.7.3");
+    expect(describeError(join, de).title).toContain("b1.7.3");
+    expect(describeError(join, en).body).toContain("1.0");
   });
 
   it("missing space names both amounts in the number format of the language", () => {
