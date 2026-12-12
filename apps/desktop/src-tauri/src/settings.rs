@@ -9,11 +9,50 @@ use ts_rs::TS;
 
 pub const SETTINGS_FORMAT: u32 = 1;
 
+/// The language of the pages Rust shows itself (the browser sign-in), as the web view resolved it.
+/// Only German and English exist there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     De,
     En,
+}
+
+/// The chosen UI language: the code of a translation file of the web view (`de`, `en`, `pt-BR`).
+/// Only its form is checked (`[a-z]{2,3}`, optionally `-[A-Z]{2}`, at most 8 characters); Rust does
+/// not know which files exist, so an unknown code is kept and the web view falls back to the system
+/// language while it has no file for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+pub struct LanguageCode(String);
+
+impl LanguageCode {
+    pub fn new(code: &str) -> Option<LanguageCode> {
+        let (lang, region) = match code.split_once('-') {
+            Some((lang, region)) => (lang, Some(region)),
+            None => (code, None),
+        };
+        let valid = code.len() <= 8
+            && (2..=3).contains(&lang.len())
+            && lang.bytes().all(|b| b.is_ascii_lowercase())
+            && region.is_none_or(|r| r.len() == 2 && r.bytes().all(|b| b.is_ascii_uppercase()));
+        valid.then(|| LanguageCode(code.to_string()))
+    }
+
+    /// The language part without the region: `de` for `de-AT`.
+    pub fn base(&self) -> &str {
+        self.0.split('-').next().unwrap_or(&self.0)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for LanguageCode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let code = String::deserialize(d)?;
+        LanguageCode::new(&code).ok_or_else(|| serde::de::Error::custom("invalid language code"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -82,7 +121,9 @@ pub enum SettingsNotice {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub format: u32,
-    pub language: Option<Language>,
+    /// `None` is "System". A value of the wrong form makes the file damaged (as any other value
+    /// that does not parse): Hengst never writes one.
+    pub language: Option<LanguageCode>,
     pub theme: Theme,
     pub memory_mb: u32,
     /// `-Xmx` from the installed memory and the enabled mods of the instance; `memory_mb` is
@@ -344,7 +385,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         let s = Settings {
-            language: Some(Language::De),
+            language: LanguageCode::new("de"),
             theme: Theme::Dark,
             memory_mb: 4096,
             java_override: Some(r"C:\java\bin\java.exe".into()),
@@ -412,6 +453,114 @@ mod tests {
         assert_eq!(notice, None);
         assert_eq!(s.theme, Theme::Dark);
         assert_eq!(s.memory_mb, 2048);
+    }
+
+    #[test]
+    fn language_codes_are_checked_by_their_form_only() {
+        for good in ["de", "en", "fil", "pt-BR", "de-AT", "zzz-ZZ"] {
+            let code = LanguageCode::new(good);
+            assert_eq!(
+                code.as_ref().map(LanguageCode::as_str),
+                Some(good),
+                "{good}"
+            );
+        }
+        for bad in [
+            "",
+            "d",
+            "deut",
+            "DE",
+            "De",
+            "de-at",
+            "de_AT",
+            "de-",
+            "-AT",
+            "de-AT-x",
+            "de-ATT",
+            "de-A",
+            "abc-DEF",
+            "../x",
+            "de\\..",
+            "e n",
+            " de",
+            "de ",
+            "\u{fc}b",
+            "d\u{e9}",
+            "de\u{200f}",
+            "1e",
+            "de-1A",
+        ] {
+            assert_eq!(LanguageCode::new(bad), None, "{bad:?}");
+        }
+        assert!(serde_json::from_str::<LanguageCode>(r#""fr""#).is_ok());
+        assert!(serde_json::from_str::<LanguageCode>(r#""fr/../x""#).is_err());
+        assert!(serde_json::from_str::<LanguageCode>("5").is_err());
+        assert_eq!(
+            serde_json::to_string(&LanguageCode::new("pt-BR").unwrap()).unwrap(),
+            r#""pt-BR""#
+        );
+    }
+
+    #[test]
+    fn an_old_file_with_de_or_en_keeps_its_language() {
+        let dir = tempfile::tempdir().unwrap();
+        for code in ["de", "en"] {
+            std::fs::write(
+                dir.path().join("settings.json"),
+                format!(r#"{{"format":1,"language":"{code}","theme":"dark"}}"#),
+            )
+            .unwrap();
+            let loaded = load_settings(&Paths::new(dir.path()), 1);
+            assert_eq!(loaded.notice, None, "{code}");
+            assert_eq!(loaded.settings.language, LanguageCode::new(code));
+            assert_eq!(loaded.settings.theme, Theme::Dark);
+        }
+    }
+
+    #[test]
+    fn a_well_formed_code_without_a_file_is_kept_through_a_save() {
+        // A newer version offered a language this one has no file for: the choice stays, the web
+        // view shows the system language meanwhile.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"format":1,"language":"pt-BR"}"#,
+        )
+        .unwrap();
+        let loaded = load_settings(&paths, 1);
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.settings.language, LanguageCode::new("pt-BR"));
+        let handle = SettingsHandle::from_loaded(paths.clone(), loaded);
+        handle
+            .update(|s| {
+                s.theme = Theme::Dark;
+                Ok(())
+            })
+            .unwrap();
+        let text = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+        assert!(text.contains(r#""language": "pt-BR""#), "{text}");
+    }
+
+    #[test]
+    fn a_malformed_language_is_a_damaged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for (i, text) in [
+            r#"{"format":1,"language":"../../x","memoryMb":4096}"#,
+            r#"{"format":1,"language":"DE"}"#,
+            r#"{"format":1,"language":5}"#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            std::fs::write(dir.path().join("settings.json"), text).unwrap();
+            let now = 1700 + i as u64;
+            let loaded = load_settings(&Paths::new(dir.path()), now);
+            assert_eq!(loaded.notice, Some(SettingsNotice::Reset), "{text}");
+            assert_eq!(loaded.settings, Settings::default(), "{text}");
+            let moved = dir.path().join(format!("settings.json.broken-{now}"));
+            assert_eq!(std::fs::read_to_string(moved).unwrap(), text);
+        }
     }
 
     #[test]

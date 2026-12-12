@@ -56,6 +56,7 @@ pub const ALL_TYPES: &[Export] = &[
     crate::events::NoticeKind::export_all,
     crate::events::AppEvent::export_all,
     crate::settings::Language::export_all,
+    crate::settings::LanguageCode::export_all,
     crate::settings::Theme::export_all,
     crate::settings::SettingsNotice::export_all,
     crate::settings::GcSetting::export_all,

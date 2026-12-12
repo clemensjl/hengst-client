@@ -17,13 +17,28 @@ const resources = Object.fromEntries(
  * a test); any other language falls back to English key by key. */
 export const LANGUAGES: readonly string[] = Object.keys(resources).sort();
 
-/** The languages the settings offer today. */
-export type Lang = "de" | "en";
+/** A language code as the settings store it (`de`, `pt-BR`); there may be no file for it. */
+export type Lang = string;
 
-/** The setting wins; without one the system language decides (de* is German, everything else English). */
-export function pickLanguage(setting: Lang | null, navigatorLanguage: string): Lang {
-  if (setting) return setting;
-  return navigatorLanguage.toLowerCase().startsWith("de") ? "de" : "en";
+/** The file for a code: the code itself, else its main part (`de-AT` is `de`); null without one. */
+function fileFor(code: string, available: readonly string[]): string | null {
+  if (available.includes(code)) return code;
+  const main = code.split("-")[0].toLowerCase();
+  return available.includes(main) ? main : null;
+}
+
+/**
+ * The saved language if there is a file for it; otherwise (System, or a code saved by a version
+ * that had a file this one lacks) the system language if there is one for it; otherwise English.
+ */
+export function pickLanguage(
+  setting: Lang | null,
+  navigatorLanguage: string,
+  available: readonly string[] = LANGUAGES,
+): string {
+  return (
+    (setting ? fileFor(setting, available) : null) ?? fileFor(navigatorLanguage, available) ?? "en"
+  );
 }
 
 /** Switches the UI language and `<html lang>`. */

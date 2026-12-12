@@ -112,6 +112,34 @@ describe("translations", () => {
     expect(pickLanguage("de", "en-US")).toBe("de");
   });
 
+  it("System takes the system language when there is a file for it or for its main part", () => {
+    const files = ["de", "en", "fr", "pt-BR"];
+    expect(pickLanguage(null, "fr-CA", files)).toBe("fr");
+    expect(pickLanguage(null, "FR", files)).toBe("fr");
+    expect(pickLanguage(null, "pt-BR", files)).toBe("pt-BR");
+    expect(pickLanguage(null, "pt-PT", files)).toBe("en");
+    expect(pickLanguage(null, "ja-JP", files)).toBe("en");
+    expect(pickLanguage(null, "", files)).toBe("en");
+  });
+
+  it("a saved language without a file falls back to the system language, then English", () => {
+    const files = ["de", "en", "fr"];
+    expect(pickLanguage("fr", "de-AT", files)).toBe("fr");
+    expect(pickLanguage("de-AT", "en-US", files)).toBe("de");
+    // Saved by a version that had a file this one lacks.
+    expect(pickLanguage("pt-BR", "de-AT", files)).toBe("de");
+    expect(pickLanguage("it", "ja-JP", files)).toBe("en");
+    expect(pickLanguage("", "fr-FR", files)).toBe("fr");
+  });
+
+  it("<html lang> follows the language in use", () => {
+    initI18n("de", "en-US");
+    expect(document.documentElement.lang).toBe("de");
+    initI18n("pt-BR", "en-US");
+    expect(document.documentElement.lang).toBe("en");
+    expect(i18n.language).toBe("en");
+  });
+
   it("en.json uses US spelling", () => {
     const uk =
       /\b(colour|behaviour|centre|licence|organis\w*|cancelled|favourite|grey|catalogue|programme|initialis\w*|recognis\w*|customis\w*)\b/i;

@@ -32,7 +32,7 @@
 
 use crate::dto::play::{GameStateDto, StopResult};
 use crate::events::AppEvent;
-use crate::settings::Language;
+use crate::settings::LanguageCode;
 use crate::state::AppState;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -241,13 +241,14 @@ pub enum Lang {
     En,
 }
 
-/// The language setting, or the Windows display language without one (German for every German
-/// variant, English otherwise), as the web view picks it.
-pub fn lang_of(setting: Option<Language>) -> Lang {
-    match setting {
-        Some(Language::De) => Lang::De,
-        Some(Language::En) => Lang::En,
-        None => system_lang(),
+/// The language setting (`de-AT` counts as German), or the Windows display language without one
+/// (German for every German variant, English otherwise), as the web view picks it. The tray has
+/// texts in German and English only: any other chosen language follows the system as well.
+pub fn lang_of(setting: Option<&LanguageCode>) -> Lang {
+    match setting.map(LanguageCode::base) {
+        Some("de") => Lang::De,
+        Some("en") => Lang::En,
+        _ => system_lang(),
     }
 }
 
@@ -477,7 +478,7 @@ async fn apply<R: Runtime>(app: &AppHandle<R>, before: &GameStateDto, after: &Ga
     let settings = state.settings.get();
     let hide = hides_on_launch(settings.minimize_on_launch, state.game.measuring());
     let reaction = react(before, after, hide);
-    let lang = lang_of(settings.language);
+    let lang = lang_of(settings.language.as_ref());
     let mut tray_shown = false;
     if reaction.tray {
         let name = instance_name(app, after).await;
@@ -876,7 +877,22 @@ mod tests {
 
     #[test]
     fn an_explicit_language_setting_wins() {
-        assert_eq!(lang_of(Some(Language::De)), Lang::De);
-        assert_eq!(lang_of(Some(Language::En)), Lang::En);
+        let lang = |code: &str| lang_of(LanguageCode::new(code).as_ref());
+        assert_eq!(lang("de"), Lang::De);
+        assert_eq!(lang("de-AT"), Lang::De);
+        assert_eq!(lang("en"), Lang::En);
+        assert_eq!(lang("en-GB"), Lang::En);
+    }
+
+    #[test]
+    fn a_language_the_tray_has_no_texts_for_follows_the_system_as_without_a_setting() {
+        assert_eq!(lang_of(None), system_lang());
+        for code in ["fr", "pt-BR", "deu"] {
+            assert_eq!(
+                lang_of(LanguageCode::new(code).as_ref()),
+                system_lang(),
+                "{code}"
+            );
+        }
     }
 }

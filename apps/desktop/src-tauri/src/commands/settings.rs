@@ -309,7 +309,7 @@ mod tests {
     use crate::gpu::GpuService;
     use crate::java::JavaProblem;
     use crate::settings::{
-        load_settings, GcSetting, Language, PrioritySetting, SettingsNotice, Theme,
+        load_settings, GcSetting, LanguageCode, PrioritySetting, SettingsNotice, Theme,
     };
     use hengst_core::launch::Endpoints;
     use hengst_core::paths::Paths;
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(keep.language, Patch::Keep);
         let set: SettingsPatch =
             serde_json::from_str(r#"{"language":{"op":"set","value":"de"}}"#).unwrap();
-        assert_eq!(set.language, Patch::Set(Language::De));
+        assert_eq!(set.language, Patch::Set(LanguageCode::new("de").unwrap()));
         let clear: SettingsPatch = serde_json::from_str(r#"{"language":{"op":"clear"}}"#).unwrap();
         assert_eq!(clear.language, Patch::Clear);
         assert_eq!(
@@ -446,22 +446,23 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let state = state_in(dir.path());
-        let lang = |p: Patch<Language>| SettingsPatch {
+        let lang = |p: Patch<LanguageCode>| SettingsPatch {
             language: p,
             ..Default::default()
         };
+        let de = LanguageCode::new("de");
         assert_eq!(
-            settings_update_impl(&state, lang(Patch::Set(Language::De)))
+            settings_update_impl(&state, lang(Patch::Set(de.clone().unwrap())))
                 .unwrap()
                 .language,
-            Some(Language::De)
+            de
         );
         // Keep leaves "de" in place, even while another field changes.
         assert_eq!(
             settings_update_impl(&state, theme_patch(Theme::Dark))
                 .unwrap()
                 .language,
-            Some(Language::De)
+            de
         );
         assert_eq!(
             settings_update_impl(&state, lang(Patch::Clear))
@@ -470,6 +471,34 @@ mod tests {
             None
         );
         assert_eq!(state.settings.get().language, None);
+    }
+
+    #[test]
+    fn any_well_formed_language_code_is_saved_and_nothing_else_reaches_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_in(dir.path());
+        // Rust does not know the web view's files: a code without one is saved as it is.
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"language":{"op":"set","value":"pt-BR"}}"#).unwrap();
+        let dto = settings_update_impl(&state, patch).unwrap();
+        assert_eq!(dto.language, LanguageCode::new("pt-BR"));
+        assert_eq!(
+            load_settings(&state.paths, 1).settings.language,
+            LanguageCode::new("pt-BR")
+        );
+        assert_eq!(
+            serde_json::to_value(&dto).unwrap()["language"],
+            serde_json::json!("pt-BR")
+        );
+        for bad in [
+            r#"{"language":{"op":"set","value":"../de"}}"#,
+            r#"{"language":{"op":"set","value":"DE"}}"#,
+            r#"{"language":{"op":"set","value":"de-AT-x"}}"#,
+            r#"{"language":{"op":"set","value":""}}"#,
+            r#"{"language":{"op":"set","value":7}}"#,
+        ] {
+            assert!(serde_json::from_str::<SettingsPatch>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

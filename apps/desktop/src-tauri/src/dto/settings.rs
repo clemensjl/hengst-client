@@ -1,5 +1,5 @@
 use crate::java::{validate_java, JavaProblem};
-use crate::settings::{GcSetting, Language, PrioritySetting, Settings, SettingsNotice, Theme};
+use crate::settings::{GcSetting, LanguageCode, PrioritySetting, Settings, SettingsNotice, Theme};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -20,8 +20,9 @@ pub enum Patch<T> {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct SettingsPatch {
+    /// A code of the wrong form is refused when the patch is read.
     #[serde(default)]
-    pub language: Patch<Language>,
+    pub language: Patch<LanguageCode>,
     #[serde(default)]
     pub theme: Option<Theme>,
     #[serde(default)]
@@ -45,7 +46,7 @@ pub struct SettingsPatch {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsDto {
-    pub language: Option<Language>,
+    pub language: Option<LanguageCode>,
     pub theme: Theme,
     pub memory_mb: u32,
     pub memory_auto: bool,
