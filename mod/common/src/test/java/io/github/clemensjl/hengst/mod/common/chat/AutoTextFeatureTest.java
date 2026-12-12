@@ -221,4 +221,27 @@ class AutoTextFeatureTest {
         auto.onKey(0, true, 10 * S + 1);
         assertEquals(Arrays.asList("a"), sent, "a message the game did not take does not block the next");
     }
+
+    // ---- M6 security review: the slash check ----
+
+    @Test void never_a_command_behind_unicode_spaces_or_invisible_characters() {
+        cfg.setOption("text_1", "　/op x");
+        cfg.setOption("text_2", "​‮/op x");
+        cfg.setOption("text_3", "／op x");
+        cfg.setOption("autogg", true);
+        cfg.setOption("autogg_text", "⁦ /hub");
+        on();
+        auto.onKey(0, true, 10 * S);
+        auto.onKey(1, true, 20 * S);
+        auto.onKey(2, true, 30 * S);
+        assertFalse(auto.onServerLine("1st Killer - Alex", "example.net", 40 * S));
+        assertTrue(sent.isEmpty(), sent.toString());
+    }
+
+    @Test void the_auto_texts_lose_invisible_and_direction_characters_when_loaded() {
+        cfg.setOption("text_1", "‮gg​ wp﻿");
+        on();
+        auto.onKey(0, true, 10 * S);
+        assertEquals(Arrays.asList("gg wp"), sent);
+    }
 }

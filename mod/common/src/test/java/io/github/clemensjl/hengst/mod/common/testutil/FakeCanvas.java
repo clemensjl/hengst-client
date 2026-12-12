@@ -57,4 +57,9 @@ public class FakeCanvas implements Canvas {
     public void effectIcon(Object effect, int x, int y) {
         calls.add("icon " + effect + " " + x + " " + y);
     }
+
+    @Override
+    public void image(io.github.clemensjl.hengst.mod.common.platform.DynamicImage image, int x, int y, int w, int h) {
+        calls.add("image " + image + " " + x + " " + y + " " + w + " " + h);
+    }
 }

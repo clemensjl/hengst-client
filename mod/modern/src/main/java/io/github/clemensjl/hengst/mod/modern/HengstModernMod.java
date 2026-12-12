@@ -206,6 +206,7 @@ public final class HengstModernMod implements ClientModInitializer {
         try {
             ModernKeys.dispatch(client);
             core.onClientTick();
+            ModernChat.onTick(core, client);
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_TICK, e);
         }

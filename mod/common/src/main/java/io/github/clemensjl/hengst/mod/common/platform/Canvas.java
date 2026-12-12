@@ -35,4 +35,7 @@ public interface Canvas {
      * (x, y). Must not allocate. The default draws nothing.
      */
     default void effectIcon(Object effect, int x, int y) {}
+
+    /** M8: the whole image scaled into the rectangle (x, y, w, h). Must not allocate. The default draws nothing. */
+    default void image(DynamicImage image, int x, int y, int w, int h) {}
 }

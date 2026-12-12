@@ -58,6 +58,13 @@ import io.github.clemensjl.hengst.mod.common.chat.AutoTextFeature;
 import io.github.clemensjl.hengst.mod.common.chat.ChatTweak;
 import io.github.clemensjl.hengst.mod.common.chat.NametagTweak;
 import io.github.clemensjl.hengst.mod.common.chat.NickHiderTweak;
+import io.github.clemensjl.hengst.mod.common.files.IoWorker;
+import io.github.clemensjl.hengst.mod.common.map.MinimapModule;
+import io.github.clemensjl.hengst.mod.common.map.WaypointListScreen;
+import io.github.clemensjl.hengst.mod.common.map.WaypointStore;
+import io.github.clemensjl.hengst.mod.common.map.WaypointsFeature;
+import io.github.clemensjl.hengst.mod.common.shots.GalleryScreen;
+import io.github.clemensjl.hengst.mod.common.shots.ScreenshotsFeature;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
@@ -236,6 +243,12 @@ public final class HengstCore {
     private final AutoTextFeature autoText;
     private final NametagTweak nametags;
     private final NickHiderTweak nickHider;
+    // M8: screenshots, waypoints, minimap, and the one file thread they read and write on.
+    private final ScreenshotsFeature screenshots;
+    private final WaypointsFeature waypoints;
+    private final MinimapModule minimap;
+    private final Clock clock;
+    private IoWorker io = new IoWorker();
 
     private HengstCore(Platform platform, TimeSource time, Clock clock, WallClock wallClock, RestrictionPolicy policy,
             Function<String, I18n> loader) {
@@ -280,6 +293,15 @@ public final class HengstCore {
         motionBlur = (MotionBlurTweak) registry.byId("motion_blur");
         glintColor = (GlintColorTweak) registry.byId("glint_color");
         menuBlur = (MenuBlurTweak) registry.byId("menu_blur");
+        this.clock = clock;
+        screenshots = (ScreenshotsFeature) registry.byId("screenshots");
+        waypoints = (WaypointsFeature) registry.byId("waypoints");
+        minimap = (MinimapModule) registry.byId("minimap");
+        screenshots.setOpener(this::openGallery);
+        waypoints.setStore(new WaypointStore(platform.configDir(), io, clock));
+        waypoints.setWarnings(platform::logWarning);
+        waypoints.setListOpener(this::openWaypointList);
+        minimap.setWaypoints(waypoints);
         Path root = platform.configDir().resolve("hengst");
         settingsStore = new SettingsStore(root.resolve("settings.json"), clock, platform::logWarning);
         profileStore = new ProfileStore(root.resolve("profiles"), clock, platform::logWarning);
@@ -585,6 +607,18 @@ public final class HengstCore {
         } catch (RuntimeException e) {
             failure(SITE_RENDER, "HUD render", e);
         }
+        if (bench == null && current == null && waypoints.active()) {
+            // M8: waypoint markers, under the same rules as the HUD (not under F1, not over the mod's screens).
+            try {
+                GameView game = platform.game();
+                if (!game.hudHidden()) {
+                    waypoints.renderMarkers(canvas, game);
+                }
+                ok(SITE_TWEAK_RENDER);
+            } catch (RuntimeException e) {
+                failure(SITE_TWEAK_RENDER, "the waypoint markers", e);
+            }
+        }
     }
 
     /**
@@ -833,7 +867,8 @@ public final class HengstCore {
      * {@code onFeatureKey(i, false)} if the key is no longer down. The core keeps the held state: a press of a held
      * key and a release of a key that is not held do nothing. A press counts only in a world without an open screen
      * and, for a feature key, while {@link FeatureState#on} is true for its feature (a disabled, unsupported or
-     * restricted feature does nothing); it then needs a real release before the next press counts. Index 0 opens the
+     * restricted feature does nothing; a server switch since the last tick is applied first); it then needs a real
+     * release before the next press counts. Index 0 opens the
      * settings, 1 the HUD editor. A release goes only to HOLD keys whose press was delivered; the tick sends it when a
      * screen opens or the world is left. Indexes outside the list are ignored. Allocation free in the healthy case; a
      * throwing handler is logged once per feature and exception class and stops nothing.
@@ -859,6 +894,14 @@ public final class HengstCore {
             GameView game = platform.game();
             if (!game.inWorld() || game.screenOpen()) {
                 return;
+            }
+            // The adapters read the keys before the tick: a server switch since the last tick must reach the gate
+            // first, or a key could act once on a host that locks it. Nothing happens if the server is the same.
+            try {
+                checkServer(game);
+                ok(SITE_SERVER);
+            } catch (RuntimeException e) {
+                failure(SITE_SERVER, "the server check", e);
             }
             Feature owner = keyOwner[index];
             if (owner == null) {
@@ -1101,6 +1144,11 @@ public final class HengstCore {
         return chat;
     }
 
+    /** 44: the waypoints (its markers are drawn by {@link #onHudRender}). */
+    public WaypointsFeature waypoints() {
+        return waypoints;
+    }
+
     /** 46; the adapters pass server lines through {@link #onServerChat}. */
     public AutoTextFeature autoText() {
         return autoText;
@@ -1252,6 +1300,12 @@ public final class HengstCore {
         if (dirty || settingsDirty) {
             trySave();
         }
+        try {
+            waypoints.flush();
+        } catch (RuntimeException e) {
+            platform.logWarning("Hengst: saving the waypoints failed: " + e);
+        }
+        io.shutdown(2000);
     }
 
     /**
@@ -1342,6 +1396,13 @@ public final class HengstCore {
         applyConfig();
     }
 
+    /** Test access only, not for adapters or features: file work runs at once on the caller instead of the file thread. */
+    public void useDirectIoForTest() {
+        io.shutdown(0);
+        io = IoWorker.direct();
+        waypoints.setStore(new WaypointStore(platform.configDir(), io, clock));
+    }
+
     /** Test access only, not for adapters or features: registers an extra feature after start and applies the config. */
     public void registerForTest(Feature feature) {
         registry.unseal();
@@ -1401,6 +1462,24 @@ public final class HengstCore {
             }
             throw e;
         }
+    }
+
+    /** M8: the screenshot gallery; closing it (or the game dropping it) releases its textures. */
+    private void openGallery() {
+        Session session = new Session(null);
+        final GalleryScreen screen = new GalleryScreen(platform, io, ctx.i18n()::get, session);
+        session.delegate = () -> {
+            screen.release();
+            platform.closeScreen();
+        };
+        show(session, screen);
+    }
+
+    /** M8: the waypoint list; its changes are saved by the feature. */
+    private void openWaypointList() {
+        Session session = new Session(null);
+        session.delegate = platform::closeScreen;
+        show(session, new WaypointListScreen(waypoints, ctx.i18n()::get, session));
     }
 
     private void show(Session session, UiScreen screen) {

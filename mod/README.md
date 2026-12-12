@@ -153,6 +153,16 @@ Render effects added in M7 (no version bump, still 0.2.0), all off at first star
 
 Resource packs can replace the mod's post effects and shaders (`assets/hengst/`) and, on 1.8.9, the game's `shaders/post/blur.json`; the game's own loader reads them. Options and details: specification section 7.10.
 
+Screenshots, waypoints and minimap added in M8 (no version bump, still 0.2.0), all off at first start. **They have not run in the game yet**: unit tests of the core and the adapters cover them, the single-player in-game test steps are written and compile on all three versions, and the locks have not been tried on a server.
+
+| Feature | 1.8.9 | 1.21.11 | 26.3 | What it does |
+|---|---|---|---|---|
+| Screenshot manager | yes | yes | yes | An unbound key opens a gallery of the PNG files in the instance's `screenshots` folder: pages of thumbnails, a click shows one larger. Read only: nothing is deleted, renamed, uploaded or copied to the clipboard. |
+| Waypoints | yes | yes | yes | An unbound key sets a waypoint where you stand, another opens the list (rename, hide, remove). One list per server and per single-player world, saved under `config/hengst/waypoints/` with hashed file names. Markers with name and distance are drawn for visible points of the current dimension. Lockable per server. |
+| Minimap | yes | yes | yes | A north-up map of the 128 x 128 blocks around you, from the surface of the chunks the game has loaded, with your waypoints as dots. No players, mobs or caves. Lockable per server. |
+
+Waypoint files are read with limits (64 KiB, 200 points, names of at most 32 characters); a damaged file is renamed to `.broken-<time>` and the list starts empty. Screenshots are decoded by the mod's own bounded PNG reader on one background thread ("Hengst IO"), the only thread the mod starts. Details: specification section 7.11.
+
 ## Known limitations
 
 - The game stores key bindings in its own `options.txt`. After a start with the released M0 build the game drops the lines of bindings it does not know (`key_key.hengst.stopwatch.*`), so the stopwatch keys have to be bound again.
@@ -167,7 +177,8 @@ Resource packs can replace the mod's post effects and shaders (`assets/hengst/`)
 - On the modern versions the game language is read at the first tick, not at mod initialisation (the language manager is not ready yet); English texts until then.
 - A text that is wider than the screen is cut in the middle; the box of a module whose text width varies (Direction) changes its width with the text.
 - M3: if the mod switches itself off after a failure in a hook, a toggled sprint or sneak key and a changed hit colour stay as they are until the next key event or restart. The toggle keys conflict with the game's own "Toggle" setting for sprint and sneak; the settings hint says so.
-- M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced. With the tab list open or the own nametag visible, the nick hider builds the replaced name once per frame because the game builds a new name each frame (not measured yet).
+- M8: waypoint markers are drawn over the HUD, so blocks do not hide them. In the Nether the minimap shows the level of the player (up to 32 blocks below the head), not the roof; columns without a floor in that range stay dark. Screenshots cannot be deleted from the gallery. Screenshots above 4096 x 4096 pixels show a placeholder instead of a thumbnail.
+- M6: only a line identical to the one right before is stacked. A name split across two styled parts of a chat line is not replaced; a name glued to other letters or digits by a formatting code ("X§cSteve") is a different name and stays. The nick hider keeps the last replaced tab list name and nametag and compares the game's new name each frame by content, so a steady frame allocates nothing extra (unit test; not measured in game after the change).
 
 ## What was verified (M1b and M2, mod 0.2.0)
 

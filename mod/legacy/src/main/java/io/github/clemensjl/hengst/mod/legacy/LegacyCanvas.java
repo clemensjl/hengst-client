@@ -2,6 +2,7 @@ package io.github.clemensjl.hengst.mod.legacy;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
+import io.github.clemensjl.hengst.mod.common.platform.DynamicImage;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawableHelper;
@@ -151,6 +152,26 @@ public final class LegacyCanvas implements Canvas {
         DrawableHelper.drawTexture(x, y, iconU(level), iconV(level), EFFECT_ICON_SIZE, EFFECT_ICON_SIZE, 256.0F,
                 256.0F);
         GlStateManager.disableBlend();
+    }
+
+    /**
+     * M8: the whole texture scaled into the rectangle, opaque, bound by its own GL id ({@code GlStateManager.bindTexture}
+     * keeps the state cache right). Nothing for a closed or foreign image. Leaves the colour white.
+     */
+    @Override
+    public void image(DynamicImage image, int x, int y, int w, int h) {
+        if (!(image instanceof LegacyImage)) {
+            return;
+        }
+        int id = ((LegacyImage) image).glId();
+        if (id < 0) {
+            return;
+        }
+        int tw = image.width();
+        int th = image.height();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        GlStateManager.bindTexture(id);
+        DrawableHelper.drawTexture(x, y, 0.0F, 0.0F, tw, th, w, h, tw, th);
     }
 
     /** Column of an effect's icon in the inventory texture: eight per row, 18 pixels apart. */

@@ -360,6 +360,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         worldFeatures(ctx, world, core);
         ChatGameSteps.run(ctx, world, core); // M6
         renderFeatures(ctx, world, core);
+        MapGameSteps.run(ctx, world, core); // M8
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
@@ -421,8 +422,8 @@ public final class HengstClientGameTest implements FabricClientGameTest {
 
     private static final String[] HENGST_KEYS = {"key.hengst.settings", "key.hengst.hud_editor",
         "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset", "key.hengst.zoom.hold", "key.hengst.freelook.hold",
-        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.auto_text.1",
-        "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
+        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.screenshots.open",
+        "key.hengst.waypoints.add", "key.hengst.waypoints.list", "key.hengst.auto_text.1", "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
 
     /** The game's key binding list holds exactly the catalog's bindings, in catalog order, in the mod's category. */
     private static void keyRegistration(ClientGameTestContext ctx, HengstCore core) {

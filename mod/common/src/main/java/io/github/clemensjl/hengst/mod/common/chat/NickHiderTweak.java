@@ -16,8 +16,9 @@ import java.util.List;
  * control characters) and at most 16 characters; an empty nick is {@code "You"}. The own name is replaced only as a
  * whole word and only if it is a valid player name ({@link ChatText#replaceName}).
  *
- * <p>The queries answer the very string they were given when nothing is replaced, so a caller can cache by reference.
- * The tab and nametag queries allocate only when the shown name changes; the chat query once per new line.
+ * <p>The chat query answers the very string it was given when nothing is replaced. The tab and nametag queries run
+ * every frame and keep their last answer, compared by content: they allocate only when the shown name, the own name,
+ * the nick or a setting changes; the chat query once per new line.
  */
 public final class NickHiderTweak extends VanillaTweak {
     public static final int NUMBER = 47;
@@ -34,7 +35,7 @@ public final class NickHiderTweak extends VanillaTweak {
     private boolean chat = true;
     private boolean tab = true;
     private boolean nametag = true;
-    // The last replacement per place: (input, own name) -> output, compared by reference.
+    // The last replacement per place (tab list, nametag), compared by content; see Memo.
     private final Memo tabMemo = new Memo();
     private final Memo tagMemo = new Memo();
 
@@ -79,33 +80,87 @@ public final class NickHiderTweak extends VanillaTweak {
         return inChat() ? ChatText.replaceName(line, ownName, nick) : line;
     }
 
-    /** A tab list name; cached by reference, so a frame that asks again allocates nothing. */
+    /** Builds the replaced form of a shown name (a string on 1.8.9, a styled component on the modern versions). */
+    public interface Replacer<T> {
+        T replace(T shown, String ownName, String nick);
+    }
+
+    private static final Replacer<String> STRING = ChatText::replaceName;
+
+    /** A tab list name (1.8.9: a formatted string); cached by content like {@link #tab(Object, String, Replacer)}. */
     public String tab(String shown, String ownName) {
-        return inTab() ? tabMemo.get(shown, ownName, nick) : shown;
+        return tab(shown, ownName, STRING);
     }
 
-    /** A nametag text; cached by reference like {@link #tab}. */
+    /** A nametag text (1.8.9: a formatted string); cached by content. */
     public String nametag(String shown, String ownName) {
-        return inNametag() ? tagMemo.get(shown, ownName, nick) : shown;
+        return nametag(shown, ownName, STRING);
     }
 
-    private static final class Memo {
-        private String in;
-        private String name;
-        private String out;
+    /**
+     * A tab list name. The game builds it anew in every frame; an equal one (by {@code equals}: text and style) with the
+     * same own name, nick and replacer is answered with the result built before, so a steady frame allocates nothing.
+     * The same object if off. {@code replacer} must be a constant (a method reference without captured state).
+     */
+    public <T> T tab(T shown, String ownName, Replacer<T> replacer) {
+        return inTab() ? tabMemo.get(shown, ownName, nick, replacer) : shown;
+    }
 
-        String get(String shown, String ownName, String nick) {
-            if (shown != in || ownName != name || out == null) {
+    /** A nametag text; cached by content like {@link #tab(Object, String, Replacer)}. */
+    public <T> T nametag(T shown, String ownName, Replacer<T> replacer) {
+        return inNametag() ? tagMemo.get(shown, ownName, nick, replacer) : shown;
+    }
+
+    /** Switched off, locked or unsupported: the cache lets go of the real name. */
+    @Override
+    public void onGateChanged(boolean active) {
+        tabMemo.clear();
+        tagMemo.clear();
+    }
+
+    /** For tests: whether a cache still holds a shown name. */
+    boolean holdsAName() {
+        return tabMemo.in != null || tagMemo.in != null;
+    }
+
+    /**
+     * The last replacement of one place (one entry: only the own entry asks, so nothing a server sends can make it
+     * grow). Compared by content, never by reference, and the answer is a pure function of (shown, own name, nick,
+     * replacer), all part of the key: an answer is never one for another name. The key is the game's freshly built
+     * name, which nothing changes after the call. Emptied on every configuration pass and gate flip. Client thread.
+     */
+    private static final class Memo {
+        private Object in;
+        private String name;
+        private String nick;
+        private Replacer<?> replacer;
+        private Object out;
+
+        @SuppressWarnings("unchecked")
+        <T> T get(T shown, String ownName, String nickName, Replacer<T> r) {
+            if (shown == null) {
+                return null;
+            }
+            if (out == null || r != replacer || !nickName.equals(nick) || !same(ownName, name) || !shown.equals(in)) {
+                T built = r.replace(shown, ownName, nickName);
                 in = shown;
                 name = ownName;
-                out = ChatText.replaceName(shown, ownName, nick);
+                nick = nickName;
+                replacer = r;
+                out = built;
             }
-            return out;
+            return (T) out;
+        }
+
+        private static boolean same(String a, String b) {
+            return a == null ? b == null : a.equals(b);
         }
 
         void clear() {
             in = null;
             name = null;
+            nick = null;
+            replacer = null;
             out = null;
         }
     }

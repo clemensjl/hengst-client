@@ -275,4 +275,52 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public String keyLabel(GameKey key) {
         return labels.containsKey(key) ? labels.get(key) : key.name();
     }
+
+    // ---- M8: map, images, screenshots, dimension, world, camera ----
+
+    public io.github.clemensjl.hengst.mod.common.platform.MapView map =
+            io.github.clemensjl.hengst.mod.common.platform.MapView.NONE;
+    public List<FakeImage> images = new ArrayList<FakeImage>();
+    public Path screenshotsDir;
+    public String dimensionId = "minecraft:overworld";
+    public String singleplayerWorld;
+    public boolean cameraDetached;
+    public float fovDegrees = 70f;
+
+    @Override
+    public io.github.clemensjl.hengst.mod.common.platform.MapView map() {
+        return map;
+    }
+
+    @Override
+    public io.github.clemensjl.hengst.mod.common.platform.DynamicImage createImage(int width, int height) {
+        FakeImage img = new FakeImage(width, height);
+        images.add(img);
+        return img;
+    }
+
+    @Override
+    public Path screenshotsDir() {
+        return screenshotsDir;
+    }
+
+    @Override
+    public String dimensionId() {
+        return dimensionId;
+    }
+
+    @Override
+    public String singleplayerWorld() {
+        return singleplayerWorld;
+    }
+
+    @Override
+    public boolean cameraDetached() {
+        return cameraDetached;
+    }
+
+    @Override
+    public float fovDegrees() {
+        return fovDegrees;
+    }
 }

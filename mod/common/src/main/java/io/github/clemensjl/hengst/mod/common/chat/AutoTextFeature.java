@@ -21,7 +21,8 @@ import java.util.function.Predicate;
  *   <li>What is sent is always one of the player's own option texts ({@code autogg_text}, {@code text_1} to
  *       {@code text_3}), cleaned by {@link ChatText#clean} to at most {@link #MAX_SEND} characters. A received line
  *       only decides whether AutoGG fires; nothing of it is ever sent.</li>
- *   <li>Never a command: a text that starts with a slash is not sent.</li>
+ *   <li>Never a command: a text that starts with a slash, also behind spaces, Unicode spaces or invisible characters
+ *       and as the full-width slash, is not sent ({@link ChatText#looksLikeCommand}).</li>
  *   <li>At most one message per {@link #MIN_INTERVAL_NANOS} (3 s) across AutoGG and keys; AutoGG fires at most once
  *       per {@link #AUTOGG_COOLDOWN_NANOS}.</li>
  *   <li>AutoGG is off by default, needs a listed server ({@link AutoGgTriggers}) and a line that starts with one of its
@@ -134,7 +135,7 @@ public final class AutoTextFeature extends Feature {
 
     private boolean send(String text, long nowNanos) {
         String msg = ChatText.clean(text, MAX_SEND);
-        if (msg.isEmpty() || msg.charAt(0) == '/' || output == null) {
+        if (msg.isEmpty() || ChatText.looksLikeCommand(msg) || output == null) {
             return false;
         }
         if (sentOnce && nowNanos - lastSent < MIN_INTERVAL_NANOS) {

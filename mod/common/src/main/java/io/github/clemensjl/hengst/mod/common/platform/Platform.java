@@ -52,4 +52,19 @@ public interface Platform {
     default boolean sendChat(String message) {
         return false;
     }
+
+    /** M8: the loaded top surface of the current world (minimap). A long-lived object. The default has no world. */
+    default MapView map() {
+        return MapView.NONE;
+    }
+
+    /** M8: a new texture of the given size, or null if the version cannot make one. Client (render) thread. */
+    default DynamicImage createImage(int width, int height) {
+        return null;
+    }
+
+    /** M8: the game's screenshot folder of this instance, or null. Only read, never written by the mod. */
+    default Path screenshotsDir() {
+        return null;
+    }
 }

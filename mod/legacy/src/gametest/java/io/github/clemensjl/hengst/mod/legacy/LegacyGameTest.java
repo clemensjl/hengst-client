@@ -511,6 +511,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         worldFeatures(core);
         LegacyChatGameSteps.run(core); // M6
         renderFeatures(core);
+        LegacyMapGameSteps.run(core); // M8
         reducedDebugInfo(core);
         settingsWithTheFullCatalog(core);
         languageSwitch(core);
@@ -574,8 +575,8 @@ public final class LegacyGameTest implements ClientModInitializer {
 
     private static final String[] HENGST_KEYS = {"key.hengst.settings", "key.hengst.hud_editor",
         "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset", "key.hengst.zoom.hold", "key.hengst.freelook.hold",
-        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.auto_text.1",
-        "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
+        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.screenshots.open",
+        "key.hengst.waypoints.add", "key.hengst.waypoints.list", "key.hengst.auto_text.1", "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
     private static final long MEMORY_SLACK_MB = 64;
     // The core checks the language once a second, in a tick; measured from the end of the blocking reload. One
     // second plus one tick (50 ms) plus the 20 ms poll of waitUntil and the frame its client call waits for.

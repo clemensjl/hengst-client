@@ -11,5 +11,8 @@
   "key.category.hengst.main": "Hengst",
   "key.hengst.auto_text.1": "Text-Taste 1",
   "key.hengst.auto_text.2": "Text-Taste 2",
-  "key.hengst.auto_text.3": "Text-Taste 3"
+  "key.hengst.auto_text.3": "Text-Taste 3",
+  "key.hengst.screenshots.open": "Screenshots öffnen",
+  "key.hengst.waypoints.add": "Waypoint setzen",
+  "key.hengst.waypoints.list": "Waypoint-Liste"
 }
