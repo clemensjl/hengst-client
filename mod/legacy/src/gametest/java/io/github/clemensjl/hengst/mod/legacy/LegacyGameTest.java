@@ -1353,7 +1353,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     // with its own budget of spec 8.8 (items and icons drawn through the game's renderer count).
     private static final String[] M1B_IDS = {"armor", "potion_effects", "resource_pack"};
     private static final long[] M1B_BUDGETS = {30_000, 30_000, 10_000};
-    private static final String[] ALL_IDS = allIds();
+    static final String[] ALL_IDS = allIds();
 
     private static String[] allIds() {
         String[] all = new String[M0_IDS.length + NEW_IDS.length + M1B_IDS.length];
@@ -1372,7 +1372,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     private static final long ALL_BUDGET = 120_000;
 
     // Written by the HUD probe on the client thread, read there (computeOnClient) after the window closed.
-    private static final long[] COST_TIMES = new long[MAX_MODULES];
+    static final long[] COST_TIMES = new long[MAX_MODULES];
     private static final long[] COST_SAMPLES = new long[COST_FRAMES * MAX_MODULES];
     private static final long[] HOOK_SAMPLES = new long[COST_FRAMES];
     private static final long[] EMPTY_SAMPLES = new long[COST_FRAMES];
@@ -1559,7 +1559,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** Switches exactly the given modules on (all others of the catalog off) through the core. */
-    private static String[] enableOnly(final HengstCore core, final String[] all, final String[] on) throws Exception {
+    static String[] enableOnly(final HengstCore core, final String[] all, final String[] on) throws Exception {
         return onClient(() -> {
             for (String id : all) {
                 core.activeProfile().module(id).setEnabled(Arrays.asList(on).contains(id));
@@ -1583,7 +1583,7 @@ public final class LegacyGameTest implements ClientModInitializer {
      * One case; returns the median of the summed modules per frame (the hook time without modules) and, with
      * {@code marginal} set, that module's own median ({@code -1} otherwise).
      */
-    private static long[] costCase(HengstCore core, String[] all, String name, String[] on, String[] summed,
+    static long[] costCase(HengstCore core, String[] all, String name, String[] on, String[] summed,
             String marginal, long[] res) throws Exception {
         String[] order = enableOnly(core, all, on);
         check(order.length == on.length, name + ": active " + Arrays.toString(order));
@@ -1713,6 +1713,11 @@ public final class LegacyGameTest implements ClientModInitializer {
      * without the game's drawing code. Text changes per module in the window are listed.
      */
     private static void allocationWindow(HengstCore core, String[] all) throws Exception {
+        allocationWindow(core, all, "all eleven on");
+    }
+
+    /** The allocation window with the given modules on (and nothing else of {@code all} switched); {@code label} names the case. */
+    static void allocationWindow(HengstCore core, String[] all, String label) throws Exception {
         String[] order = enableOnly(core, all, all);
         waitHudFrames(COST_WARMUP, "allocation window: frames to settle");
         onClient(() -> {
@@ -1740,7 +1745,7 @@ public final class LegacyGameTest implements ClientModInitializer {
                 changed.append(changed.length() == 0 ? "" : ", ").append(order[i]).append(' ').append(changes[i]);
             }
         }
-        LOGGER.info("[hengst-gametest] COST alloc " + ALLOC_FRAMES + " frames, all eleven on: the core's frame call "
+        LOGGER.info("[hengst-gametest] COST alloc " + ALLOC_FRAMES + " frames, " + label + ": the core's frame call "
                 + r[1] + " bytes (" + r[3] + " frames with bytes), the game's drawing calls inside it " + r[2]
                 + " bytes; the mod's HUD hook in the real pass " + r[0] + " bytes; text changes in the window: "
                 + (changed.length() == 0 ? "none" : changed.toString()) + " (reading cost subtracted, up to " + r[5]
@@ -1748,8 +1753,8 @@ public final class LegacyGameTest implements ClientModInitializer {
         // Steady state: a frame in which no module shows a new text allocates nothing in the core's frame call (a new
         // text may build its fitted form once; that frame is listed above and not asserted).
         check(r[4] == 0, "the core's frame call allocated in " + r[4] + " frames without a new text: " + diag);
-        pass("the core's frame call allocates nothing in frames without a new text (" + ALLOC_FRAMES + " frames, all"
-                + " eleven on; " + r[1] + " bytes in " + r[3] + " frames with a new text)");
+        pass("the core's frame call allocates nothing in frames without a new text (" + ALLOC_FRAMES + " frames, "
+                + label + "; " + r[1] + " bytes in " + r[3] + " frames with a new text)");
     }
 
     // HUD probe state for the two windows (client thread).
@@ -1957,6 +1962,14 @@ public final class LegacyGameTest implements ClientModInitializer {
         public void effectIcon(Object effect, int x, int y) {
             long a = allocated();
             d.effectIcon(effect, x, y);
+            add(a);
+        }
+
+        @Override
+        public void image(io.github.clemensjl.hengst.mod.common.platform.DynamicImage image, int x, int y, int w,
+                int h) {
+            long a = allocated();
+            d.image(image, x, y, w, h);
             add(a);
         }
     }
@@ -2966,7 +2979,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** The game's own frame counter after three seconds, and the client thread's bytes per second over them. */
-    private static long[] frameRate() throws Exception {
+    static long[] frameRate() throws Exception {
         final long[] start = onClient(() -> new long[] {Thread.currentThread().getId(),
             ((com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean())
                     .getThreadAllocatedBytes(Thread.currentThread().getId())});
@@ -3033,7 +3046,7 @@ public final class LegacyGameTest implements ClientModInitializer {
      * once a tick and reports a key that is not pressed as released. Bound to the code while held, back to its default
      * (unbound) when let go.
      */
-    private static void holdKey(final String name, final int code, final boolean down) throws Exception {
+    static void holdKey(final String name, final int code, final boolean down) throws Exception {
         onClient(() -> {
             KeyBinding b = binding(name);
             if (down) {
@@ -3050,7 +3063,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         });
     }
 
-    private static void pitch(final float pitch) throws Exception {
+    static void pitch(final float pitch) throws Exception {
         onClient(() -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             mc.player.pitch = pitch;
@@ -3154,7 +3167,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** Lets the feedback of the last commands arrive, then empties the chat, so it stays out of the screenshots. */
-    private static void clearChat() throws Exception {
+    static void clearChat() throws Exception {
         waitTicks(3);
         onClient(() -> {
             MinecraftClient.getInstance().inGameHud.getChatHud().clear();
@@ -3315,7 +3328,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** A command as the player types it in the chat (singleplayer with cheats). */
-    private static void command(final String command) throws Exception {
+    static void command(final String command) throws Exception {
         onClient(() -> {
             MinecraftClient.getInstance().player.sendChatMessage(command);
             return null;
@@ -3485,7 +3498,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         return (TextHudModule) core.registry().byId(id);
     }
 
-    private static void setEnabled(final HengstCore core, final String id, final boolean on) throws Exception {
+    static void setEnabled(final HengstCore core, final String id, final boolean on) throws Exception {
         final int nr = core.registry().byId(id).number();
         onClient(() -> {
             core.activeProfile().module(id).setEnabled(on);
@@ -3495,7 +3508,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         check(onClient(() -> FeatureState.on(nr)) == on, id + (on ? " on" : " off") + " in the feature state");
     }
 
-    private static void setOption(final HengstCore core, final String id, final String key, final Object value)
+    static void setOption(final HengstCore core, final String id, final String key, final Object value)
             throws Exception {
         onClient(() -> {
             core.activeProfile().module(id).setOption(key, value);
@@ -3651,7 +3664,7 @@ public final class LegacyGameTest implements ClientModInitializer {
                 + " FPS 1 % low, renderer " + renderer + ", result valid");
     }
 
-    private static void face(final float yaw) throws Exception {
+    static void face(final float yaw) throws Exception {
         onClient(() -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             mc.player.yaw = yaw;
@@ -4415,7 +4428,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         click(button, c[0], c[1]);
     }
 
-    private static void click(int button, int guiX, int guiY) throws Exception {
+    static void click(int button, int guiX, int guiY) throws Exception {
         mouse(button, true, guiX, guiY, 0);
         mouse(button, false, guiX, guiY, 0);
         waitTicks(1);
@@ -4443,7 +4456,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** A key press and release, handled in the next client tick. */
-    private static void key(int key, char ch) throws Exception {
+    static void key(int key, char ch) throws Exception {
         keyDown(key, ch, true);
         keyDown(key, ch, false);
         waitTicks(2);
@@ -4469,7 +4482,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     // Bound of waitTicks and waitFrames: far above any wait of the test, below the watchdog.
     private static final long WAIT_BOUND_MS = 30_000;
 
-    private static void waitTicks(int n) throws InterruptedException {
+    static void waitTicks(int n) throws InterruptedException {
         int target = ticks + n;
         long deadline = System.nanoTime() + WAIT_BOUND_MS * 1_000_000L;
         while (ticks < target) {
@@ -4493,7 +4506,7 @@ public final class LegacyGameTest implements ClientModInitializer {
     }
 
     /** Two ticks and then two whole frames: a change made on the client thread is in the framebuffer. */
-    private static void settle() throws InterruptedException {
+    static void settle() throws InterruptedException {
         waitTicks(2);
         waitFrames(3);
     }
@@ -4502,7 +4515,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         Thread.sleep(millis);
     }
 
-    private static void waitUntil(final BooleanSupplier condition, long maxMillis, String what) throws Exception {
+    static void waitUntil(final BooleanSupplier condition, long maxMillis, String what) throws Exception {
         long deadline = System.nanoTime() + maxMillis * 1_000_000L;
         while (true) {
             if (onClient(condition::getAsBoolean)) {
@@ -4545,7 +4558,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         return (UiScreen) field(safe, "screen");
     }
 
-    private static Object field(Object owner, String name) throws Exception {
+    static Object field(Object owner, String name) throws Exception {
         Field f = owner.getClass().getDeclaredField(name);
         f.setAccessible(true);
         return f.get(owner);
@@ -4593,7 +4606,7 @@ public final class LegacyGameTest implements ClientModInitializer {
         });
     }
 
-    private static BufferedImage shot(final String name) throws Exception {
+    static BufferedImage shot(final String name) throws Exception {
         File file = onClient(() -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             ScreenshotUtils.saveScreenshot(mc.runDirectory, name + ".png", mc.width, mc.height, mc.getFramebuffer());

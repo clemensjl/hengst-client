@@ -1075,7 +1075,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     // M1b: drawn with the scene of itemScene (two armour pieces, three effects, the test pack).
     private static final String[] M1B_IDS = {"armor", "potion_effects", "resource_pack"};
     private static final long[] M1B_BUDGETS = {30_000, 30_000, 10_000};
-    private static final String[] ALL_IDS = allIds();
+    static final String[] ALL_IDS = allIds();
 
     private static String[] allIds() {
         List<String> ids = new ArrayList<>(Arrays.asList(M0_IDS));
@@ -1093,7 +1093,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     private static final long ALL_BUDGET = 120_000;
 
     // Written by the HUD probe on the client thread, read there (computeOnClient) after the window closed.
-    private static final long[] COST_TIMES = new long[MAX_MODULES];
+    static final long[] COST_TIMES = new long[MAX_MODULES];
     private static final long[] COST_SAMPLES = new long[COST_FRAMES * MAX_MODULES];
     private static final long[] HOOK_SAMPLES = new long[COST_FRAMES];
     private static final long[] EMPTY_SAMPLES = new long[COST_FRAMES];
@@ -1282,7 +1282,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     }
 
     /** Switches exactly the given modules on (all others of the catalog off) through the core. */
-    private static String[] enableOnly(ClientGameTestContext ctx, HengstCore core, String[] all, String[] on) {
+    static String[] enableOnly(ClientGameTestContext ctx, HengstCore core, String[] all, String[] on) {
         return ctx.computeOnClient(mc -> {
             for (String id : all) {
                 core.activeProfile().module(id).setEnabled(Arrays.asList(on).contains(id));
@@ -1301,7 +1301,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * One case; returns the median of the summed modules per frame (the hook time without modules) and, with
      * {@code marginal} set, that module's own median ({@code -1} otherwise).
      */
-    private static long[] costCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on,
+    static long[] costCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on,
             String[] summed, String marginal, long[] res) {
         String[] all = ALL_IDS;
         String[] order = enableOnly(ctx, core, all, on);
@@ -1436,6 +1436,11 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * bytes of the core's frame call without the game's drawing code. Text changes per module in the window are listed.
      */
     private static void allocationWindow(ClientGameTestContext ctx, HengstCore core, String[] all) {
+        allocationWindow(ctx, core, all, "all eleven on");
+    }
+
+    /** The allocation window with the given modules on (and nothing else of {@code all} switched); {@code label} names the case. */
+    static void allocationWindow(ClientGameTestContext ctx, HengstCore core, String[] all, String label) {
         String[] order = enableOnly(ctx, core, all, all);
         int start = ctx.computeOnClient(mc -> hudCalls);
         long deadline = System.nanoTime() + 120_000_000_000L;
@@ -1465,15 +1470,15 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 changed.append(changed.length() == 0 ? "" : ", ").append(order[i]).append(' ').append(changes[i]);
             }
         }
-        LOGGER.info("[hengst-gametest] COST alloc {} frames, all eleven on: the core's frame call {} bytes ({} frames with"
+        LOGGER.info("[hengst-gametest] COST alloc {} frames, {}: the core's frame call {} bytes ({} frames with"
                 + " bytes), the game's drawing calls inside it {} bytes; the mod's HUD element in the real pass {} bytes;"
-                + " text changes in the window: {}; frames with bytes:{}", ALLOC_FRAMES, r[2], r[4], r[3], r[1],
+                + " text changes in the window: {}; frames with bytes:{}", ALLOC_FRAMES, label, r[2], r[4], r[3], r[1],
                 changed.length() == 0 ? "none" : changed.toString(), diag.isEmpty() ? " none" : diag);
         // Steady state: a frame in which no module shows a new text allocates nothing in the core's frame call (a new
         // text may build its fitted form once; that frame is listed above and not asserted).
         check(r[5] == 0, "the core's frame call allocated in " + r[5] + " frames without a new text: " + diag);
-        pass("the core's frame call allocates nothing in frames without a new text (" + ALLOC_FRAMES + " frames, all"
-                + " eleven on; " + r[2] + " bytes in " + r[4] + " frames with a new text)");
+        pass("the core's frame call allocates nothing in frames without a new text (" + ALLOC_FRAMES + " frames, "
+                + label + "; " + r[2] + " bytes in " + r[4] + " frames with a new text)");
     }
 
     private static final int PROFILE_FRAMES = 1000;
@@ -1819,6 +1824,14 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         public void effectIcon(Object effect, int x, int y) {
             long a = now();
             d.effectIcon(effect, x, y);
+            inside += now() - a;
+        }
+
+        @Override
+        public void image(io.github.clemensjl.hengst.mod.common.platform.DynamicImage image, int x, int y, int w,
+                int h) {
+            long a = now();
+            d.image(image, x, y, w, h);
             inside += now() - a;
         }
     }
@@ -3017,7 +3030,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     }
 
     /** Median frame interval (ns) and mean bytes per frame on the client thread over 300 frames. */
-    private static long[] frameWindow(ClientGameTestContext ctx) {
+    static long[] frameWindow(ClientGameTestContext ctx) {
         ctx.runOnClient(mc -> {
             frameIdx = 0;
             frameLeft = FRAME_SAMPLES;
@@ -3189,7 +3202,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         ctx.waitTick();
     }
 
-    private static void command(TestSingleplayerContext world, String command) {
+    static void command(TestSingleplayerContext world, String command) {
         world.getServer().runCommand(command);
     }
 
@@ -3273,7 +3286,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         return (TextHudModule) core.registry().byId(id);
     }
 
-    private static void setEnabled(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
+    static void setEnabled(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
         int nr = core.registry().byId(id).number();
         ctx.runOnClient(mc -> {
             core.activeProfile().module(id).setEnabled(on);
@@ -3282,7 +3295,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(ctx.computeOnClient(mc -> FeatureState.on(nr)) == on, id + (on ? " on" : " off") + " in the feature state");
     }
 
-    private static void setOption(ClientGameTestContext ctx, HengstCore core, String id, String key, Object value) {
+    static void setOption(ClientGameTestContext ctx, HengstCore core, String id, String key, Object value) {
         ctx.runOnClient(mc -> {
             core.activeProfile().module(id).setOption(key, value);
             core.applyConfigForTest();
@@ -3429,7 +3442,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 + " FPS 1 % low, renderer " + renderer + ", result valid");
     }
 
-    private static void face(ClientGameTestContext ctx, float yaw) {
+    static void face(ClientGameTestContext ctx, float yaw) {
         ctx.runOnClient(mc -> {
             mc.player.setYRot(yaw);
             mc.player.yRotO = yaw;
@@ -3610,7 +3623,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             (Integer) field(list, "h")};
     }
 
-    private static Object field(Object owner, String name) {
+    static Object field(Object owner, String name) {
         for (Class<?> c = owner.getClass(); c != null; c = c.getSuperclass()) {
             try {
                 return get(c.getDeclaredField(name), owner);
@@ -3966,7 +3979,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     }
 
     /** Waits on real time (the CPS and FPS windows use the system clock), bounded by {@code maxMillis}. */
-    private static void waitUntil(ClientGameTestContext ctx, Predicate<Minecraft> condition, long maxMillis,
+    static void waitUntil(ClientGameTestContext ctx, Predicate<Minecraft> condition, long maxMillis,
             String what) {
         long deadline = System.nanoTime() + maxMillis * 1_000_000L;
         ctx.waitFor(mc -> condition.test(mc) || System.nanoTime() > deadline, ClientGameTestContext.NO_TIMEOUT);
@@ -4043,7 +4056,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         throw new AssertionError("key mapping " + name + " not registered");
     }
 
-    private static void clearChat(Minecraft mc) {
+    static void clearChat(Minecraft mc) {
         //? if >=26.1 {
         mc.gui.hud.getChat().clearMessages(false);
         //?} else {
@@ -4059,7 +4072,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         *///?}
     }
 
-    private static BufferedImage shot(ClientGameTestContext ctx, String name) {
+    static BufferedImage shot(ClientGameTestContext ctx, String name) {
         Path path = ctx.takeScreenshot(name);
         LOGGER.info("[hengst-gametest] screenshot {}", path);
         try {

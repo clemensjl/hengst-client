@@ -84,10 +84,11 @@ final class ServerGameSteps {
             transferToLockedHost();
             autoGg();
             combatOnServer();
+            mapOnServers();
         } finally {
             ctx.runOnClient(mc -> {
                 for (String id : new String[] {"freelook", "toggle_sprint", "zoom", "auto_text", "nick_hider",
-                        "tab_ping", "server_address", "combo", "cooldowns"}) {
+                        "tab_ping", "server_address", "combo", "cooldowns", "waypoints", "minimap", "screenshots"}) {
                     core.activeProfile().module(id).setEnabled(false);
                 }
                 core.applyConfigForTest();
@@ -301,6 +302,160 @@ final class ServerGameSteps {
         setEnabled("cooldowns", false);
         rcon(rconB, "clear " + name);
         pass("M3 cooldowns against the server: a thrown pearl shows and ends");
+    }
+
+    // ---- M8: one waypoint list per server, own lock of 44 and 45, saving while the gallery decodes ----
+
+    private void mapOnServers() {
+        Path fileA = waypointFile(addressA);
+        Path fileB = waypointFile(addressB);
+        check(!fileA.equals(fileB), "two hosts, two file names");
+
+        connect(addressA);
+        setEnabled("waypoints", true);
+        setEnabled("minimap", true);
+        setEnabled("screenshots", true);
+        waitUntil(mc -> FeatureState.on(44) && FeatureState.on(45), 2_000, "waypoints and minimap on");
+        ctx.waitTicks(20); // the list loads on the file thread; a key does nothing while it loads
+        check(points() == 0, "A starts with an empty list");
+        addWaypoint();
+        waitUntil(mc -> core.waypoints().points().size() == 1, 2_000, "one point on A");
+        disconnect();
+        waitUntil(mc -> Files.isRegularFile(fileA), 5_000, "A's list is saved on leaving: " + fileA.getFileName());
+
+        connect(addressB);
+        ctx.waitTicks(20);
+        check(points() == 0, "B starts with its own empty list, nothing from A");
+        addWaypoint();
+        addWaypoint();
+        waitUntil(mc -> core.waypoints().points().size() == 2, 2_000, "two points on B");
+        disconnect();
+        waitUntil(mc -> Files.isRegularFile(fileB), 5_000, "B's list is saved on leaving: " + fileB.getFileName());
+        check(fileText(fileA).split("\"name\"", -1).length - 1 == 1, "A's file still holds one point");
+        check(fileText(fileB).split("\"name\"", -1).length - 1 == 2, "B's file holds two points");
+
+        connect(addressA);
+        waitUntil(mc -> core.waypoints().points().size() == 1, 5_000, "A loads its own list again (1 point)");
+        pass("M8 one waypoint list per server: 127.0.0.1 1 point (" + fileA.getFileName() + "), localhost 2 points ("
+                + fileB.getFileName() + "), no crosstalk");
+
+        // Own lock of 44 and 45 on A: markers and map gone at once, file stays, back after unlocking.
+        ctx.waitTicks(2 * 16 + 10);
+        HengstClientGameTest.clearToasts(ctx);
+        BufferedImage withMap = shot("hengst-srv-m8-map-on");
+        waitUntil(mc -> minimapField("image") != null, 2_000, "the minimap has its texture");
+        byte[] before = fileBytes(fileA);
+        setOwnLock("waypoints", true);
+        setOwnLock("minimap", true);
+        check(!on(44) && !on(45), "the own lock switches waypoints and minimap off in the same pass");
+        check(points() == 0, "the markers' list left memory with the lock");
+        check(minimapField("image") == null, "the minimap texture is released with the lock");
+        BufferedImage locked = shot("hengst-srv-m8-map-locked");
+        int gone = differingTopRight(withMap, locked);
+        check(gone > 500, "the map is gone from the screen: " + gone + " pixels top right changed");
+        ctx.waitTicks(40);
+        check(minimapInt("scan") == 0 && minimapField("image") == null,
+                "while locked the minimap reads nothing (scan " + minimapInt("scan") + ")");
+        check(Files.isRegularFile(fileA) && java.util.Arrays.equals(before, fileBytes(fileA)),
+                "the waypoint file stays unchanged while locked");
+        setOwnLock("waypoints", false);
+        setOwnLock("minimap", false);
+        waitUntil(mc -> FeatureState.on(44) && FeatureState.on(45), 2_000, "unlocked again");
+        waitUntil(mc -> core.waypoints().points().size() == 1, 5_000, "the point is back after unlocking");
+        ctx.waitTicks(2 * 16 + 10);
+        waitUntil(mc -> minimapField("image") != null, 2_000, "the minimap has a texture again");
+        BufferedImage back = shot("hengst-srv-m8-map-back");
+        int shown = differingTopRight(locked, back);
+        check(shown > 500, "the map is back on the screen: " + shown + " pixels top right changed");
+        pass("M8 own lock of waypoints and minimap: both off at once, map gone (" + gone + " px), file kept, nothing "
+                + "read while locked, both back after unlocking (" + shown + " px)");
+
+        // A point set right before paging through the gallery (decode work on the file thread) is in the file
+        // after leaving.
+        for (int i = 0; i < 12; i++) {
+            ctx.takeScreenshot("hengst-srv-m8-gallery-" + i);
+        }
+        addWaypoint();
+        waitUntil(mc -> core.waypoints().points().size() == 2, 2_000, "a second point on A");
+        int open = featureKey("screenshots.open");
+        ctx.runOnClient(mc -> {
+            core.onFeatureKey(open, true);
+            core.onFeatureKey(open, false);
+        });
+        ctx.waitForScreen(ModernScreenHost.class);
+        for (int i = 0; i < 6; i++) {
+            ctx.getInput().pressKey(InputConstants.KEY_RIGHT);
+            ctx.waitTick();
+        }
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        disconnect();
+        waitUntil(mc -> fileText(fileA).split("\"name\"", -1).length - 1 == 2, 5_000,
+                "the point set before paging is in the file after leaving");
+        pass("M8 a point set right before paging through the gallery is saved on leaving");
+    }
+
+    private void addWaypoint() {
+        int add = featureKey("waypoints.add");
+        ctx.runOnClient(mc -> {
+            core.onFeatureKey(add, true);
+            core.onFeatureKey(add, false);
+        });
+        ctx.waitTick();
+    }
+
+    private int points() {
+        return ctx.computeOnClient(mc -> core.waypoints().points().size());
+    }
+
+    private Path waypointFile(String address) {
+        String host = io.github.clemensjl.hengst.mod.common.restrict.HostNames.normalize(address);
+        return ctx.computeOnClient(mc -> mc.gameDirectory.toPath().resolve("config/hengst/waypoints")
+                .resolve(io.github.clemensjl.hengst.mod.common.files.SafeFiles.hashedName("waypoints",
+                        "server\u0000" + host)));
+    }
+
+    private static String fileText(Path file) {
+        return new String(fileBytes(file), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] fileBytes(Path file) {
+        try {
+            return Files.isRegularFile(file) ? Files.readAllBytes(file) : new byte[0];
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private Object minimapField(String field) {
+        return ctx.computeOnClient(mc -> {
+            try {
+                java.lang.reflect.Field f = core.registry().byId("minimap").getClass().getDeclaredField(field);
+                f.setAccessible(true);
+                return f.get(core.registry().byId("minimap"));
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    private int minimapInt(String field) {
+        return (Integer) minimapField(field);
+    }
+
+    /** Pixels that differ in the top right fifth of the screen (the minimap's default place). */
+    private static int differingTopRight(BufferedImage a, BufferedImage b) {
+        int n = 0;
+        int w = Math.min(a.getWidth(), b.getWidth());
+        int h = Math.min(a.getHeight(), b.getHeight());
+        for (int y = 0; y < h / 3; y++) {
+            for (int x = w * 3 / 4; x < w; x++) {
+                if ((a.getRGB(x, y) & 0xFFFFFF) != (b.getRGB(x, y) & 0xFFFFFF)) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     // ---- helpers ----
