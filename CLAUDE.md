@@ -3,7 +3,7 @@
 Open-Source-Minecraft-Launcher (Alternative zu Lunar Client). Gesamtplan: docs/PLAN.md. Umsetzungspläne: docs/superpowers/plans/.
 
 ## Stack
-- Rust-Workspace: crates/hengst-core (Kern), apps/cli (Binary `hengst`). Desktop-App (Tauri 2 + React) ab Phase 4 unter apps/desktop.
+- Rust-Workspace: crates/hengst-core (Kern), crates/hengst-testkit (Testhilfen), apps/cli (Binary `hengst`), apps/desktop (Desktop-App, Tauri 2 + React).
 - Begleitmod unter mod/ (Gradle 9.8.2, JDK 25): `./gradlew :common:test`, `./gradlew buildAll` aus `mod/`.
 - Tests: `cargo test --workspace --all-features`. Lint: `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all`.
 
