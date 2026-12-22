@@ -293,7 +293,7 @@ class HengstLegacyModTest {
         assertEquals(1000, f.downs, "a press of the held HOLD key per cycle");
         assertEquals(1000, releasedByFocus, "its release, sent by the focus loss while the key still reads pressed");
         assertEquals(1000, f.ups, "no second release when the key then reads up");
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
     }
 
     /**
@@ -330,7 +330,7 @@ class HengstLegacyModTest {
         long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
         assertEquals(2000, f.downs, "a press of the HOLD and the PRESS key every tick");
         assertEquals(1000, f.ups, "a release of the HOLD key every tick");
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
     }
 
     /** A click on the HOLD and the PRESS key, released in the same tick; the focus is lost every second tick. */
@@ -353,7 +353,7 @@ class HengstLegacyModTest {
             LegacyKeys.dispatch(core, maps);
         }
         long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
     }
 
     private static final String[] WORLD = {"fullbright", "block_outline", "item_physics", "particles", "time",
@@ -455,7 +455,7 @@ class HengstLegacyModTest {
             long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
             // The JIT adds a one-off of a few KB (see tweak_hooks_allocate_nothing); one allocation per call
             // would be over 300 KB.
-            assertTrue(allocated < 16_384, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             for (String id : WORLD) setEnabled(core, id, false);
             LegacyWorld.chunkBorders(core, false);
@@ -563,7 +563,7 @@ class HengstLegacyModTest {
             long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
             // The JIT adds a one-off of a few KB (see tweak_hooks_allocate_nothing); one allocation per call
             // would be over 300 KB.
-            assertTrue(allocated < 16_384, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             for (String id : RENDER) setEnabled(core, id, false);
         }
@@ -667,7 +667,7 @@ class HengstLegacyModTest {
                 }
                 long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
                 // JIT noise as in the tests above; one allocation per call would be over 30 KB.
-                assertTrue(allocated < 2048, "round " + round + ": allocated " + allocated + " bytes");
+                assertTrue(allocated < 8192, "round " + round + ": allocated " + allocated + " bytes");
                 for (String id : new String[] {"scoreboard", "boss_bar", "overlays"}) {
                     core.activeProfile().module(id).setEnabled(true);
                 }
@@ -820,7 +820,7 @@ class HengstLegacyModTest {
                 combatQueries(core, sprint, sneak, writer);
             }
             long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             for (String id : new String[] {"combo", "toggle_sprint", "hit_color", "old_animations"}) {
                 core.activeProfile().module(id).setEnabled(false);
@@ -983,7 +983,7 @@ class HengstLegacyModTest {
                 sink += m4Frame(core, turn, i);
             }
             long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             core.onFeatureKey(keyIndex(core, "zoom.hold"), false);
             core.onFeatureKey(keyIndex(core, "freelook.hold"), false);

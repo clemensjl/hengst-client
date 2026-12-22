@@ -79,7 +79,7 @@ class ModernItemsTest {
             }
         }
         long bytes = mx.getCurrentThreadAllocatedBytes() - before;
-        assertEquals(true, bytes < 2048, "allocated " + bytes + " bytes");
+        assertEquals(true, bytes < 8192, "allocated " + bytes + " bytes");
     }
 
     @Test

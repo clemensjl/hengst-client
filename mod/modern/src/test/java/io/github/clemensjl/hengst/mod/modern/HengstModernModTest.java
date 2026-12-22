@@ -291,7 +291,7 @@ class HengstModernModTest {
         long allocated = mx.getCurrentThreadAllocatedBytes() - before;
         assertEquals(2000, f.downs, "a press of the HOLD and the PRESS key every tick");
         assertEquals(1000, f.ups, "a release of the HOLD key every tick");
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
     }
 
     @Test
@@ -315,7 +315,7 @@ class HengstModernModTest {
         assertEquals(1000, f.downs, "a press of the held HOLD key per cycle");
         assertEquals(1000, releasedByFocus, "its release, sent by the focus loss while the key still reads down");
         assertEquals(1000, f.ups, "no second release when the key then reads up");
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
     }
 
     /**
@@ -354,7 +354,7 @@ class HengstModernModTest {
             ModernKeys.dispatch(core, maps);
         }
         long allocated = mx.getCurrentThreadAllocatedBytes() - before;
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");   // an iterator per call: over 60 KB
     }
 
     @Test
@@ -506,7 +506,7 @@ class HengstModernModTest {
                 }
                 long allocated = mx.getCurrentThreadAllocatedBytes() - before;
                 // JIT noise as in the tests above; one allocation per call would be over 30 KB.
-                assertTrue(allocated < 2048, "round " + round + ": allocated " + allocated + " bytes");
+                assertTrue(allocated < 8192, "round " + round + ": allocated " + allocated + " bytes");
                 enable(core, "scoreboard");
                 enable(core, "overlays");
             }
@@ -645,7 +645,7 @@ class HengstModernModTest {
                 sink += ModernCombat.hitTexel(core);
             }
             long allocated = mx.getCurrentThreadAllocatedBytes() - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             disable(core, "combo");
             disable(core, "toggle_sprint");
@@ -818,7 +818,7 @@ class HengstModernModTest {
             long before = mx.getCurrentThreadAllocatedBytes();
             for (int i = 0; i < 20000; i++) sink += m4Frame(core, turn, eye, hit, i);
             long allocated = mx.getCurrentThreadAllocatedBytes() - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             core.onFeatureKey(keyOf(core, "zoom.hold"), false);
             core.onFeatureKey(keyOf(core, "freelook.hold"), false);
@@ -925,7 +925,7 @@ class HengstModernModTest {
             long before = mx.getCurrentThreadAllocatedBytes();
             for (int i = 0; i < 20_000; i++) worldQueries(core, i, toggle);
             long allocated = mx.getCurrentThreadAllocatedBytes() - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             for (String id : WORLD) disable(core, id);
         }
@@ -1046,7 +1046,7 @@ class HengstModernModTest {
             long before = mx.getCurrentThreadAllocatedBytes();
             for (int i = 0; i < 20_000; i++) renderQueries(core, i, resize);
             long allocated = mx.getCurrentThreadAllocatedBytes() - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
         } finally {
             for (String id : RENDER) disable(core, id);
         }

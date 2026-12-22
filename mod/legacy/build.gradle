@@ -33,6 +33,7 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    testLogging { exceptionFormat = 'full' }   // CI logs show the measured value
     // The game's log4j config on the test classpath writes logs/ into the working directory: keep that in build/.
     def testRunDir = layout.buildDirectory.dir('test-run').get().asFile
     workingDir = testRunDir

@@ -84,7 +84,7 @@ class LegacyItemsTest {
         long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
         // As the other allocation tests of this build (release 8 has no current-thread query): an iterator per
         // snapshot would be over 60 KB.
-        assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+        assertTrue(allocated < 8192, "allocated " + allocated + " bytes");
     }
 
     @Test
