@@ -57,7 +57,7 @@ pub fn project_page_url(provider: ProviderDto, slug: &str) -> Result<String, Err
             }
             return Ok(format!("https://modrinth.com/mod/{segment}"));
         }
-        ProviderDto::CurseForge | ProviderDto::Pack => {}
+        ProviderDto::CurseForge | ProviderDto::Pack | ProviderDto::Companion => {}
     }
     let ok = !slug.is_empty()
         && slug.len() <= 64

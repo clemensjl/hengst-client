@@ -55,9 +55,21 @@ final class LegacyInput {
                 return UiKey.UP;
             case Keyboard.KEY_DOWN:
                 return UiKey.DOWN;
+            case Keyboard.KEY_HOME:
+                return UiKey.HOME;
+            case Keyboard.KEY_END:
+                return UiKey.END;
             default:
                 return UiKey.OTHER;
         }
+    }
+
+    /** A typed character for the core's text fields: 0 for none, control characters (C0, DEL, C1) and surrogates. */
+    static char typedChar(char c) {
+        if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || Character.isSurrogate(c)) {
+            return 0;
+        }
+        return c;
     }
 
     /** Raw window x (pixels from the left) to a scaled GUI x, as Screen.handleMouse computes it. */

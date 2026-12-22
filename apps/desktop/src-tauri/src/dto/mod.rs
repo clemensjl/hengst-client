@@ -2,6 +2,8 @@
 
 pub mod accounts;
 pub mod app;
+pub mod bench;
+pub mod companion;
 pub mod content;
 pub mod error;
 pub mod instances;
@@ -103,4 +105,15 @@ pub const ALL_TYPES: &[Export] = &[
     packs::PackPreviewDto::export_all,
     packs::PackChoice::export_all,
     packs::PackEvent::export_all,
+    companion::CompanionPairDto::export_all,
+    companion::CompanionOfferDto::export_all,
+    companion::CompanionStatusDto::export_all,
+    companion::CompanionPlanDto::export_all,
+    bench::BenchOfferDto::export_all,
+    bench::BenchProblemDto::export_all,
+    bench::BenchRunDto::export_all,
+    bench::BenchRowDto::export_all,
+    bench::BenchEnvironmentDto::export_all,
+    bench::BenchReportDto::export_all,
+    bench::BenchEvent::export_all,
 ];

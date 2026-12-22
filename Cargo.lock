@@ -1687,6 +1687,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hengst-core",
+ "serde",
  "serde_json",
  "tokio",
 ]

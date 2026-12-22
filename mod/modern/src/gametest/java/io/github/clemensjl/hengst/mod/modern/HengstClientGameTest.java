@@ -20,6 +20,9 @@ import io.github.clemensjl.hengst.mod.common.json.Json;
 import io.github.clemensjl.hengst.mod.common.json.JsonException;
 import io.github.clemensjl.hengst.mod.common.json.JsonObjects;
 import io.github.clemensjl.hengst.mod.common.hud.TextHudModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.ArmorModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.CooldownsModule;
+import io.github.clemensjl.hengst.mod.common.hud.modules.PotionEffectsModule;
 import io.github.clemensjl.hengst.mod.common.layout.Anchor;
 import io.github.clemensjl.hengst.mod.common.platform.Canvas;
 import io.github.clemensjl.hengst.mod.common.platform.GameKey;
@@ -63,6 +66,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.KeyMapping;
@@ -85,6 +90,10 @@ import net.minecraft.client.gui.screens.options.controls.KeyBindsList;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.server.level.ParticleStatus;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.metadata.pack.PackFormat;
+import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
@@ -131,6 +140,11 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         });
         // After the mod's own tick listener (registered at client init): the measured extra key dispatch.
         ClientTickEvents.END_CLIENT_TICK.register(HengstClientGameTest::measureDispatch);
+        if ("server".equals(System.getProperty("hengst.gametest.phase"))) {
+            // Only the checks against the local test servers (ServerGameSteps), no single-player world.
+            ServerGameSteps.run(ctx, HengstModernMod.core());
+            return;
+        }
         try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
             //? if >=26.1 {
             world.getConnection().waitForChunksRender();
@@ -339,11 +353,24 @@ public final class HengstClientGameTest implements FabricClientGameTest {
 
         keyRegistration(ctx, core);
         infoModules(ctx, core);
+        itemModules(ctx, world, core);
+        vanillaTweaks(ctx, world, core);
+        combatFeatures(ctx, world, core);
+        cameraFeatures(ctx, world, core);
+        worldFeatures(ctx, world, core);
+        ChatGameSteps.run(ctx, world, core); // M6
+        renderFeatures(ctx, world, core);
+        MapGameSteps.run(ctx, world, core); // M8
         reducedDebugInfo(ctx, world, core);
         settingsWithTheFullCatalog(ctx, core);
         languageSwitch(ctx, core);
         dispatchAllocation(ctx);
-        costMeasurement(ctx, core);
+        itemScene(ctx, world, true);
+        try {
+            costMeasurement(ctx, core);
+        } finally {
+            itemScene(ctx, world, false);
+        }
         check(core.renderer().activeCount() == 4, "four active modules after the M1a steps, got "
                 + core.renderer().activeCount());
         pass("after the M1a steps only the four M0 modules are active");
@@ -394,7 +421,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     // ---- M1a: key registration, the seven text modules, the settings with the full catalog, language ----
 
     private static final String[] HENGST_KEYS = {"key.hengst.settings", "key.hengst.hud_editor",
-        "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset"};
+        "key.hengst.stopwatch.toggle", "key.hengst.stopwatch.reset", "key.hengst.zoom.hold", "key.hengst.freelook.hold",
+        "key.hengst.toggle_sprint.sprint", "key.hengst.toggle_sprint.sneak", "key.hengst.screenshots.open",
+        "key.hengst.waypoints.add", "key.hengst.waypoints.list", "key.hengst.auto_text.1", "key.hengst.auto_text.2", "key.hengst.auto_text.3", "key.hengst.chunk_borders.toggle"};
 
     /** The game's key binding list holds exactly the catalog's bindings, in catalog order, in the mod's category. */
     private static void keyRegistration(ClientGameTestContext ctx, HengstCore core) {
@@ -915,25 +944,37 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 windows[round - 1] = r;
             }
         }
-        // The focus-loss branch, which a window that keeps its focus never takes: 100 losses to warm up, 300 measured.
+        // The focus-loss branch, which a window that keeps its focus never takes: 1000 losses to warm up, 300 measured.
+        // With 100 a single small allocation showed up once at a fixed loss inside the measured 300 in some runs (as on
+        // 1.8.9), a compiler transition of this loop, not the steady state; warm-up allocations are logged.
+        final StringBuilder warmLog = new StringBuilder(256);
         long[] flips = ctx.computeOnClient(mc -> {
             HengstCore core = HengstModernMod.core();
             KeyMapping[] mappings = ModernKeys.mappings();
-            long[] out = new long[2];
-            for (int i = 0; i < 400; i++) {
+            long[] out = new long[3];
+            out[2] = -1;
+            for (int i = 0; i < 1300; i++) {
                 long a = THREADS.getCurrentThreadAllocatedBytes();
                 ModernKeys.tick(core, mappings, false);
                 ModernKeys.tick(core, mappings, true);
                 long used = THREADS.getCurrentThreadAllocatedBytes() - a;
-                if (i >= 100) {
+                if (i >= 1000) {
                     out[0] += used;
                     out[1] += used != 0 ? 1 : 0;
+                    if (used != 0 && out[2] < 0) {
+                        out[2] = i;
+                    }
+                } else if (used != 0) {
+                    warmLog.append(' ').append(i).append(':').append(used);
                 }
             }
             ModernKeys.tick(core, mappings, mc.isWindowActive());
             return out;
         });
-        check(flips[0] == 0, "300 focus losses and returns allocated " + flips[0] + " bytes in " + flips[1] + " calls");
+        LOGGER.info("[hengst-gametest] INFO focus-loss warm-up allocations [loss:bytes]:{}",
+                warmLog.length() == 0 ? " none" : warmLog);
+        check(flips[0] == 0, "300 focus losses and returns allocated " + flips[0] + " bytes in " + flips[1] + " calls"
+                + " (first at loss " + flips[2] + ")");
         check(windows[1][3] == 0 && windows[1][0] == 0, "ModernKeys.tick allocated " + windows[1][0]
                 + " bytes in the second window of 300 ticks, in " + windows[1][3] + " calls");
         pass("the mod's per-tick key dispatch allocates nothing in the second window of 300 ticks (first window "
@@ -1027,20 +1068,32 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     // Frames drawn through the counting canvas before the allocation window counts: a new canvas class reaching the
     // compiled frame path makes the JIT deoptimise it once (seen on 1.8.9 as 896 bytes in one frame).
     private static final int ALLOC_SETTLE = 100;
-    private static final int MAX_MODULES = 11;
+    private static final int MAX_MODULES = 14;
     private static final String[] M0_IDS = {"fps", "cps", "keystrokes", "coordinates"};
     private static final String[] NEW_IDS = {"direction", "ping", "clock", "server_address", "memory", "speed",
         "stopwatch"};
+    // M1b: drawn with the scene of itemScene (two armour pieces, three effects, the test pack).
+    private static final String[] M1B_IDS = {"armor", "potion_effects", "resource_pack"};
+    private static final long[] M1B_BUDGETS = {30_000, 30_000, 10_000};
+    static final String[] ALL_IDS = allIds();
+
+    private static String[] allIds() {
+        List<String> ids = new ArrayList<>(Arrays.asList(M0_IDS));
+        ids.addAll(Arrays.asList(NEW_IDS));
+        ids.addAll(Arrays.asList(M1B_IDS));
+        return ids.toArray(new String[0]);
+    }
     // Budgets of the measured quantity (spec 8.8), median per version, in ns. The strict judgement (four M0 modules on
     // the median of at least three runs, each M1a module's marginal cost at 10 us) is made by the reader of the runs;
-    // the suite fails only where noise on a loaded machine cannot reach: all eleven above the budget, a marginal cost
+    // the suite fails only where noise on a loaded machine cannot reach: all fourteen above the budget, a marginal cost
     // above twice its budget, the four M0 modules above twice theirs. Each strict miss is logged as a WARN line.
     private static final long M0_BUDGET = 50_000;
     private static final long MODULE_BUDGET = 10_000;
+    // All fourteen: the same 120 us as for the eleven M1a modules (idle-machine runs: 51 to 68 us on all three versions).
     private static final long ALL_BUDGET = 120_000;
 
     // Written by the HUD probe on the client thread, read there (computeOnClient) after the window closed.
-    private static final long[] COST_TIMES = new long[MAX_MODULES];
+    static final long[] COST_TIMES = new long[MAX_MODULES];
     private static final long[] COST_SAMPLES = new long[COST_FRAMES * MAX_MODULES];
     private static final long[] HOOK_SAMPLES = new long[COST_FRAMES];
     private static final long[] EMPTY_SAMPLES = new long[COST_FRAMES];
@@ -1126,13 +1179,13 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      */
     private static void costMeasurement(ClientGameTestContext ctx, HengstCore core) {
         long[] res = new long[1];
-        String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
+        String[] all = ALL_IDS;
         long m0;
         long allMedian;
         long[] alone = new long[NEW_IDS.length];
         long[] marginal = new long[NEW_IDS.length];
+        long[] aloneB = new long[M1B_IDS.length];
+        long[] marginalB = new long[M1B_IDS.length];
         // The game limits the frame rate while nobody touches the input ("afk": 30, later 10 frames per second), which
         // a test that does not move would hit; a player at the keyboard does not. Off for the measurement, restored.
         InactivityFpsLimit inactivity = ctx.computeOnClient(mc -> mc.options.inactivityFpsLimit().get());
@@ -1155,15 +1208,29 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                         + " drawn after them; case total {} ns minus the m0 case {} ns = {} ns)", NEW_IDS[i], r[1], r[0],
                         m0, r[0] - m0);
             }
+            for (int i = 0; i < M1B_IDS.length; i++) {
+                aloneB[i] = costCase(ctx, core, M1B_IDS[i], new String[] {M1B_IDS[i]}, new String[] {M1B_IDS[i]}, null,
+                        res)[0];
+                String[] on = Arrays.copyOf(M0_IDS, M0_IDS.length + 1);
+                on[M0_IDS.length] = M1B_IDS[i];
+                long[] r = costCase(ctx, core, "m0+" + M1B_IDS[i], on, on, M1B_IDS[i], res);
+                marginalB[i] = r[1];
+                LOGGER.info("[hengst-gametest] COST marginal {} median {} ns (its own time with the four M0 modules on;"
+                        + " case total {} ns minus the m0 case {} ns = {} ns)", M1B_IDS[i], r[1], r[0], m0, r[0] - m0);
+            }
             allMedian = costCase(ctx, core, "all", all, all, null, res)[0];
             costCase(ctx, core, "off", new String[0], new String[0], null, res);
             profileCase(ctx, core, "direction", new String[] {"direction"});
+            profileCase(ctx, core, "armor", new String[] {"armor"});
             profileCase(ctx, core, "all", all);
             allocationWindow(ctx, core, all);
             ctx.runOnClient(mc -> core.renderer().setRenderTimes(null));
             for (int i : cheapestAndDearest(marginal)) {
                 pairedCheck(ctx, core, all, NEW_IDS[i], marginal[i]);
             }
+            int[] m1bRange = cheapestAndDearest(marginalB);
+            int dearest = m1bRange[m1bRange.length - 1];
+            pairedCheck(ctx, core, all, M1B_IDS[dearest], marginalB[dearest]);
         } finally {
             ctx.runOnClient(mc -> {
                 mc.options.inactivityFpsLimit().set(inactivity);
@@ -1196,15 +1263,26 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 failures.add("marginal " + NEW_IDS[i] + " median " + marginal[i] + " ns > " + 2 * MODULE_BUDGET + " ns");
             }
         }
+        for (int i = 0; i < M1B_IDS.length; i++) {
+            verdict.append(", ").append(M1B_IDS[i]).append(' ').append(marginalB[i]).append(" (alone ")
+                    .append(aloneB[i]).append(", budget ").append(M1B_BUDGETS[i]).append(')');
+            if (marginalB[i] > M1B_BUDGETS[i]) {
+                LOGGER.warn("[hengst-gametest] WARN COST marginal {} median {} ns above the {} ns budget", M1B_IDS[i], marginalB[i], M1B_BUDGETS[i]);
+            }
+            if (marginalB[i] > 2 * M1B_BUDGETS[i]) {
+                failures.add("marginal " + M1B_IDS[i] + " median " + marginalB[i] + " ns > " + 2 * M1B_BUDGETS[i] + " ns");
+            }
+        }
         LOGGER.info("[hengst-gametest] COST verdict: m0 {} ns (budget {}), all {} ns (budget {}), marginal per module ns: {}", m0, M0_BUDGET, allMedian, ALL_BUDGET, verdict);
         check(failures.isEmpty(), "cost thresholds missed: " + failures);
-        pass("cost per module per frame (submit time): all eleven within " + ALL_BUDGET + " ns, each marginal cost"
-                + " within twice " + MODULE_BUDGET + " ns, the four M0 modules within twice " + M0_BUDGET
+        pass("cost per module per frame (submit time): all fourteen within " + ALL_BUDGET + " ns, each M1a marginal"
+                + " cost within twice " + MODULE_BUDGET + " ns, armour and effects within twice 30000 ns, the pack"
+                + " within twice 10000 ns, the four M0 modules within twice " + M0_BUDGET
                 + " ns (strict comparison in the COST verdict and WARN lines)");
     }
 
     /** Switches exactly the given modules on (all others of the catalog off) through the core. */
-    private static String[] enableOnly(ClientGameTestContext ctx, HengstCore core, String[] all, String[] on) {
+    static String[] enableOnly(ClientGameTestContext ctx, HengstCore core, String[] all, String[] on) {
         return ctx.computeOnClient(mc -> {
             for (String id : all) {
                 core.activeProfile().module(id).setEnabled(Arrays.asList(on).contains(id));
@@ -1223,11 +1301,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * One case; returns the median of the summed modules per frame (the hook time without modules) and, with
      * {@code marginal} set, that module's own median ({@code -1} otherwise).
      */
-    private static long[] costCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on,
+    static long[] costCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on,
             String[] summed, String marginal, long[] res) {
-        String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
+        String[] all = ALL_IDS;
         String[] order = enableOnly(ctx, core, all, on);
         check(order.length == on.length, name + ": active " + Arrays.toString(order));
         int start = ctx.computeOnClient(mc -> hudCalls);
@@ -1360,6 +1436,11 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * bytes of the core's frame call without the game's drawing code. Text changes per module in the window are listed.
      */
     private static void allocationWindow(ClientGameTestContext ctx, HengstCore core, String[] all) {
+        allocationWindow(ctx, core, all, "all eleven on");
+    }
+
+    /** The allocation window with the given modules on (and nothing else of {@code all} switched); {@code label} names the case. */
+    static void allocationWindow(ClientGameTestContext ctx, HengstCore core, String[] all, String label) {
         String[] order = enableOnly(ctx, core, all, all);
         int start = ctx.computeOnClient(mc -> hudCalls);
         long deadline = System.nanoTime() + 120_000_000_000L;
@@ -1389,21 +1470,21 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 changed.append(changed.length() == 0 ? "" : ", ").append(order[i]).append(' ').append(changes[i]);
             }
         }
-        LOGGER.info("[hengst-gametest] COST alloc {} frames, all eleven on: the core's frame call {} bytes ({} frames with"
+        LOGGER.info("[hengst-gametest] COST alloc {} frames, {}: the core's frame call {} bytes ({} frames with"
                 + " bytes), the game's drawing calls inside it {} bytes; the mod's HUD element in the real pass {} bytes;"
-                + " text changes in the window: {}; frames with bytes:{}", ALLOC_FRAMES, r[2], r[4], r[3], r[1],
+                + " text changes in the window: {}; frames with bytes:{}", ALLOC_FRAMES, label, r[2], r[4], r[3], r[1],
                 changed.length() == 0 ? "none" : changed.toString(), diag.isEmpty() ? " none" : diag);
         // Steady state: a frame in which no module shows a new text allocates nothing in the core's frame call (a new
         // text may build its fitted form once; that frame is listed above and not asserted).
         check(r[5] == 0, "the core's frame call allocated in " + r[5] + " frames without a new text: " + diag);
-        pass("the core's frame call allocates nothing in frames without a new text (" + ALLOC_FRAMES + " frames, all"
-                + " eleven on; " + r[2] + " bytes in " + r[4] + " frames with a new text)");
+        pass("the core's frame call allocates nothing in frames without a new text (" + ALLOC_FRAMES + " frames, "
+                + label + "; " + r[2] + " bytes in " + r[4] + " frames with a new text)");
     }
 
     private static final int PROFILE_FRAMES = 1000;
     private static final int PROFILE_CALLS = 64;
     private static final String[] CALL_NAMES = {"width", "height", "fontHeight", "textWidth", "fill", "text",
-        "pushTransform", "popTransform"};
+        "pushTransform", "popTransform", "item", "effectIcon"};
     private static final long[] PROFILE_NANOS = new long[PROFILE_FRAMES * PROFILE_CALLS];
     private static final int[] PROFILE_KINDS = new int[PROFILE_FRAMES * PROFILE_CALLS];
     private static final int[] PROFILE_COUNT = new int[PROFILE_FRAMES];
@@ -1416,10 +1497,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
      * call and its median and 95th percentile over 1000 frames. Shows which of the game's calls carry the time.
      */
     private static void profileCase(ClientGameTestContext ctx, HengstCore core, String name, String[] on) {
-        String[] all = new String[M0_IDS.length + NEW_IDS.length];
-        System.arraycopy(M0_IDS, 0, all, 0, M0_IDS.length);
-        System.arraycopy(NEW_IDS, 0, all, M0_IDS.length, NEW_IDS.length);
-        enableOnly(ctx, core, all, on);
+        enableOnly(ctx, core, ALL_IDS, on);
         int start = ctx.computeOnClient(mc -> hudCalls);
         long deadline = System.nanoTime() + 120_000_000_000L;
         ctx.waitFor(mc -> hudCalls >= start + COST_WARMUP || System.nanoTime() > deadline, ClientGameTestContext.NO_TIMEOUT);
@@ -1514,8 +1592,8 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         HudModule[] active = core.renderer().activeModules();
         int changed = 0;
         for (int i = 0; i < active.length && i < MAX_MODULES; i++) {
-            if (active[i] instanceof TextHudModule) {
-                String t = ((TextHudModule) active[i]).text();
+            String t = shownText(active[i]);
+            if (t != null) {
                 if (t != LAST_TEXT[i]) {
                     if (LAST_TEXT[i] != null) {
                         TEXT_CHANGES[i]++;
@@ -1542,6 +1620,25 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                     .append(ManagementFactory.getRuntimeMXBean().getUptime()).append(" ms]");
         }
         allocLeft--;
+    }
+
+    /**
+     * The text a module shows, compared by identity to see a new text: the text of a text module, the first row of the
+     * armour module, the first time text of the effects module (it changes once a second); null for other modules.
+     */
+    private static String shownText(HudModule m) {
+        if (m instanceof TextHudModule) {
+            return ((TextHudModule) m).text();
+        }
+        if (m instanceof ArmorModule) {
+            ArmorModule a = (ArmorModule) m;
+            return a.rowCount() == 0 ? "" : a.rowText(0);
+        }
+        if (m instanceof PotionEffectsModule) {
+            PotionEffectsModule p = (PotionEffectsModule) m;
+            return p.rowCount() == 0 ? "" : p.rowTime(0);
+        }
+        return null;
     }
 
     private static final ModernCanvas ALLOC_CANVAS = new ModernCanvas();
@@ -1627,6 +1724,20 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             d.popTransform();
             add(7, a);
         }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            long a = System.nanoTime();
+            d.item(stack, x, y);
+            add(8, a);
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            long a = System.nanoTime();
+            d.effectIcon(effect, x, y);
+            add(9, a);
+        }
     }
 
     /** Delegates to the game's canvas and adds up the bytes allocated inside each delegated call. */
@@ -1701,6 +1812,28 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             d.popTransform();
             inside += now() - a;
         }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            long a = now();
+            d.item(stack, x, y);
+            inside += now() - a;
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            long a = now();
+            d.effectIcon(effect, x, y);
+            inside += now() - a;
+        }
+
+        @Override
+        public void image(io.github.clemensjl.hengst.mod.common.platform.DynamicImage image, int x, int y, int w,
+                int h) {
+            long a = now();
+            d.image(image, x, y, w, h);
+            inside += now() - a;
+        }
     }
 
     /**
@@ -1740,13 +1873,1420 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         pass("reduced debug info: coordinates, direction and speed empty while the gamerule is on, back when it is off");
     }
 
+    // ---- M1b: armour, potion effects, resource pack ----
+
+    private static final int YELLOW = 0xFFFFFF55;
+    private static final String TEST_PACK = "hengst-test";
+
+    /**
+     * The three M1b modules one at a time in the real world: equipment, effects and a pack set up by command or
+     * through the game's pack repository, checked through the core's rows and on the pixels, switched off again.
+     */
+    private static void itemModules(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        // Armour: an iron helmet with 83 of 165 damage (82 left, below half: yellow, 49 %) and diamond boots (429).
+        command(world, "item replace entity @p armor.head with minecraft:iron_helmet[minecraft:damage=83]");
+        command(world, "item replace entity @p armor.feet with minecraft:diamond_boots");
+        setEnabled(ctx, core, "armor", true);
+        waitUntil(ctx, mc -> armor(core).rowCount() == 2, 3_000, "armour shows two rows");
+        check(ctx.computeOnClient(mc -> armor(core).rowText(0)).equals("82"), "helmet row text "
+                + ctx.computeOnClient(mc -> armor(core).rowText(0)));
+        check(ctx.computeOnClient(mc -> armor(core).rowText(1)).equals("429"), "boots row text "
+                + ctx.computeOnClient(mc -> armor(core).rowText(1)));
+        Layout l = layout(ctx);
+        check(l.items.size() == 2, "two items drawn, got " + l.items.size());
+        Text helmet = l.find("82", YELLOW);
+        check(helmet != null, "the helmet's text is drawn in yellow");
+        BufferedImage img = shot(ctx, "hengst-1b-armor");
+        BufferedImage base = f1Baseline(ctx, "hengst-1b-armor-f1");
+        checkShown(img, base, l, "armor", "armour drawn");
+        int yellow = yellowPixels(img, new int[] {helmet.x, helmet.y, helmet.x + helmet.w, helmet.y + helmet.h});
+        check(yellow >= MIN_TEXT_PIXELS, "yellow pixels in the helmet's text: " + yellow);
+        // Without the module's background, an item's square differs from the baseline only if the item is drawn.
+        setBackground(ctx, core, "armor", false);
+        img = shot(ctx, "hengst-1b-armor-items");
+        base = f1Baseline(ctx, "hengst-1b-armor-items-f1");
+        for (int i = 0; i < l.items.size(); i++) {
+            checkDiffers(img, base, l.items.get(i), "armour item " + i + " drawn");
+        }
+        setBackground(ctx, core, "armor", true);
+        setOption(ctx, core, "armor", "durability", "percent");
+        waitUntil(ctx, mc -> "49%".equals(armor(core).rowText(0)) && "100%".equals(armor(core).rowText(1)), 2_000,
+                "armour in percent: 49% and 100%");
+        setOption(ctx, core, "armor", "durability", "remaining");
+        int[] rect = l.rect("armor");
+        command(world, "item replace entity @p armor.head with minecraft:air");
+        command(world, "item replace entity @p armor.feet with minecraft:air");
+        waitUntil(ctx, mc -> armor(core).rowCount() == 0, 3_000, "armour without equipment shows no row");
+        check(!layout(ctx).has("armor"), "armour without equipment has no box");
+        checkHidden(shot(ctx, "hengst-1b-armor-none"), f1Baseline(ctx, "hengst-1b-armor-none-f1"), rect,
+                "armour without equipment");
+        setEnabled(ctx, core, "armor", false);
+        pass("armour: rows 82 (yellow, 49%) and 429 (100%), items and text drawn (pixels), no box without equipment");
+
+        // Potion effects: Speed II for 30 s, Night Vision without end; the vanilla icons at the top right.
+        command(world, "effect give @p minecraft:speed 30 1");
+        command(world, "effect give @p minecraft:night_vision infinite");
+        setEnabled(ctx, core, "potion_effects", true);
+        waitUntil(ctx, mc -> potions(core).rowCount() == 2, 3_000, "effects show two rows");
+        String[] rows = ctx.computeOnClient(mc -> new String[] {potions(core).rowName(0), potions(core).rowTime(0),
+            potions(core).rowName(1), potions(core).rowTime(1)});
+        check(rows[0].equals("Speed II") && rows[1].matches("0:[0-3]\\d"), "first row Speed II 0:xx, got " + rows[0]
+                + " " + rows[1]);
+        check(rows[2].equals("Night Vision") && rows[3].equals("∞"), "the effect without end last, got " + rows[2]
+                + " " + rows[3]);
+        l = layout(ctx);
+        check(l.icons.size() == 2, "two effect icons drawn, got " + l.icons.size());
+        int[] vanilla = {l.w - 50, 1, l.w, 25};
+        check(!ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "hide_vanilla: icons skipped");
+        // The armour step's advancement and recipe toasts would cover the vanilla icons' corner.
+        clearToasts(ctx);
+        img = shot(ctx, "hengst-1b-potion_effects");
+        base = f1Baseline(ctx, "hengst-1b-potion_effects-f1");
+        checkShown(img, base, l, "potion_effects", "effects drawn");
+        checkSame(img, base, vanilla, "vanilla effect icons hidden with hide_vanilla");
+        setBackground(ctx, core, "potion_effects", false);
+        img = shot(ctx, "hengst-1b-potion_effects-icons");
+        base = f1Baseline(ctx, "hengst-1b-potion_effects-icons-f1");
+        for (int i = 0; i < l.icons.size(); i++) {
+            checkDiffers(img, base, l.icons.get(i), "effect icon " + i + " drawn");
+        }
+        setBackground(ctx, core, "potion_effects", true);
+        setOption(ctx, core, "potion_effects", "hide_vanilla", false);
+        check(ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "without hide_vanilla: icons drawn");
+        clearToasts(ctx);
+        checkDiffers(shot(ctx, "hengst-1b-vanilla-effects"), f1Baseline(ctx, "hengst-1b-vanilla-effects-f1"), vanilla,
+                "vanilla effect icons drawn without hide_vanilla");
+        setOption(ctx, core, "potion_effects", "hide_vanilla", true);
+        setOption(ctx, core, "potion_effects", "style", "compact");
+        waitUntil(ctx, mc -> potions(core).rowName(0).isEmpty(), 2_000, "compact style drops the names");
+        setOption(ctx, core, "potion_effects", "style", "full");
+        rect = layout(ctx).rect("potion_effects");
+        setEnabled(ctx, core, "potion_effects", false);
+        clearToasts(ctx);
+        check(ctx.computeOnClient(mc -> HengstModernMod.drawVanillaEffects(core)), "module off: icons drawn");
+        img = shot(ctx, "hengst-1b-potion_effects-off");
+        base = f1Baseline(ctx, "hengst-1b-potion_effects-off-f1");
+        checkHidden(img, base, rect, "effects gone when off");
+        checkDiffers(img, base, vanilla, "vanilla effect icons back when the module is off");
+        command(world, "effect clear @p");
+        pass("potion effects: 'Speed II " + rows[1] + "', 'Night Vision ∞' last, icons drawn (pixels), vanilla icons"
+                + " hidden only with hide_vanilla while the module runs");
+
+        // Resource pack: a pack folder written by the test, selected and reloaded through the game.
+        setEnabled(ctx, core, "resource_pack", true);
+        selectTestPack(ctx, true);
+        waitText(ctx, core, "resource_pack", ("Pack: " + TEST_PACK)::equals, 3_000, "the test pack shown");
+        rect = shownByPixels(ctx, "resource_pack", "hengst-1b-resource_pack");
+        selectTestPack(ctx, false);
+        waitText(ctx, core, "resource_pack", String::isEmpty, 3_000, "no pack after deselecting it");
+        check(!layout(ctx).has("resource_pack"), "no pack: no box");
+        setEnabled(ctx, core, "resource_pack", false);
+        pass("resource pack: 'Pack: " + TEST_PACK + "' after selecting and reloading, drawn (pixels), empty without it");
+    }
+
+    /**
+     * The scene of the cost cases: both armour pieces, three effects that outlast the measurement, the test pack. On
+     * false everything is taken away again.
+     */
+    private static void itemScene(ClientGameTestContext ctx, TestSingleplayerContext world, boolean on) {
+        if (on) {
+            command(world, "item replace entity @p armor.head with minecraft:iron_helmet[minecraft:damage=83]");
+            command(world, "item replace entity @p armor.feet with minecraft:diamond_boots");
+            command(world, "effect give @p minecraft:speed 100000 1");
+            command(world, "effect give @p minecraft:haste 100000 0");
+            command(world, "effect give @p minecraft:night_vision infinite");
+        } else {
+            command(world, "item replace entity @p armor.head with minecraft:air");
+            command(world, "item replace entity @p armor.feet with minecraft:air");
+            command(world, "effect clear @p");
+        }
+        selectTestPack(ctx, on);
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+    }
+
+    /**
+     * M2-4: the six vanilla tweaks (17 scoreboard, 18 boss bar, 19 tab ping, 20 saturation, 26 crosshair, 38 overlays).
+     * Every baseline is a screenshot of the same view before the game element was added, so the mod's HUD modules
+     * are in both. Each tweak is switched off again at the end of its step.
+     */
+    private static void vanillaTweaks(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        int[] gui = ctx.computeOnClient(mc -> new int[] {mc.getWindow().getGuiScaledWidth(),
+            mc.getWindow().getGuiScaledHeight()});
+        guiWidth = gui[0];
+        int w = gui[0];
+        int h = gui[1];
+        String mode = ctx.computeOnClient(mc -> mc.gameMode.getPlayerMode().getName());
+        command(world, "time set noon");
+        command(world, "weather clear");
+        face(ctx, 0f);
+        // The first-person hand lags behind the turn; let it settle so it does not show up in the pixel boxes.
+        ctx.waitTicks(20);
+        clearToasts(ctx);
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+        // Particles near the camera (smoke, effect swirls) would land in the whole-area pixel comparisons below.
+        ParticleStatus particles = ctx.computeOnClient(mc -> mc.options.particles().get());
+        ctx.runOnClient(mc -> mc.options.particles().set(ParticleStatus.MINIMAL));
+
+        // 17 scoreboard: the sidebar's box against a baseline without it, smaller at scale 0.5, lower with offset_y.
+        int[] right = {w * 2 / 3, 0, w, h};
+        BufferedImage noSidebar = shot(ctx, "hengst-m2-scoreboard-none");
+        command(world, "scoreboard objectives add t dummy");
+        command(world, "scoreboard objectives setdisplay sidebar t");
+        command(world, "scoreboard players set a t 42");
+        ctx.waitTicks(2);
+        BufferedImage sidebar = shot(ctx, "hengst-m2-scoreboard-vanilla");
+        int[] vanillaBox = diffBox(sidebar, noSidebar, right, "vanilla sidebar");
+        int[] numbers = {vanillaBox[2] - (vanillaBox[2] - vanillaBox[0]) / 4, vanillaBox[1], vanillaBox[2], vanillaBox[3]};
+        check(redPixelsPx(sidebar, numbers) > 0, "vanilla: red score digits in the number column");
+        setEnabled(ctx, core, "scoreboard", true);
+        ctx.waitTick();
+        int[] same = diffBox(shot(ctx, "hengst-m2-scoreboard-default"), noSidebar, right, "sidebar, tweak defaults");
+        check(Math.abs(same[1] - vanillaBox[1]) <= 2 && Math.abs(same[3] - vanillaBox[3]) <= 2,
+                "default options keep the sidebar in place: " + Arrays.toString(vanillaBox) + " vs " + Arrays.toString(same));
+        setOption(ctx, core, "scoreboard", "scale", 0.5);
+        ctx.waitTick();
+        int[] half = diffBox(shot(ctx, "hengst-m2-scoreboard-half"), noSidebar, right, "sidebar at scale 0.5");
+        check(half[3] - half[1] < (vanillaBox[3] - vanillaBox[1]) * 0.75, "scale 0.5: lower box, "
+                + Arrays.toString(half) + " vs " + Arrays.toString(vanillaBox));
+        setOption(ctx, core, "scoreboard", "scale", 1.0);
+        setOption(ctx, core, "scoreboard", "offset_y", 40);
+        ctx.waitTick();
+        int[] lower = diffBox(shot(ctx, "hengst-m2-scoreboard-lower"), noSidebar, right, "sidebar with offset_y 40");
+        check(lower[1] > vanillaBox[1] + 20, "offset_y 40: box lower, " + Arrays.toString(lower) + " vs "
+                + Arrays.toString(vanillaBox));
+        setOption(ctx, core, "scoreboard", "offset_y", 0);
+        setOption(ctx, core, "scoreboard", "hide_numbers", true);
+        ctx.waitTick();
+        int red =redPixelsPx(shot(ctx, "hengst-m2-scoreboard-numbers"), numbers);
+        check(red == 0, "hide_numbers: no red score pixels in the number column, got " + red);
+        setOption(ctx, core, "scoreboard", "hide_numbers", false);
+        setEnabled(ctx, core, "scoreboard", false);
+        ctx.waitTick();
+        int[] back = diffBox(shot(ctx, "hengst-m2-scoreboard-off"), noSidebar, right, "sidebar, tweak off");
+        check(Arrays.equals(back, vanillaBox), "off: the vanilla sidebar exactly, " + Arrays.toString(back) + " vs "
+                + Arrays.toString(vanillaBox));
+        command(world, "scoreboard objectives remove t");
+        pass("scoreboard: in place by default, smaller at 0.5, lower with offset_y 40, no score digits with"
+                + " hide_numbers, vanilla again when off");
+
+        // 18 boss bar: hidden leaves the bar's region as without a boss bar.
+        int[] top = {w / 2 - 92, 0, w / 2 + 92, 22};
+        BufferedImage noBar = shot(ctx, "hengst-m2-bossbar-none");
+        command(world, "bossbar add hengst:t \"T\"");
+        command(world, "bossbar set hengst:t players @a");
+        ctx.waitTicks(2);
+        checkDiffers(shot(ctx, "hengst-m2-bossbar-vanilla"), noBar, top, "vanilla boss bar drawn");
+        setEnabled(ctx, core, "boss_bar", true);
+        setOption(ctx, core, "boss_bar", "hidden", true);
+        ctx.waitTick();
+        checkSame(shot(ctx, "hengst-m2-bossbar-hidden"), noBar, top, "hidden boss bar");
+        setOption(ctx, core, "boss_bar", "hidden", false);
+        setEnabled(ctx, core, "boss_bar", false);
+        ctx.waitTick();
+        checkDiffers(shot(ctx, "hengst-m2-bossbar-off"), noBar, top, "boss bar back when the tweak is off");
+        command(world, "bossbar remove hengst:t");
+        pass("boss bar: hidden as without one, back when off");
+
+        // 19 tab ping: single player shows no player list; holding Tab must draw and throw nothing.
+        setEnabled(ctx, core, "tab_ping", true);
+        ctx.getInput().holdKeyFor(o -> o.keyPlayerList, 5);
+        ctx.waitTick();
+        check(ctx.computeOnClient(mc -> ModernTweaks.pingColumn(core, 13)) >= 13, "ping column not narrower");
+        setEnabled(ctx, core, "tab_ping", false);
+        pass("tab ping: Tab held in single player without error (the number itself needs a server: not checked here)");
+
+        // 20 saturation: "5.4" in gold right of the hunger bar in survival; in a boat too, on a horse not.
+        command(world, "gamemode survival @p");
+        world.getServer().runOnServer(s -> s.getPlayerList().getPlayers().get(0).getFoodData().setSaturation(5.4f));
+        ctx.waitTicks(3);
+        int[] satRect = {w / 2 + 92, h - 39, w / 2 + 92 + 22, h - 29};
+        BufferedImage noSat = shot(ctx, "hengst-m2-saturation-none");
+        setEnabled(ctx, core, "saturation", true);
+        ctx.waitTicks(2);
+        BufferedImage sat = shot(ctx, "hengst-m2-saturation");
+        int gold = goldPixels(sat, satRect);
+        check(gold >= MIN_TEXT_PIXELS, "gold saturation text right of the hunger bar, pixels " + gold);
+        check(goldPixels(noSat, satRect) == 0, "no gold there before");
+        command(world, "execute at @p run summon minecraft:oak_boat ~ ~ ~");
+        command(world, "ride @p mount @e[type=minecraft:oak_boat,limit=1,sort=nearest]");
+        ctx.waitTicks(3);
+        check(goldPixels(shot(ctx, "hengst-m2-saturation-boat"), satRect) >= MIN_TEXT_PIXELS,
+                "boat: hunger bar and saturation still shown");
+        command(world, "ride @p dismount");
+        // The client steers a boat itself; give its last vehicle packets time before the boat goes and the horse
+        // comes, or the test harness's packet tracking can stall the server.
+        ctx.waitTicks(5);
+        command(world, "kill @e[type=minecraft:oak_boat]");
+        ctx.waitTicks(5);
+        command(world, "execute at @p run summon minecraft:horse ~ ~ ~ {NoAI:1b,Tame:1b}");
+        command(world, "ride @p mount @e[type=minecraft:horse,limit=1,sort=nearest]");
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> core.context().platform().game().vehicleHealthShown()), "horse health shown");
+        check(goldPixels(shot(ctx, "hengst-m2-saturation-horse"), satRect) == 0, "horse: no saturation");
+        command(world, "ride @p dismount");
+        command(world, "kill @e[type=minecraft:horse]");
+        // The horse's leather would be picked up and change the hand in the later screenshots.
+        command(world, "kill @e[type=minecraft:item]");
+        command(world, "gamemode creative @p");
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> core.context().platform().game().foodLevel()) == -1, "creative: no hunger bar");
+        check(goldPixels(shot(ctx, "hengst-m2-saturation-creative"), satRect) == 0, "creative: no saturation");
+        setEnabled(ctx, core, "saturation", false);
+        pass("saturation: 5.4 in gold next to the hunger bar, also in a boat, not on a horse or in creative");
+
+        // 26 crosshair: red cross_dot in the middle, nothing in third person.
+        int[] middle = {w / 2 - 8, h / 2 - 8, w / 2 + 8, h / 2 + 8};
+        setEnabled(ctx, core, "crosshair", true);
+        setOption(ctx, core, "crosshair", "shape", "cross_dot");
+        setOption(ctx, core, "crosshair", "colour", "red");
+        ctx.waitTick();
+        BufferedImage cross = shot(ctx, "hengst-m2-crosshair");
+        int redMiddle = redPixels(cross, middle);
+        check(redMiddle >= 6, "red crosshair pixels in the middle: " + redMiddle);
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_BACK));
+        ctx.waitTicks(2);
+        int redF5 = redPixels(shot(ctx, "hengst-m2-crosshair-f5"), middle);
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+        check(redF5 == 0, "third person: no crosshair, red pixels " + redF5);
+        setOption(ctx, core, "crosshair", "shape", "cross");
+        setOption(ctx, core, "crosshair", "colour", "white");
+        setEnabled(ctx, core, "crosshair", false);
+        ctx.waitTick();
+        check(redPixels(shot(ctx, "hengst-m2-crosshair-off"), middle) == 0, "off: vanilla crosshair, no red");
+        pass("crosshair: red cross_dot (" + redMiddle + " px), none in third person, vanilla when off");
+
+        // 38 overlays: fire with fire resistance, pumpkin, shield.
+        command(world, "effect give @p minecraft:fire_resistance infinite 0 true");
+        ctx.waitTicks(20);
+        clearToasts(ctx);
+        // The fire's top row by its orange pixels, below the horizon (flame particles fly in the sky), left of the hand.
+        int[] fireArea = {w / 8, h / 2, w * 5 / 8, h - 40};
+        check(firePixels(ctx, "hengst-m2-fire-none", fireArea) == 0, "no fire-orange pixels before the fire");
+        setEnabled(ctx, core, "overlays", true);
+        setOption(ctx, core, "overlays", "fire_offset", 0.0);
+        command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
+        waitUntil(ctx, mc -> mc.player.isOnFire(), 3_000, "player burning");
+        int fire = firePixels(ctx, "hengst-m2-fire", fireArea);
+        check(fire > 0, "fire drawn with fire_offset 0");
+        // Fire pixels in the strip per offset step over the option's range 0.05 to 0.15; at the maximum every frame
+        // must show fire above the hotbar.
+        int[] lowered = new int[3];
+        int[] atMaximum = null;
+        for (int i = 0; i < lowered.length; i++) {
+            setOption(ctx, core, "overlays", "fire_offset", (i + 1) * 0.05);
+            command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
+            ctx.waitTick();
+            check(ctx.computeOnClient(mc -> mc.player.isOnFire()), "still burning for the lowered fire");
+            int[] frames = fireFrames(ctx, "hengst-m2-fire-" + (i + 1) * 5, fireArea);
+            lowered[i] = (frames[0] + frames[1] + frames[2]) / 3;
+            atMaximum = frames;
+        }
+        int fov = ctx.computeOnClient(mc -> mc.options.fov().get());
+        LOGGER.info("[hengst-gametest] INFO fire pixels in the strip above the hotbar (mean of 3 frames): offset 0 {},"
+                + " 0.05 to 0.15 {}, frames at 0.15 {}, FOV {}", fire, Arrays.toString(lowered),
+                Arrays.toString(atMaximum), fov);
+        check(lowered[1] > 0 && lowered[1] < fire, "fire_offset 0.1 (default) lowers the fire and keeps it visible: "
+                + lowered[1] + " vs " + fire + " fire pixels");
+        check(atMaximum[0] > 0 && atMaximum[1] > 0 && atMaximum[2] > 0, "fire_offset 0.15 (maximum) keeps fire"
+                + " visible above the hotbar in every frame: " + Arrays.toString(atMaximum) + " fire pixels");
+        // Hidden is checked at offset 0, where the fire is otherwise plainly in the strip.
+        setOption(ctx, core, "overlays", "fire_offset", 0.0);
+        setOption(ctx, core, "overlays", "fire_hidden", true);
+        command(world, "execute at @p run setblock ~ ~ ~ minecraft:fire");
+        ctx.waitTick();
+        check(ctx.computeOnClient(mc -> mc.player.isOnFire()), "still burning for the hidden check");
+        int hidden = firePixels(ctx, "hengst-m2-fire-hidden", fireArea);
+        check(hidden == 0, "fire hidden with fire resistance: fire pixels " + hidden);
+        setOption(ctx, core, "overlays", "fire_hidden", false);
+        setOption(ctx, core, "overlays", "fire_offset", 0.1);
+        command(world, "execute at @p run setblock ~ ~ ~ minecraft:air");
+        command(world, "effect clear @p");
+        waitUntil(ctx, mc -> !mc.player.isOnFire(), 10_000, "fire out");
+
+        // The pumpkin blur is nearly black at the screen's edge; smoke of the put-out fire may still drift there, so
+        // the check counts near-black pixels instead of comparing with a baseline.
+        int[] edge = {0, h / 4, w / 10, h / 2 + 20};
+        double darkBefore = darkFraction(shot(ctx, "hengst-m2-pumpkin-none"), edge);
+        command(world, "item replace entity @p armor.head with minecraft:carved_pumpkin");
+        ctx.waitTicks(2);
+        double darkHidden = darkFraction(shot(ctx, "hengst-m2-pumpkin-hidden"), edge);
+        check(darkHidden < 0.05, "pumpkin_hidden (default): no blur at the edge, dark fraction " + darkHidden
+                + " (before " + darkBefore + ")");
+        setOption(ctx, core, "overlays", "pumpkin_hidden", false);
+        ctx.waitTick();
+        double darkShown = darkFraction(shot(ctx, "hengst-m2-pumpkin"), edge);
+        check(darkShown > 0.5, "pumpkin blur with pumpkin_hidden off, dark fraction " + darkShown);
+        setOption(ctx, core, "overlays", "pumpkin_hidden", true);
+        command(world, "item replace entity @p armor.head with minecraft:air");
+
+        // Below the horizon, and the shield's top as the first row where a wide run of pixels differs: smoke of the
+        // put-out fire drifts through the sky and is only a few pixels wide.
+        int[] leftLow = {0, h / 2, w / 2, h - 24};
+        BufferedImage noShield = shot(ctx, "hengst-m2-shield-none");
+        setOption(ctx, core, "overlays", "shield_offset", 0.0);
+        command(world, "item replace entity @p weapon.offhand with minecraft:shield");
+        // The off hand raises a new item over several ticks; shoot once it is up.
+        ctx.waitTicks(20);
+        int shield = diffTop(shot(ctx, "hengst-m2-shield"), noShield, leftLow, 150);
+        check(shield >= 0, "shield drawn in the off hand");
+        // The default and maximum 0.05 (larger offsets hid half the shield and more under the hotbar).
+        setOption(ctx, core, "overlays", "shield_offset", 0.05);
+        ctx.waitTick();
+        int shieldLow = diffTop(shot(ctx, "hengst-m2-shield-low"), noShield, leftLow, 150);
+        check(shieldLow > shield, "shield_offset 0.05 lowers the shield: top row " + shieldLow + " vs " + shield);
+        // Visible shield area above the hotbar's top edge: clearly more than half of it at the maximum.
+        int[] aboveHotbar = {0, h / 4, w / 2, h - 23};
+        setOption(ctx, core, "overlays", "shield_offset", 0.0);
+        ctx.waitTick();
+        int areaFull = diffCount(shot(ctx, "hengst-m2-shield-area-0"), noShield, aboveHotbar);
+        setOption(ctx, core, "overlays", "shield_offset", 0.05);
+        ctx.waitTick();
+        int areaLow = diffCount(shot(ctx, "hengst-m2-shield-area-5"), noShield, aboveHotbar);
+        LOGGER.info("[hengst-gametest] INFO shield area above the hotbar: offset 0 {} px, 0.05 {} px ({} %)", areaFull,
+                areaLow, 100 * areaLow / Math.max(1, areaFull));
+        check(areaLow > areaFull * 0.6, "shield_offset 0.05 keeps clearly more than half of the shield above the"
+                + " hotbar: " + areaLow + " of " + areaFull + " px");
+        command(world, "item replace entity @p weapon.offhand with minecraft:air");
+        setEnabled(ctx, core, "overlays", false);
+        command(world, "gamemode " + mode + " @p");
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+        ctx.runOnClient(mc -> mc.options.particles().set(particles));
+        pass("overlays: fire lower with fire_offset and gone with fire_hidden, pumpkin blur only with pumpkin_hidden"
+                + " off, shield lower with shield_offset");
+    }
+
+    /**
+     * Image-pixel box {x1, y1, x2, y2} of the pixels inside the GUI rectangle that differ from the baseline; at least
+     * 20 such pixels, else the check fails.
+     */
+    private static int[] diffBox(BufferedImage img, BufferedImage base, int[] r, String what) {
+        int[] p = pixels(img, r);
+        int[] box = {Integer.MAX_VALUE, Integer.MAX_VALUE, -1, -1};
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                    box[0] = Math.min(box[0], x);
+                    box[1] = Math.min(box[1], y);
+                    box[2] = Math.max(box[2], x + 1);
+                    box[3] = Math.max(box[3], y + 1);
+                }
+            }
+        }
+        check(n >= 20, what + ": differs from the baseline, pixels " + n);
+        return box;
+    }
+
+    /** Pixels inside the GUI rectangle that differ from the baseline by more than the tolerance. */
+    private static int diffCount(BufferedImage img, BufferedImage base, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** First image row inside the GUI rectangle with at least {@code minRun} pixels differing from the baseline, or -1. */
+    private static int diffTop(BufferedImage img, BufferedImage base, int[] r, int minRun) {
+        int[] p = pixels(img, r);
+        for (int y = p[1]; y < p[3]; y++) {
+            int n = 0;
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int d = base.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > SAME_TOLERANCE) {
+                    n++;
+                }
+            }
+            if (n >= minRun) {
+                return y;
+            }
+        }
+        return -1;
+    }
+
+    /** Share of near-black pixels (no channel above 40) inside a GUI rectangle. */
+    private static double darkFraction(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int dark = 0;
+        int total = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                if (Math.max((c >> 16) & 255, Math.max((c >> 8) & 255, c & 255)) <= 40) {
+                    dark++;
+                }
+                total++;
+            }
+        }
+        return total == 0 ? 0 : (double) dark / total;
+    }
+
+    /**
+     * Fire-orange pixels inside a GUI rectangle, the mean of three screenshots a tick apart (the fire is animated);
+     * the shots are saved as {@code name-a} to {@code name-c}.
+     */
+    private static int firePixels(ClientGameTestContext ctx, String name, int[] r) {
+        int[] frames = fireFrames(ctx, name, r);
+        return (frames[0] + frames[1] + frames[2]) / 3;
+    }
+
+    /** Fire-orange pixels inside a GUI rectangle in each of three frames, one tick apart. */
+    private static int[] fireFrames(ClientGameTestContext ctx, String name, int[] r) {
+        int[] counts = new int[3];
+        for (int f = 0; f < 3; f++) {
+            BufferedImage img = shot(ctx, name + "-" + (char) ('a' + f));
+            int[] p = pixels(img, r);
+            for (int y = p[1]; y < p[3]; y++) {
+                for (int x = p[0]; x < p[2]; x++) {
+                    int c = img.getRGB(x, y);
+                    int red = (c >> 16) & 255;
+                    int green = (c >> 8) & 255;
+                    int blue = c & 255;
+                    // The overlay over grass measures about (170, 72, 5); grass and the hand fail red - green.
+                    if (red > 140 && red - green > 50 && blue < 60) {
+                        counts[f]++;
+                    }
+                }
+            }
+            ctx.waitTick();
+        }
+        return counts;
+    }
+
+    /** Red pixels (the score colour, 0xFF5555, and the crosshair's red) inside a GUI rectangle. */
+    private static int redPixels(BufferedImage img, int[] r) {
+        return redPixelsPx(img, pixels(img, r));
+    }
+
+    /** Like {@link #redPixels} for an image-pixel box. */
+    private static int redPixelsPx(BufferedImage img, int[] p) {
+        int n = 0;
+        for (int y = Math.max(0, p[1]); y < Math.min(img.getHeight(), p[3]); y++) {
+            for (int x = Math.max(0, p[0]); x < Math.min(img.getWidth(), p[2]); x++) {
+                int c = img.getRGB(x, y);
+                if (((c >> 16) & 255) >= 200 && ((c >> 8) & 255) < 110 && (c & 255) < 110) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** The game's gold (0xFFAA00): high red, middle green, little blue. */
+    private static int goldPixels(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                int green = (c >> 8) & 255;
+                if (((c >> 16) & 255) >= 200 && green >= 130 && green <= 200 && (c & 255) < 70) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    // ---- M3: combo, item counter, cooldowns, hit colour, toggle sprint (old animations is 1.8.9 only) ----
+
+    /**
+     * M3-modern: each feature switched on, checked through the mod's objects and, where it draws, on the pixels, and
+     * switched off again. Attacks go through the game's own {@code MultiPlayerGameMode.attack}, so the Fabric callback
+     * fires on the client and, for the integrated server, on the server: the count proves the server call is ignored.
+     */
+    private static void combatFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        TestInput input = ctx.getInput();
+        String mode = ctx.computeOnClient(mc -> mc.gameMode.getPlayerMode().getName());
+        command(world, "time set noon");
+        command(world, "weather clear");
+        face(ctx, 0f);
+        clearToasts(ctx);
+        ctx.runOnClient(HengstClientGameTest::clearChat);
+
+        // 30 old animations does not exist here: switched on in the profile, the feature state stays off.
+        ctx.runOnClient(mc -> {
+            core.activeProfile().module("old_animations").setEnabled(true);
+            core.applyConfigForTest();
+        });
+        check(!ctx.computeOnClient(mc -> FeatureState.on(30)), "old animations never runs on this version");
+        ctx.runOnClient(mc -> {
+            core.activeProfile().module("old_animations").setEnabled(false);
+            core.applyConfigForTest();
+        });
+        pass("old animations stays off on this version");
+
+        // 12 combo: two hits on one pig count 2 (not 4), three seconds later the combo is gone, own damage ends it.
+        command(world, "kill @e[type=minecraft:pig]");
+        command(world, "execute at @p run summon minecraft:pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
+        setEnabled(ctx, core, "combo", true);
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
+        ctx.waitTicks(2);
+        waitText(ctx, core, "combo", "Combo: 2"::equals, 1_000, "two client hits count 2");
+        shownByPixels(ctx, "combo", "hengst-m3-combo-2");
+        waitText(ctx, core, "combo", String::isEmpty, 4_000, "the combo ends three seconds after the last hit");
+        command(world, "gamemode survival @p");
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player, pig(mc)));
+        waitText(ctx, core, "combo", "Combo: 1"::equals, 1_000, "a new hit starts at 1");
+        command(world, "damage @p 1 minecraft:generic");
+        waitText(ctx, core, "combo", String::isEmpty, 1_000, "own damage ends the combo");
+        command(world, "effect give @p minecraft:instant_health 1 5");
+        command(world, "gamemode " + mode + " @p");
+        setEnabled(ctx, core, "combo", false);
+        command(world, "kill @e[type=minecraft:pig]");
+        pass("combo: client hits only, ends after 3 s and on own damage");
+
+        // 14 item counter: arrows in two slots and the off hand, three potions of different kinds, one totem.
+        command(world, "clear @p");
+        command(world, "give @p minecraft:arrow 64");
+        command(world, "give @p minecraft:spectral_arrow 10");
+        command(world, "item replace entity @p weapon.offhand with minecraft:arrow 5");
+        command(world, "give @p minecraft:potion");
+        command(world, "give @p minecraft:splash_potion");
+        command(world, "give @p minecraft:lingering_potion");
+        command(world, "give @p minecraft:totem_of_undying");
+        setEnabled(ctx, core, "item_counter", true);
+        waitText(ctx, core, "item_counter", "Arrows: 79  Potions: 3  Totems: 1"::equals, 2_000,
+                "the inventory counted (arrows of every kind, every potion item, totems)");
+        shownByPixels(ctx, "item_counter", "hengst-m3-item-counter");
+        command(world, "clear @p minecraft:totem_of_undying");
+        waitText(ctx, core, "item_counter", "Arrows: 79  Potions: 3"::equals, 2_000, "no totem: left out");
+        setEnabled(ctx, core, "item_counter", false);
+        command(world, "clear @p");
+        pass("item counter: arrows, potions and totems of the whole inventory, kinds with 0 left out");
+
+        // 22 cooldowns: an ender pearl on cooldown in the hotbar, set on the client as a throw would set it. The pig's
+        // death cloud and its drop lie where the module's box is: cleared first, the cloud has faded after 2 s.
+        command(world, "kill @e[type=minecraft:item]");
+        ctx.waitTicks(40);
+        command(world, "item replace entity @p hotbar.0 with minecraft:ender_pearl 4");
+        command(world, "item replace entity @p hotbar.1 with minecraft:ender_pearl 4");
+        ctx.waitTicks(2);
+        setEnabled(ctx, core, "cooldowns", true);
+        ctx.runOnClient(mc -> mc.player.getCooldowns().addCooldown(mc.player.getInventory().getItem(0), 100));
+        ctx.waitTick();
+        CooldownsModule cooldowns = (CooldownsModule) core.registry().byId("cooldowns");
+        check(ctx.computeOnClient(mc -> cooldowns.entryCount()) == 1, "two pearl stacks are one cooldown group");
+        String left = ctx.computeOnClient(mc -> cooldowns.entryText(0));
+        check("5".equals(left) || "4".equals(left), "about 5 s left, got " + left);
+        shownByPixels(ctx, "cooldowns", "hengst-m3-cooldowns");
+        waitUntil(ctx, mc -> cooldowns.entryCount() == 0, 7_000, "the cooldown ends and the entry goes");
+        setEnabled(ctx, core, "cooldowns", false);
+        command(world, "clear @p");
+        pass("cooldowns: one entry per group with the seconds left, gone when the cooldown ends");
+
+        // 27 hit colour: the overlay texture's hurt rows hold the chosen colour, the game's again when off.
+        check(ctx.computeOnClient(mc -> hurtTexel(mc)) == ModernCombat.GAME_TEXEL, "the game's hurt texel before");
+        setEnabled(ctx, core, "hit_color", true);
+        setOption(ctx, core, "hit_color", "colour", "blue");
+        setOption(ctx, core, "hit_color", "opacity", 50);
+        ctx.waitTicks(2);
+        int blue = ctx.computeOnClient(mc -> hurtTexel(mc));
+        check(blue == 0x7F0000FF, "blue at 50 %: texel " + Integer.toHexString(blue));
+        setEnabled(ctx, core, "hit_color", false);
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> hurtTexel(mc)) == ModernCombat.GAME_TEXEL, "the game's hurt texel after");
+        pass("hit colour: the hurt rows of the overlay texture follow the option and return to the game's");
+
+        // 41 toggle sprint and sneak through the mod's own keys.
+        setEnabled(ctx, core, "toggle_sprint", true);
+        KeyMapping sprintKey = ctx.computeOnClient(mc -> mapping(mc, "key.hengst.toggle_sprint.sprint"));
+        KeyMapping sneakKey = ctx.computeOnClient(mc -> mapping(mc, "key.hengst.toggle_sprint.sneak"));
+        // J and K, free in vanilla (the stopwatch step checks that) and unbound again after the stopwatch step.
+        InputConstants.Key j = keyboardKey(InputConstants.KEY_J);
+        InputConstants.Key k = keyboardKey(InputConstants.KEY_K);
+        ctx.runOnClient(mc -> {
+            sprintKey.setKey(j);
+            sneakKey.setKey(k);
+            KeyMapping.resetMapping();
+        });
+        input.pressKey(sprintKey);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.keySprint.isDown()), "toggled sprint holds the sprint key");
+        input.holdKey(o -> o.keyUp);
+        ctx.waitTicks(10);
+        check(ctx.computeOnClient(mc -> mc.player.isSprinting()), "walking with toggled sprint sprints");
+        input.releaseKey(o -> o.keyUp);
+        waitText(ctx, core, "toggle_sprint", "Sprinting"::equals, 1_000, "the line shows the toggled sprint");
+        input.pressKey(sprintKey);
+        ctx.waitTicks(3);
+        check(!ctx.computeOnClient(mc -> mc.options.keySprint.isDown()), "a second press releases the sprint key");
+        input.pressKey(sneakKey);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.keyShift.isDown() && mc.player.isShiftKeyDown()),
+                "toggled sneak holds the sneak key and the player sneaks");
+        input.pressKey(o -> o.keyChat);
+        ctx.waitForScreen(ChatScreen.class);
+        ctx.waitTicks(2);
+        check(!ctx.computeOnClient(mc -> mc.options.keyShift.isDown()), "with chat open the sneak key is let go");
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> mc.options.keyShift.isDown()), "chat closed: sneak held again");
+        setEnabled(ctx, core, "toggle_sprint", false);
+        ctx.waitTicks(2);
+        check(!ctx.computeOnClient(mc -> mc.options.keyShift.isDown()), "switched off: the sneak key is let go");
+        ctx.runOnClient(mc -> {
+            sprintKey.setKey(sprintKey.getDefaultKey());
+            sneakKey.setKey(sneakKey.getDefaultKey());
+            KeyMapping.resetMapping();
+        });
+        pass("toggle sprint and sneak: the keys hold the game's keys, a screen and the switch-off let go");
+    }
+
+    // ---- M4: reach, zoom, freelook, hitboxes, static FOV (the locks are tested on the local test server) ----
+
+    /**
+     * M4-modern, single player: each camera feature switched on, checked on the game's own state (FOV the hook
+     * answered, camera rotation, perspective, hitbox pixels) and switched off again. The hold keys are pressed through
+     * the core, as the key handler would.
+     */
+    private static void cameraFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        command(world, "time set noon");
+        command(world, "weather clear");
+        command(world, "effect clear @p");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        ctx.waitTicks(2);
+        float base = ctx.computeOnClient(mc -> (float) mc.options.fov().get().intValue());
+
+        // 23 zoom: a quarter of the FOV while held, the game's again after.
+        TestInput input = ctx.getInput();
+        KeyMapping zoom = bindKey(ctx, "key.hengst.zoom.hold", InputConstants.KEY_J);
+        setEnabled(ctx, core, "zoom", true);
+        input.holdKey(zoom);
+        ctx.waitTicks(3);
+        float zoomed = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(Math.abs(zoomed - base / 4f) < 0.5f, "zoomed FOV " + zoomed + " for " + base);
+        input.releaseKey(zoom);
+        ctx.waitTicks(3);
+        unbindKey(ctx, zoom);
+        float back = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(Math.abs(back - base) < 0.5f, "FOV after the zoom " + back);
+        setEnabled(ctx, core, "zoom", false);
+        pass("zoom: a quarter of the world FOV while held");
+
+        // 39 static FOV: a speed effect widens the FOV, the static FOV keeps the setting.
+        command(world, "effect give @p minecraft:speed 30 4 true");
+        ctx.waitTicks(20);
+        float fast = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(fast > base + 1f, "speed widens the FOV: " + fast);
+        setEnabled(ctx, core, "static_fov", true);
+        ctx.waitTicks(20);
+        float fixed = ctx.computeOnClient(mc -> ModernCamera.lastWorldFov());
+        check(Math.abs(fixed - base) < 0.5f, "static FOV keeps " + base + ", got " + fixed);
+        setEnabled(ctx, core, "static_fov", false);
+        command(world, "effect clear @p");
+        pass("static FOV: the speed effect leaves the FOV alone");
+
+        // 24 freelook: the camera stays where it was while the player turns, third person while held.
+        KeyMapping freelook = bindKey(ctx, "key.hengst.freelook.hold", InputConstants.KEY_U);
+        setEnabled(ctx, core, "freelook", true);
+        input.holdKey(freelook);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.options.getCameraType()) == CameraType.THIRD_PERSON_BACK,
+                "freelook switches to third person");
+        face(ctx, 90f);
+        ctx.waitTicks(2);
+        float yaw = ctx.computeOnClient(HengstClientGameTest::cameraYaw);
+        check(Math.abs(yaw) < 0.5f, "the camera keeps its yaw while the player turns, got " + yaw);
+        input.releaseKey(freelook);
+        ctx.waitTicks(3);
+        unbindKey(ctx, freelook);
+        check(ctx.computeOnClient(mc -> mc.options.getCameraType()) == CameraType.FIRST_PERSON,
+                "first person again after freelook");
+        float after = ctx.computeOnClient(HengstClientGameTest::cameraYaw);
+        check(Math.abs(after - 90f) < 0.5f, "the camera follows the player again, got " + after);
+        setEnabled(ctx, core, "freelook", false);
+        face(ctx, 0f);
+        pass("freelook: camera decoupled and in third person while held, back afterwards");
+
+        // 36 hitboxes: a pig's box in aqua with the option, none with mobs filtered out.
+        command(world, "kill @e[type=minecraft:pig]");
+        command(world, "execute at @p run summon minecraft:pig ~ ~ ~4 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the test pig on the client");
+        ctx.waitTicks(3);
+        BufferedImage noBox = shot(ctx, "hengst-m4-hitbox-none");
+        ctx.runOnClient(mc -> setHitboxes(mc, true));
+        ctx.waitTicks(3);
+        // The game's own box: pixels around the pig that change when the hitbox entry is switched on (the HUD text
+        // and the hand lie outside this region).
+        int vanillaBox = differingPixelsCentre(noBox, shot(ctx, "hengst-m4-hitbox-vanilla"));
+        boolean entryOn = ctx.computeOnClient(mc -> mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES));
+        setEnabled(ctx, core, "hitboxes", true);
+        setOption(ctx, core, "hitboxes", "colour", "aqua");
+        ctx.waitTicks(3);
+        boolean shown = ctx.computeOnClient(mc -> ModernCamera.hitboxShown(core, ModernCamera.hitboxKind(pig(mc))));
+        int aquaColour = ctx.computeOnClient(mc -> ModernCamera.hitboxColor(core, 0xFFFFFFFF));
+        check(entryOn, "the game's hitbox entry is on");
+        check(shown, "the feature lets the pig's box through");
+        check(aquaColour == 0xFF00FFFF, "the feature's box colour is aqua: " + Integer.toHexString(aquaColour));
+        int aqua = countNear(shot(ctx, "hengst-m4-hitbox-aqua"), 0x00FFFF);
+        // The pixels need the game's own box on the screenshot. In this harness the game drew no box even without
+        // the feature (agent desktop, 1.21.11 and 26.3: hitbox entry on, the picture around the pig unchanged), so
+        // the pixel check runs only where the game's box is visible, and is reported as open otherwise.
+        boolean gameBoxDrawn = vanillaBox > 20;
+        if (gameBoxDrawn) {
+            check(aqua > 20, "aqua hitbox pixels: " + aqua);
+        } else {
+            LOGGER.warn("[hengst-gametest] OPEN hitbox pixels: the game drew no hitbox in this harness ({} pixels"
+                    + " around the pig changed when its hitbox entry was switched on, {} aqua with the feature);"
+                    + " colour and filter checked on the feature's answers to the hook only", vanillaBox, aqua);
+        }
+        setOption(ctx, core, "hitboxes", "mobs", false);
+        ctx.waitTicks(3);
+        check(!ctx.computeOnClient(mc -> ModernCamera.hitboxShown(core, ModernCamera.hitboxKind(pig(mc)))),
+                "mobs filtered: the feature skips the pig's box");
+        int filtered = countNear(shot(ctx, "hengst-m4-hitbox-filtered"), 0x00FFFF);
+        check(filtered < 5, "mobs filtered: aqua pixels " + filtered);
+        setOption(ctx, core, "hitboxes", "mobs", true);
+        setOption(ctx, core, "hitboxes", "colour", "game");
+        setEnabled(ctx, core, "hitboxes", false);
+        ctx.runOnClient(mc -> setHitboxes(mc, false));
+        command(world, "kill @e[type=minecraft:pig]");
+        pass("hitboxes: colour and filter on the game's hitboxes" + (gameBoxDrawn ? " (pixels)"
+                : " (the feature's answers; pixels open, the game drew no box in this harness)"));
+
+        // 13 reach: an attack on the pig at a known distance shows the distance from the eyes.
+        command(world, "execute at @p run summon minecraft:pig ~ ~ ~2 {NoAI:1b,Invulnerable:1b,Silent:1b}");
+        waitUntil(ctx, mc -> pig(mc) != null, 5_000, "the reach pig on the client");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(20f));
+        setEnabled(ctx, core, "reach", true);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult),
+                "the crosshair is on the pig");
+        ctx.runOnClient(mc -> mc.gameMode.attack(mc.player,
+                ((net.minecraft.world.phys.EntityHitResult) mc.hitResult).getEntity()));
+        waitText(ctx, core, "reach", t -> t.startsWith("Reach: "), 1_000, "the reach line after a hit");
+        String reach = ctx.computeOnClient(mc -> ((TextHudModule) core.registry().byId("reach")).text());
+        double metres = Double.parseDouble(reach.substring("Reach: ".length()));
+        check(metres > 1.0 && metres < 3.0, "reach to a pig 2 blocks away: " + reach);
+        setEnabled(ctx, core, "reach", false);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        command(world, "kill @e[type=minecraft:pig]");
+        pass("reach: the distance of the last hit, measured on the client");
+    }
+
+    // ---- M5: world look (prepared, not yet run in the game) ----
+
+    /**
+     * M5-modern, single player: each world feature switched on, checked on the game's own state where it has one
+     * (rain level, particle count, debug entry) and on pixels otherwise, then switched off again.
+     */
+    private static void worldFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        command(world, "time set midnight");
+        command(world, "weather clear");
+        command(world, "effect clear @p");
+        command(world, "kill @e[type=!minecraft:player]");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        ctx.waitTicks(5);
+
+        // 25 fullbright: the night scene gets brighter.
+        double dark = brightness(shot(ctx, "hengst-m5-night"));
+        setEnabled(ctx, core, "fullbright", true);
+        ctx.waitTicks(5);
+        double bright = brightness(shot(ctx, "hengst-m5-fullbright"));
+        check(bright > dark + 10, "fullbright: brightness " + dark + " -> " + bright);
+        setEnabled(ctx, core, "fullbright", false);
+        pass("fullbright: the lightmap as with night vision");
+
+        // 33 time: noon on the client while the server stays at midnight; the sky is brighter.
+        ctx.runOnClient(mc -> mc.player.setXRot(-60f));
+        ctx.waitTicks(3);
+        double nightSky = brightness(shot(ctx, "hengst-m5-sky-night"));
+        setEnabled(ctx, core, "time", true);
+        ctx.waitTicks(5);
+        double noonSky = brightness(shot(ctx, "hengst-m5-sky-noon"));
+        check(noonSky > nightSky + 30, "time: sky brightness " + nightSky + " -> " + noonSky);
+        long serverTime = world.getServer().computeOnServer(HengstClientGameTest::serverDayTime);
+        check(serverTime > 13_000L && serverTime < 23_000L, "the server keeps its night: " + serverTime);
+        setEnabled(ctx, core, "time", false);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        command(world, "time set noon");
+        pass("time: noon on the client only");
+
+        // 34 weather: thunder on the client, the server's weather stays clear.
+        setEnabled(ctx, core, "weather", true);
+        setOption(ctx, core, "weather", "weather", "thunder");
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.level.getRainLevel(1f)) == 1f, "client rain level 1");
+        check(ctx.computeOnClient(mc -> mc.level.getThunderLevel(1f)) == 1f, "client thunder level 1");
+        check(!world.getServer().computeOnServer(s -> s.overworld().isRaining()), "the server's weather stays clear");
+        setOption(ctx, core, "weather", "weather", "clear");
+        setEnabled(ctx, core, "weather", false);
+        check(ctx.computeOnClient(mc -> mc.level.getRainLevel(1f)) == 0f, "rain gone after the switch-off");
+        pass("weather: thunder on the client only");
+
+        // 32 particles: amount 0 adds none, off they come.
+        setEnabled(ctx, core, "particles", true);
+        setOption(ctx, core, "particles", "amount", 0);
+        ctx.runOnClient(mc -> mc.particleEngine.clearParticles());
+        command(world, "particle minecraft:flame ~ ~1 ~2 0.5 0.5 0.5 0 200 force");
+        ctx.waitTicks(3);
+        int none = ctx.computeOnClient(mc -> particleCount(mc));
+        check(none == 0, "amount 0: particles " + none);
+        setEnabled(ctx, core, "particles", false);
+        command(world, "particle minecraft:flame ~ ~1 ~2 0.5 0.5 0.5 0 200 force");
+        ctx.waitTicks(3);
+        int some = ctx.computeOnClient(mc -> particleCount(mc));
+        check(some > 50, "off: particles " + some);
+        ctx.runOnClient(mc -> mc.particleEngine.clearParticles());
+        pass("particles: damped to none, back when off");
+
+        // 29 block outline: red at full opacity around the block in front.
+        command(world, "execute at @p run setblock ~ ~ ~2 minecraft:stone");
+        ctx.runOnClient(mc -> mc.player.setXRot(20f));
+        ctx.waitTicks(3);
+        setEnabled(ctx, core, "block_outline", true);
+        setOption(ctx, core, "block_outline", "colour", "red");
+        setOption(ctx, core, "block_outline", "opacity", 100);
+        ctx.waitTicks(3);
+        int red = countNear(shot(ctx, "hengst-m5-outline-red"), 0xFF0000);
+        check(red > 20, "red outline pixels: " + red);
+        setOption(ctx, core, "block_outline", "colour", "game");
+        setOption(ctx, core, "block_outline", "opacity", 40);
+        setEnabled(ctx, core, "block_outline", false);
+        command(world, "execute at @p run setblock ~ ~ ~2 minecraft:air");
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        pass("block outline: own colour and opacity");
+
+        // 37 TNT countdown: a primed TNT with a long fuse shows a green label.
+        command(world, "execute at @p run summon minecraft:tnt ~ ~ ~4 {fuse:400,NoGravity:1b}");
+        ctx.waitTicks(5);
+        setEnabled(ctx, core, "tnt_countdown", true);
+        ctx.waitTicks(3);
+        // The game draws name tag text shaded (measured 75,168,64 for the label's 0x55FF55): count bright green text
+        // pixels above the TNT in the middle of the picture, where grass never reaches these values.
+        int green = labelGreen(shot(ctx, "hengst-m5-tnt"));
+        check(green > 10, "green countdown pixels: " + green);
+        setEnabled(ctx, core, "tnt_countdown", false);
+        ctx.waitTicks(3);
+        int gone = labelGreen(shot(ctx, "hengst-m5-tnt-off"));
+        check(gone < 3, "no countdown when off: " + gone);
+        command(world, "kill @e[type=minecraft:tnt]");
+        pass("TNT countdown: label from the synced fuse");
+
+        // 31 item physics: a dropped stick looks different lying than bobbing.
+        command(world, "execute at @p run summon minecraft:item ~ ~ ~2 {Item:{id:\"minecraft:stick\",count:1},PickupDelay:32767}");
+        ctx.runOnClient(mc -> mc.player.setXRot(30f));
+        ctx.waitTicks(10);
+        BufferedImage bobbing = shot(ctx, "hengst-m5-item-vanilla");
+        setEnabled(ctx, core, "item_physics", true);
+        ctx.waitTicks(10);
+        BufferedImage lying = shot(ctx, "hengst-m5-item-physics");
+        int changed = differingPixels(lying, bobbing);
+        check(changed > 30, "a lying item changes the picture: " + changed + " pixels");
+        setEnabled(ctx, core, "item_physics", false);
+        command(world, "kill @e[type=minecraft:item]");
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        pass("item physics: the item rests (look at the screenshots)");
+
+        // 49 chunk borders: one press switches the game's debug entry, a second switches it back.
+        int key = featureKey(core, "chunk_borders.toggle");
+        setEnabled(ctx, core, "chunk_borders", true);
+        boolean before = ctx.computeOnClient(HengstClientGameTest::chunkBordersOn);
+        ctx.runOnClient(mc -> { core.onFeatureKey(key, true); core.onFeatureKey(key, false); });
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(HengstClientGameTest::chunkBordersOn) != before, "the press switched the borders");
+        ctx.runOnClient(mc -> { core.onFeatureKey(key, true); core.onFeatureKey(key, false); });
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(HengstClientGameTest::chunkBordersOn) == before, "the second press switched back");
+        setEnabled(ctx, core, "chunk_borders", false);
+        pass("chunk borders: own key on the game's renderer");
+    }
+
+    // ---- M7: render effects (prepared, not yet run in the game) ----
+
+    /**
+     * M7-modern, single player: menu blur and GUI scale replace the game's values while the options keep the player's;
+     * the motion blur chain compiles and runs; on 1.21.11 the glint takes the chosen colour.
+     */
+    private static void renderFeatures(ClientGameTestContext ctx, TestSingleplayerContext world, HengstCore core) {
+        command(world, "time set noon");
+        command(world, "weather clear");
+        command(world, "kill @e[type=!minecraft:player]");
+        face(ctx, 0f);
+        ctx.runOnClient(mc -> mc.player.setXRot(0f));
+        ctx.waitTicks(5);
+
+        // 48 menu blur: the game reads the mod's radius, the option keeps the player's.
+        int playerBlur = ctx.computeOnClient(mc -> mc.options.menuBackgroundBlurriness().get());
+        setEnabled(ctx, core, "menu_blur", true);
+        setOption(ctx, core, "menu_blur", "blur", playerBlur == 0 ? 7 : 0);
+        int read = ctx.computeOnClient(mc -> mc.options.getMenuBackgroundBlurriness());
+        check(read == (playerBlur == 0 ? 7 : 0), "the game reads the mod's blur: " + read);
+        check(ctx.computeOnClient(mc -> mc.options.menuBackgroundBlurriness().get()) == playerBlur,
+                "the blur option keeps the player's value");
+        // Behind the open chat the world stays sharp (spec 7.10): blur 10 and blur 0 give the same picture.
+        setOption(ctx, core, "menu_blur", "blur", 10);
+        ctx.setScreen(() -> new ChatScreen("", false));
+        ctx.waitForScreen(ChatScreen.class);
+        ctx.waitTicks(3);
+        BufferedImage chatAt10 = shot(ctx, "hengst-m7-chat-blur");
+        setOption(ctx, core, "menu_blur", "blur", 0);
+        ctx.waitTicks(3);
+        int chatDiff = differingPixels(chatAt10, shot(ctx, "hengst-m7-chat-sharp"));
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        check(chatDiff < 200, "the world behind the chat stays sharp: " + chatDiff + " pixels differ");
+
+        // 48 GUI scale: the window's scale follows the mod's value after one tick, and goes back when off.
+        int gameScale = ctx.computeOnClient(mc -> mc.getWindow().getGuiScale());
+        int playerOption = ctx.computeOnClient(mc -> mc.options.guiScale().get());
+        int target = gameScale == 1 ? 2 : 1;
+        setOption(ctx, core, "menu_blur", "gui_scale", Integer.toString(target));
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == target, "GUI scale " + target);
+        check(ctx.computeOnClient(mc -> mc.options.guiScale().get()) == playerOption,
+                "the GUI scale option keeps the player's value");
+        BufferedImage scaled = shot(ctx, "hengst-m7-gui-scale");
+        setEnabled(ctx, core, "menu_blur", false);
+        ctx.waitTicks(2);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == gameScale, "the game's GUI scale is back");
+        check(ctx.computeOnClient(mc -> mc.options.getMenuBackgroundBlurriness()) == playerBlur, "the game's blur back");
+        check(differingPixels(scaled, shot(ctx, "hengst-m7-gui-scale-off")) > 100, "the HUD changed its size");
+        pass("menu blur and GUI scale: the mod's values while on, the player's options untouched");
+
+        // 48 GUI scale switched while the mod's settings screen is open: the window takes the new scale, the screen
+        // stays open (rebuilt), options.txt keeps the player's value. 40 is offered only where it is built (not 26.3).
+        TestInput input = ctx.getInput();
+        KeyMapping settingsKey = ctx.computeOnClient(mc -> mapping(mc, "key.hengst.settings"));
+        input.pressKey(settingsKey);
+        ctx.waitForScreen(ModernScreenHost.class);
+        List<String> offered = new ArrayList<>();
+        for (io.github.clemensjl.hengst.mod.common.feature.Feature f
+                : ((io.github.clemensjl.hengst.mod.common.ui.SettingsModel) field(settingsUi(ctx), "model")).features()) {
+            offered.add(f.id());
+        }
+        check(offered.contains("motion_blur") && offered.contains("menu_blur"), "28 and 48 offered: " + offered);
+        //? if >=26.1 {
+        check(!offered.contains("glint_color"), "26.3 does not offer 40 (glint colour): " + offered);
+        //?} else {
+        /*check(offered.contains("glint_color"), "1.21.11 offers 40 (glint colour): " + offered);
+        *///?}
+        BufferedImage openBefore = shot(ctx, "hengst-m7-settings-scale-game");
+        setEnabled(ctx, core, "menu_blur", true);
+        setOption(ctx, core, "menu_blur", "gui_scale", Integer.toString(target));
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == target, "GUI scale " + target
+                + " with the settings screen open");
+        check(ctx.computeOnClient(mc -> ModernPlatform.currentScreen(mc) instanceof ModernScreenHost),
+                "the settings screen stays open");
+        check(differingPixels(openBefore, shot(ctx, "hengst-m7-settings-scale-mod")) > 100,
+                "the open settings screen is drawn at the new scale");
+        ctx.runOnClient(mc -> mc.options.save());
+        Path optionsFile = ctx.computeOnClient(mc -> mc.gameDirectory.toPath().resolve("options.txt"));
+        String guiLine = null;
+        try {
+            for (String line : Files.readAllLines(optionsFile)) {
+                if (line.startsWith("guiScale:")) {
+                    guiLine = line;
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError("options.txt unreadable", e);
+        }
+        check(("guiScale:" + playerOption).equals(guiLine), "options.txt keeps the player's GUI scale "
+                + playerOption + ": " + guiLine);
+        setEnabled(ctx, core, "menu_blur", false);
+        ctx.waitTicks(3);
+        check(ctx.computeOnClient(mc -> mc.getWindow().getGuiScale()) == gameScale, "the game's GUI scale is back");
+        input.pressKey(InputConstants.KEY_ESCAPE);
+        ctx.waitForScreen(null);
+        pass("GUI scale switched with the settings screen open; options.txt keeps " + guiLine);
+
+        // 28 motion blur: each level's chain compiles; a still scene converges to itself, a turning one smears.
+        for (int level = 0; level < io.github.clemensjl.hengst.mod.common.feature.tweaks.MotionBlurTweak.LEVELS;
+                level++) {
+            net.minecraft.resources.Identifier id = ModernRender.effectId(level);
+            check(ctx.computeOnClient(mc -> mc.getShaderManager().getPostChain(id,
+                    net.minecraft.client.renderer.LevelTargetBundle.MAIN_TARGETS)) != null, id + " compiles");
+        }
+        BufferedImage still = shot(ctx, "hengst-m7-still");
+        setEnabled(ctx, core, "motion_blur", true);
+        setOption(ctx, core, "motion_blur", "strength", "high");
+        ctx.waitTicks(20);
+        //? if >=26.1 {
+        check(ctx.computeOnClient(mc -> mc.gameRenderer.getRequestedPostEffects().contains(ModernRender.effectId(2))),
+                "the effect is requested");
+        //?}
+        int stillDiff = differingPixels(still, shot(ctx, "hengst-m7-still-blur"));
+        check(stillDiff < 2000, "a still scene stays sharp under motion blur: " + stillDiff + " pixels differ");
+        for (int i = 0; i < 6; i++) {
+            float yaw = 15f * (i + 1);
+            ctx.runOnClient(mc -> mc.player.setYRot(yaw));
+            ctx.waitTick();
+        }
+        shot(ctx, "hengst-m7-turning-blur"); // look at it: smeared edges
+        setEnabled(ctx, core, "motion_blur", false);
+        face(ctx, 0f);
+        ctx.waitTicks(5);
+        int afterDiff = differingPixels(still, shot(ctx, "hengst-m7-still-off"));
+        check(afterDiff < 2000, "off: the picture is the game's again: " + afterDiff + " pixels differ");
+        pass("motion blur: chains compile, still scene sharp, switched off cleanly");
+
+        //? if <26.1 {
+        /*// 40 glint colour: a glinting sword in hand, the inventory and glinting armour (third person, front) look
+        // different in red than in the game's purple.
+        command(world, "item replace entity @p weapon.mainhand with "
+                + "minecraft:diamond_sword[minecraft:enchantment_glint_override=true]");
+        command(world, "item replace entity @p armor.chest with "
+                + "minecraft:diamond_chestplate[minecraft:enchantment_glint_override=true]");
+        ctx.waitTicks(5);
+        BufferedImage[] purple = glintShots(ctx, "game");
+        setEnabled(ctx, core, "glint_color", true);
+        setOption(ctx, core, "glint_color", "colour", "red");
+        ctx.waitTicks(5);
+        BufferedImage[] red = glintShots(ctx, "red");
+        check(differingPixels(purple[0], red[0]) > 30, "the glint in hand changed its colour");
+        check(differingPixels(purple[1], red[1]) > 30, "the glint in the inventory changed its colour");
+        check(differingPixels(purple[2], red[2]) > 30, "the glint on the armour changed its colour");
+        setEnabled(ctx, core, "glint_color", false);
+        command(world, "item replace entity @p weapon.mainhand with minecraft:air");
+        command(world, "item replace entity @p armor.chest with minecraft:air");
+        pass("glint colour: red instead of purple in hand, inventory and on armour (look at the screenshots)");
+        *///?}
+        motionBlurCost(ctx, core);
+    }
+
+    /** 40 (1.21.11): screenshots of the glint in hand, in the inventory and on the armour seen from the front. */
+    private static BufferedImage[] glintShots(ClientGameTestContext ctx, String name) {
+        BufferedImage hand = shot(ctx, "hengst-m7-glint-" + name + "-hand");
+        // In creative the game swaps the survival inventory for the creative one; either shows the hotbar's sword.
+        ctx.setScreen(() -> new InventoryScreen(Minecraft.getInstance().player));
+        ctx.waitFor(mc -> ModernPlatform.currentScreen(mc)
+                instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>);
+        ctx.waitTicks(3);
+        BufferedImage inventory = shot(ctx, "hengst-m7-glint-" + name + "-inventory");
+        ctx.setScreen(() -> null);
+        ctx.waitForScreen(null);
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
+        ctx.waitTicks(3);
+        BufferedImage armour = shot(ctx, "hengst-m7-glint-" + name + "-armour");
+        ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+        ctx.waitTicks(2);
+        return new BufferedImage[] {hand, inventory, armour};
+    }
+
+    private static final int FRAME_SAMPLES = 301;
+    private static final long[] FRAME_NS = new long[FRAME_SAMPLES];
+    private static final long[] FRAME_BYTES = new long[FRAME_SAMPLES];
+    private static int frameIdx;
+    private static int frameLeft;
+    private static Object renderSink;
+
+    /**
+     * 28 cost, reported and not judged (not part of the default selection): the median frame interval and the bytes
+     * per frame on the client thread (the game's own work included) with everything off and with motion blur on, and
+     * the time and bytes of the mod's per-frame query.
+     */
+    private static void motionBlurCost(ClientGameTestContext ctx, HengstCore core) {
+        face(ctx, 0f);
+        ctx.waitTicks(5);
+        long[] off = frameWindow(ctx);
+        setEnabled(ctx, core, "motion_blur", true);
+        ctx.waitTicks(10);
+        long[] on = frameWindow(ctx);
+        long[] query = ctx.computeOnClient(mc -> {
+            for (int i = 0; i < 2000; i++) {
+                renderSink = ModernRender.motionBlurEffect(core);
+            }
+            long b0 = THREADS.getCurrentThreadAllocatedBytes();
+            long t0 = System.nanoTime();
+            for (int i = 0; i < 2000; i++) {
+                renderSink = ModernRender.motionBlurEffect(core);
+            }
+            long t1 = System.nanoTime();
+            long b1 = THREADS.getCurrentThreadAllocatedBytes();
+            return new long[] {(t1 - t0) / 2000, b1 - b0};
+        });
+        setEnabled(ctx, core, "motion_blur", false);
+        LOGGER.info("[hengst-gametest] COST motion blur (reported, not judged; whole frames, the game's work included):"
+                + " frame interval median off {} ns, on {} ns, difference {} ns; bytes per frame on the client thread"
+                + " off {}, on {}; the mod's query per frame {} ns, {} bytes for 2000 calls", off[0], on[0],
+                on[0] - off[0], off[1], on[1], query[0], query[1]);
+        pass("28 cost measured (reported, not judged)");
+    }
+
+    /** Median frame interval (ns) and mean bytes per frame on the client thread over 300 frames. */
+    static long[] frameWindow(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            frameIdx = 0;
+            frameLeft = FRAME_SAMPLES;
+        });
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        ctx.waitFor(mc -> frameLeft == 0 || System.nanoTime() > deadline, ClientGameTestContext.NO_TIMEOUT);
+        long[][] d = ctx.computeOnClient(mc -> new long[][] {FRAME_NS.clone(), FRAME_BYTES.clone(), {frameLeft}});
+        check(d[2][0] == 0, FRAME_SAMPLES + " frames within 60 s");
+        long[] gaps = new long[FRAME_SAMPLES - 1];
+        for (int i = 0; i < gaps.length; i++) {
+            gaps[i] = d[0][i + 1] - d[0][i];
+        }
+        Arrays.sort(gaps);
+        return new long[] {gaps[gaps.length / 2], (d[1][FRAME_SAMPLES - 1] - d[1][0]) / (FRAME_SAMPLES - 1)};
+    }
+
+    /** The overworld's time of day on the server, 0 to 23999. */
+    private static long serverDayTime(net.minecraft.server.MinecraftServer s) {
+        //? if >=26.1 {
+        return s.overworld().getOverworldClockTime() % 24_000L;
+        //?} else {
+        /*return s.overworld().getDayTime() % 24_000L;
+        *///?}
+    }
+
+    private static boolean chunkBordersOn(Minecraft mc) {
+        return mc.debugEntries.isCurrentlyEnabled(DebugScreenEntries.CHUNK_BORDERS);
+    }
+
+    /**
+     * {@code countParticles()} reads "<count>" (1.21.11) or lists the groups and ends with "T<total>" (26.3); the
+     * total is the digits at the end in both.
+     */
+    private static int particleCount(Minecraft mc) {
+        String s = mc.particleEngine.countParticles();
+        int start = s.length();
+        while (start > 0 && Character.isDigit(s.charAt(start - 1))) {
+            start--;
+        }
+        return start == s.length() ? -1 : Integer.parseInt(s.substring(start));
+    }
+
+    /** Pixels whose colour differs by more than 24 in some channel; both images of the same size. */
+    private static int differingPixels(BufferedImage a, BufferedImage b) {
+        int n = 0;
+        for (int y = 0; y < Math.min(a.getHeight(), b.getHeight()); y++) {
+            for (int x = 0; x < Math.min(a.getWidth(), b.getWidth()); x++) {
+                int c = a.getRGB(x, y);
+                int d = b.getRGB(x, y);
+                int m = Math.max(Math.abs(((c >> 16) & 255) - ((d >> 16) & 255)),
+                        Math.max(Math.abs(((c >> 8) & 255) - ((d >> 8) & 255)), Math.abs((c & 255) - (d & 255))));
+                if (m > 24) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** {@link #differingPixels} in the centre of the picture: left of the hand, above the hotbar, below the HUD. */
+    private static int differingPixelsCentre(BufferedImage a, BufferedImage b) {
+        int w = Math.min(a.getWidth(), b.getWidth());
+        int h = Math.min(a.getHeight(), b.getHeight());
+        BufferedImage ca = a.getSubimage(w / 4, h / 4, w * 2 / 3 - w / 4, h * 7 / 8 - h / 4);
+        BufferedImage cb = b.getSubimage(w / 4, h / 4, w * 2 / 3 - w / 4, h * 7 / 8 - h / 4);
+        return differingPixels(ca, cb);
+    }
+
+    /** Mean of the three channels over the whole image, 0 to 255. */
+    private static double brightness(BufferedImage img) {
+        long sum = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int rgb = img.getRGB(x, y);
+                sum += ((rgb >> 16) & 0xFF) + ((rgb >> 8) & 0xFF) + (rgb & 0xFF);
+            }
+        }
+        return sum / (3.0 * img.getWidth() * img.getHeight());
+    }
+
+    private static int featureKey(HengstCore core, String id) {
+        for (int i = 0; i < core.keySpecs().size(); i++) {
+            if (core.keySpecs().get(i).id().equals(id)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no key " + id);
+    }
+
+    private static float cameraYaw(Minecraft mc) {
+        //? if >=26.1 {
+        return mc.gameRenderer.mainCamera().yRot();
+        //?} else {
+        /*return mc.gameRenderer.getMainCamera().yRot();
+        *///?}
+    }
+
+    /** The game's own F3+B switch: the entity hitbox debug entry. */
+    private static void setHitboxes(Minecraft mc, boolean on) {
+        mc.debugEntries.setStatus(DebugScreenEntries.ENTITY_HITBOXES,
+                on ? DebugScreenEntryStatus.ALWAYS_ON : DebugScreenEntryStatus.NEVER);
+    }
+
+    /** Green text pixels (G at least 120 and 70 above R and B) in the middle of the picture, above the centre block. */
+    private static int labelGreen(BufferedImage img) {
+        int n = 0;
+        int cx = img.getWidth() / 2;
+        int cy = img.getHeight() / 2;
+        for (int y = Math.max(0, cy - 30); y < Math.min(img.getHeight(), cy + 45); y++) {
+            for (int x = Math.max(0, cx - 100); x < Math.min(img.getWidth(), cx + 100); x++) {
+                int c = img.getRGB(x, y);
+                int r = (c >> 16) & 255;
+                int g = (c >> 8) & 255;
+                int b = c & 255;
+                if (g >= 120 && g - r >= 70 && g - b >= 70) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** Pixels within 48 of this RGB colour in every channel (lines are drawn smoothed, rarely the exact colour). */
+    private static int countNear(BufferedImage img, int rgb) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int c = img.getRGB(x, y);
+                if (Math.abs(((c >> 16) & 255) - ((rgb >> 16) & 255)) <= 48
+                        && Math.abs(((c >> 8) & 255) - ((rgb >> 8) & 255)) <= 48
+                        && Math.abs((c & 255) - (rgb & 255)) <= 48) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** The test pig near the player on the client, or null. */
+    private static net.minecraft.world.entity.animal.pig.Pig pig(Minecraft mc) {
+        List<net.minecraft.world.entity.animal.pig.Pig> pigs = mc.level.getEntitiesOfClass(
+                net.minecraft.world.entity.animal.pig.Pig.class, mc.player.getBoundingBox().inflate(8));
+        return pigs.isEmpty() ? null : pigs.get(0);
+    }
+
+    /** Texel (0, 0) of the game's overlay texture: a hurt row. */
+    private static int hurtTexel(Minecraft mc) {
+        return ((io.github.clemensjl.hengst.mod.modern.mixin.OverlayTextureAccessor) mc.gameRenderer.overlayTexture())
+                .hengst$texture().getPixels().getPixel(0, 0);
+    }
+
+    /** Removes shown and queued toasts (advancements, recipes); they cover the top right of the screen. */
+    static void clearToasts(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            //? if >=26.1 {
+            mc.gui.toastManager().clear();
+            //?} else {
+            /*mc.getToastManager().clear();
+            *///?}
+        });
+        ctx.waitTick();
+    }
+
+    private static void setBackground(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
+        ctx.runOnClient(mc -> {
+            core.activeProfile().module(id).setBackground(on);
+            core.applyConfigForTest();
+        });
+        ctx.waitTick();
+    }
+
+    static void command(TestSingleplayerContext world, String command) {
+        world.getServer().runCommand(command);
+    }
+
+    private static ArmorModule armor(HengstCore core) {
+        return (ArmorModule) core.registry().byId("armor");
+    }
+
+    private static PotionEffectsModule potions(HengstCore core) {
+        return (PotionEffectsModule) core.registry().byId("potion_effects");
+    }
+
+    /**
+     * Writes a pack folder with only a pack.mcmeta for this game's resource pack format (read from the game), then
+     * selects or deselects it through the pack repository and reloads, as the pack screen does; waits for the reload
+     * and its overlay.
+     */
+    private static void selectTestPack(ClientGameTestContext ctx, boolean on) {
+        Path dir = ctx.computeOnClient(mc -> mc.getResourcePackDirectory()).resolve(TEST_PACK);
+        PackFormat format = SharedConstants.getCurrentVersion().packVersion(PackType.CLIENT_RESOURCES);
+        String f = "[" + format.major() + ", " + format.minor() + "]";
+        try {
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("pack.mcmeta"), "{\"pack\": {\"description\": \"Hengst in-game test\","
+                    + " \"min_format\": " + f + ", \"max_format\": " + f + "}}\n", StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        String id = "file/" + TEST_PACK;
+        // Pause the integrated server first: the reload blocks the render thread for seconds, and the test harness
+        // stops the server when a packet it sent waits more than 10 s for the client.
+        ctx.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        ctx.waitForScreen(PauseScreen.class);
+        ctx.waitTicks(5);
+        CompletableFuture<Void> reload = ctx.computeOnClient(mc -> {
+            PackRepository repo = mc.getResourcePackRepository();
+            repo.reload();
+            check(repo.isAvailable(id), "test pack " + id + " found by the game");
+            List<String> ids = new ArrayList<>(repo.getSelectedIds());
+            ids.remove(id);
+            if (on) {
+                ids.add(id);
+            }
+            repo.setSelected(ids);
+            return mc.reloadResourcePacks();
+        });
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        ctx.waitFor(mc -> (reload.isDone() && noOverlay(mc)) || System.nanoTime() > deadline,
+                ClientGameTestContext.NO_TIMEOUT);
+        check(reload.isDone() && !reload.isCompletedExceptionally(), "resource reload with the test pack "
+                + (on ? "selected" : "deselected") + " within 60 s");
+        ctx.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        ctx.waitForScreen(null);
+        check(ctx.computeOnClient(mc -> mc.getResourcePackRepository().getSelectedIds().contains(id)) == on,
+                "test pack " + (on ? "selected" : "deselected") + " after the reload");
+    }
+
+    /** The region differs from the baseline: something was drawn there. */
+    private static void checkDiffers(BufferedImage img, BufferedImage base, int[] r, String what) {
+        double diff = diffFraction(img, base, r);
+        check(diff >= 0.2, what + ": differs from the baseline, fraction " + diff);
+    }
+
+    /** Pixels of the module's yellow (high red and green, low blue). */
+    private static int yellowPixels(BufferedImage img, int[] r) {
+        int[] p = pixels(img, r);
+        int n = 0;
+        for (int y = p[1]; y < p[3]; y++) {
+            for (int x = p[0]; x < p[2]; x++) {
+                int c = img.getRGB(x, y);
+                if (((c >> 16) & 255) >= TEXT_LEVEL && ((c >> 8) & 255) >= TEXT_LEVEL && (c & 255) < 150) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
     // ---- M1a helpers ----
 
     private static TextHudModule module(HengstCore core, String id) {
         return (TextHudModule) core.registry().byId(id);
     }
 
-    private static void setEnabled(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
+    static void setEnabled(ClientGameTestContext ctx, HengstCore core, String id, boolean on) {
         int nr = core.registry().byId(id).number();
         ctx.runOnClient(mc -> {
             core.activeProfile().module(id).setEnabled(on);
@@ -1755,7 +3295,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         check(ctx.computeOnClient(mc -> FeatureState.on(nr)) == on, id + (on ? " on" : " off") + " in the feature state");
     }
 
-    private static void setOption(ClientGameTestContext ctx, HengstCore core, String id, String key, Object value) {
+    static void setOption(ClientGameTestContext ctx, HengstCore core, String id, String key, Object value) {
         ctx.runOnClient(mc -> {
             core.activeProfile().module(id).setOption(key, value);
             core.applyConfigForTest();
@@ -1902,7 +3442,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                 + " FPS 1 % low, renderer " + renderer + ", result valid");
     }
 
-    private static void face(ClientGameTestContext ctx, float yaw) {
+    static void face(ClientGameTestContext ctx, float yaw) {
         ctx.runOnClient(mc -> {
             mc.player.setYRot(yaw);
             mc.player.yRotO = yaw;
@@ -2083,7 +3623,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             (Integer) field(list, "h")};
     }
 
-    private static Object field(Object owner, String name) {
+    static Object field(Object owner, String name) {
         for (Class<?> c = owner.getClass(); c != null; c = c.getSuperclass()) {
             try {
                 return get(c.getDeclaredField(name), owner);
@@ -2259,7 +3799,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
                     : "key.keyboard.unknown";
             check(found.get(i).endsWith(":" + expected), "key line " + found.get(i) + ", expected " + expected);
         }
-        pass("restart: options.txt keeps the lines of all four bindings " + found);
+        pass("restart: options.txt keeps the lines of all " + HENGST_KEYS.length + " bindings " + found);
     }
 
     /** FPS laid out in the bottom-right quadrant and visible there in the framebuffer, against a fresh F1 baseline. */
@@ -2439,7 +3979,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
     }
 
     /** Waits on real time (the CPS and FPS windows use the system clock), bounded by {@code maxMillis}. */
-    private static void waitUntil(ClientGameTestContext ctx, Predicate<Minecraft> condition, long maxMillis,
+    static void waitUntil(ClientGameTestContext ctx, Predicate<Minecraft> condition, long maxMillis,
             String what) {
         long deadline = System.nanoTime() + maxMillis * 1_000_000L;
         ctx.waitFor(mc -> condition.test(mc) || System.nanoTime() > deadline, ClientGameTestContext.NO_TIMEOUT);
@@ -2486,6 +4026,27 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         });
     }
 
+    /**
+     * Binds a mod key to a keyboard key, so the test can hold it through the game's input as a player would: the
+     * adapter reads every mod key once a tick and reports a key that is not down as released.
+     */
+    static KeyMapping bindKey(ClientGameTestContext ctx, String name, int code) {
+        KeyMapping m = ctx.computeOnClient(mc -> mapping(mc, name));
+        ctx.runOnClient(mc -> {
+            m.setKey(keyboardKey(code));
+            KeyMapping.resetMapping();
+        });
+        return m;
+    }
+
+    /** Back to the mapping's default (unbound for every mod key but the settings key). */
+    static void unbindKey(ClientGameTestContext ctx, KeyMapping m) {
+        ctx.runOnClient(mc -> {
+            m.setKey(m.getDefaultKey());
+            KeyMapping.resetMapping();
+        });
+    }
+
     private static KeyMapping mapping(Minecraft mc, String name) {
         for (KeyMapping k : mc.options.keyMappings) {
             if (k.getName().equals(name)) {
@@ -2495,7 +4056,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         throw new AssertionError("key mapping " + name + " not registered");
     }
 
-    private static void clearChat(Minecraft mc) {
+    static void clearChat(Minecraft mc) {
         //? if >=26.1 {
         mc.gui.hud.getChat().clearMessages(false);
         //?} else {
@@ -2511,7 +4072,7 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         *///?}
     }
 
-    private static BufferedImage shot(ClientGameTestContext ctx, String name) {
+    static BufferedImage shot(ClientGameTestContext ctx, String name) {
         Path path = ctx.takeScreenshot(name);
         LOGGER.info("[hengst-gametest] screenshot {}", path);
         try {
@@ -2551,6 +4112,12 @@ public final class HengstClientGameTest implements FabricClientGameTest {
             if (mod) {
                 hudSeq = ++seq;
                 hudCalls++;
+                if (frameLeft > 0) {
+                    FRAME_NS[frameIdx] = System.nanoTime();
+                    FRAME_BYTES[frameIdx] = THREADS.getCurrentThreadAllocatedBytes();
+                    frameIdx++;
+                    frameLeft--;
+                }
             } else {
                 chatSeq = ++seq;
             }
@@ -2714,6 +4281,9 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         final List<int[]> boxes = new ArrayList<>();
         final List<int[]> fills = new ArrayList<>();
         final List<Text> texts = new ArrayList<>();
+        /** {x1, y1, x2, y2} of every item and effect icon drawn, in drawing order. */
+        final List<int[]> items = new ArrayList<>();
+        final List<int[]> icons = new ArrayList<>();
         String[] ids = new String[0];
         int draws;
         private float ox;
@@ -2833,6 +4403,16 @@ public final class HengstClientGameTest implements FabricClientGameTest {
         public void text(String text, int x, int y, int argb, boolean shadow) {
             int[] r = extend(x, y, x + font.width(text), y + font.lineHeight);
             texts.add(new Text(text, r[0], r[1], r[2] - r[0], r[3] - r[1], argb));
+        }
+
+        @Override
+        public void item(Object stack, int x, int y) {
+            items.add(extend(x, y, x + ITEM_SIZE, y + ITEM_SIZE));
+        }
+
+        @Override
+        public void effectIcon(Object effect, int x, int y) {
+            icons.add(extend(x, y, x + EFFECT_ICON_SIZE, y + EFFECT_ICON_SIZE));
         }
 
         @Override

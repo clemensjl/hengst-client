@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "servers": [
+    {
+      "hosts": ["hypixel.net"],
+      "triggers": [
+        "1st Killer - ",
+        "1st Place - ",
+        "Winning Team - ",
+        "Winner - ",
+        "Winners - "
+      ]
+    }
+  ]
+}

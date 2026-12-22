@@ -73,7 +73,11 @@ class SettingsScreenTest {
     }
 
     void open(FeatureRegistry reg, String lang) {
-        model = new SettingsModel(reg, GameVersion.V1_8_9, store, settings, () -> active[0],
+        open(reg, lang, GameVersion.V1_8_9);
+    }
+
+    void open(FeatureRegistry reg, String lang, GameVersion version) {
+        model = new SettingsModel(reg, version, store, settings, () -> active[0],
             name -> { settings.setActiveProfile(name); active[0] = store.load(name); },
             () -> changed++, () -> { if (editorFail) throw new IllegalStateException("no editor"); editorOpened++; },
             () -> {
@@ -376,6 +380,7 @@ class SettingsScreenTest {
         all.addAll(screen.featureList().widgets());
         all.addAll(screen.optionList().widgets());
         all.add(screen.doneButton());
+        all.add(screen.searchField()); // M6
         return all;
     }
 
@@ -658,6 +663,73 @@ class SettingsScreenTest {
         screen.mouseClicked(60, 36 + 3 * 20 + 5, 0);                 // zoom: row 3 (row 2 is the Visual header)
         assertEquals("zoom", model.selected().id());
         assertEquals(1, screen.optionList().widgets().size());       // only its own option
+    }
+
+    /** A tweak of a game element (M2) is in the HUD group but draws no text of the mod: no style rows. */
+    @Test void a_vanilla_tweak_in_the_hud_group_gets_no_hud_style_rows() {
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(new io.github.clemensjl.hengst.mod.common.feature.tweaks.ScoreboardTweak());
+        open(r, "en_us");
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("scoreboard", model.selected().id());
+        assertEquals(4, screen.optionList().widgets().size());       // scale, offset, numbers, background
+    }
+
+    /** The crosshair (26) shows a preview above its options that follows every option change. */
+    @Test void the_crosshair_preview_sits_above_the_options_and_follows_them() {
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(new io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak());
+        open(r, "en_us");
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("crosshair", model.selected().id());
+        canvas.calls.clear(); screen.render(canvas, 0, 0, 0f);
+        assertEquals(6, screen.optionList().widgets().size());       // shape, length, thickness, gap, colour, outline
+        assertEquals(36 + 44 + 4, screen.optionList().widgets().get(0).y);
+        // the preview box spans the option panel (x 144, 168 wide), the crosshair sits in its centre (228, 58)
+        assertTrue(canvas.calls.contains("fill 144 36 312 80 ff5b7fa6"), canvas.calls.toString());
+        assertTrue(canvas.calls.contains("fill 230 58 234 59 ffffffff"), "default right arm");
+        model.config("crosshair").setOption("shape", "dot");
+        canvas.calls.clear(); screen.render(canvas, 0, 0, 0f);
+        assertTrue(canvas.calls.contains("fill 228 58 229 59 ffffffff"), "the dot");
+        assertFalse(canvas.calls.contains("fill 230 58 234 59 ffffffff"), "no arm any more");
+        // a click on the first option row below the preview reaches the option
+        assertTrue(screen.mouseClicked(200, 36 + 48 + 5, 0));
+    }
+
+    @Test void the_preview_is_only_shown_for_the_crosshair() {
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(new FpsModule());
+        r.register(new io.github.clemensjl.hengst.mod.common.feature.tweaks.CrosshairTweak());
+        open(r, "en_us");
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("fps", model.selected().id());
+        canvas.calls.clear(); screen.render(canvas, 0, 0, 0f);
+        assertEquals(36, screen.optionList().widgets().get(0).y);
+        assertFalse(canvas.calls.stream().anyMatch(c -> c.endsWith("ff5b7fa6")));
+    }
+
+    /** An option the running version does not have (for example "hide vanilla effects" on 1.8.9) gets no row. */
+    @Test void settings_show_only_options_of_the_running_version() {
+        final OptionSpec common = OptionSpec.toggle("common", true);
+        final OptionSpec modernOnly = OptionSpec.toggle("modern_only", true);
+        Feature f = new Feature("effects", 5, FeatureGroup.VISUAL, EnumSet.allOf(GameVersion.class)) {
+            @Override public List<OptionSpec> options() { return Arrays.asList(common, modernOnly); }
+            @Override public List<OptionSpec> options(GameVersion v) {
+                return v == GameVersion.V1_8_9 ? Arrays.asList(common) : options();
+            }
+        };
+        FeatureRegistry r = new FeatureRegistry();
+        r.register(f);
+        open(r, "en_us", GameVersion.V1_8_9);
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals("effects", model.selected().id());
+        assertEquals(Arrays.asList(common), model.options(f));
+        assertEquals(1, screen.optionList().widgets().size());
+
+        open(r, "en_us", GameVersion.V26_3);
+        screen.render(canvas, 0, 0, 0f);
+        assertEquals(Arrays.asList(common, modernOnly), model.options(f));
+        assertEquals(2, screen.optionList().widgets().size());
     }
 
     @Test void a_hud_module_in_another_group_gets_the_hud_style_rows() {

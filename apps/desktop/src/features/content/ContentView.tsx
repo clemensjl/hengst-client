@@ -18,6 +18,7 @@ import { effectiveSelection } from "@/features/instances/selection";
 import { contentListeners } from "@/ipc/events";
 import { isolate, stripBidi } from "@/lib/bidi";
 import { useApp } from "@/stores/app";
+import { CompanionBar } from "./CompanionBar";
 import { useContent, type Tab } from "./contentStore";
 import { DiscoverPanel } from "./DiscoverPanel";
 import { LOCK_REASON_ID, lockText, useLock } from "./format";
@@ -155,6 +156,7 @@ export function ContentView() {
           {tab === "installed" ? (
             <div className="flex flex-col gap-4">
               <ProfileBar key={current.id} instance={current} lock={lock} />
+              <CompanionBar key={`c-${current.id}`} instance={current} lock={lock} />
               <InstalledList instance={current} lock={lock} />
             </div>
           ) : (

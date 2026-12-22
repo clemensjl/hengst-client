@@ -23,7 +23,7 @@ dev-offline = ["hengst-core/dev-offline"]
 custom-protocol = ["tauri/custom-protocol"]
 # Mock services instead of Microsoft and Mojang, in-memory secrets, a visiting "browser". Debug builds
 # only (compile_error in lib.rs); the kit is not linked without it.
-e2e = ["dep:hengst-testkit"]
+e2e = ["dep:hengst-testkit", "hengst-core/e2e"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
@@ -46,6 +46,8 @@ trash = "=5.4.0"
 ts-rs = "=12.0.1"
 
 [dev-dependencies]
+# The companion seam (`companion::e2e`) for this crate's tests only.
+hengst-core = { path = "../../../crates/hengst-core", features = ["e2e"] }
 hengst-testkit = { path = "../../../crates/hengst-testkit" }
 static_assertions = "1.1"
 tauri = { version = "=2.12.7", features = ["test", "tray-icon"] }

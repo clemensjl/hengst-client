@@ -177,8 +177,8 @@ class HengstCoreTest {
     @Test void an_unsupported_feature_is_off_in_the_state() {
         core = start();
         core.activeProfile().module("future").setEnabled(true);
-        core.registerForTest(new FixedSizeModule("future", 49, 10, 10, EnumSet.of(GameVersion.V26_3)));
-        assertFalse(FeatureState.on(49));
+        core.registerForTest(new FixedSizeModule("future", 50, 10, 10, EnumSet.of(GameVersion.V26_3)));
+        assertFalse(FeatureState.on(50));
     }
 
     private static class RecordingFeature extends TestFeature {
@@ -192,7 +192,7 @@ class HengstCoreTest {
 
     @Test void on_config_changed_reaches_each_supported_feature_with_its_own_config() {
         core = start(); platform.inWorld = true;
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertEquals(1, rec.calls);
         core.onOpenSettingsKey();
@@ -203,10 +203,10 @@ class HengstCoreTest {
 
     @Test void an_exception_from_on_config_changed_is_logged_and_breaks_nothing() {
         core = start(); platform.inWorld = true;
-        core.registerForTest(new RecordingFeature("bad", 47) {
+        core.registerForTest(new RecordingFeature("bad", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("boom"); }
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertEquals(1, rec.calls);
         assertEquals(1, platform.warnings.size());
@@ -218,22 +218,22 @@ class HengstCoreTest {
         core = start(); platform.inWorld = true;
         core.activeProfile().module("bad").setEnabled(true);
         core.activeProfile().module("rec").setEnabled(true);
-        core.registerForTest(new RecordingFeature("bad", 47) {
+        core.registerForTest(new RecordingFeature("bad", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("boom"); }
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
-        assertFalse(FeatureState.on(47));
-        assertTrue(FeatureState.on(48));
+        assertFalse(FeatureState.on(91));
+        assertTrue(FeatureState.on(58));
         assertTrue(FeatureState.on(1));
     }
 
     @Test void a_linkage_error_from_one_feature_does_not_abort_the_others() {
         core = start();
-        core.registerForTest(new RecordingFeature("bad", 47) {
+        core.registerForTest(new RecordingFeature("bad", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new NoClassDefFoundError("gone"); }
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         assertEquals(1, rec.calls);
         assertEquals(1, platform.warnings.size());
@@ -243,10 +243,10 @@ class HengstCoreTest {
 
     @Test void two_different_failing_features_are_each_named_once() {
         core = start();
-        core.registerForTest(new RecordingFeature("bad1", 46) {
+        core.registerForTest(new RecordingFeature("bad1", 90) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("one"); }
         });
-        core.registerForTest(new RecordingFeature("bad2", 47) {
+        core.registerForTest(new RecordingFeature("bad2", 91) {
             @Override public void onConfigChanged(ModuleConfig cfg) { throw new IllegalStateException("two"); }
         });
         core.applyConfigForTest();
@@ -283,7 +283,7 @@ class HengstCoreTest {
             if (armed[0] && !first[0]) { first[0] = true; throw new IllegalStateException("rebuild"); }
             return false;
         });
-        RecordingFeature rec = new RecordingFeature("rec", 48);
+        RecordingFeature rec = new RecordingFeature("rec", 58);
         core.registerForTest(rec);
         int before = rec.calls;
         assertEquals(4, core.renderer().activeCount());
@@ -309,7 +309,7 @@ class HengstCoreTest {
             if (policyThrows[0]) { throw new IllegalStateException("rewrite"); }
             return false;
         });
-        Flipper flip = new Flipper("flip", 49, armed, policyThrows, false);
+        Flipper flip = new Flipper("flip", 50,armed, policyThrows, false);
         core.registerForTest(flip);
         int before = flip.calls;
         assertTrue(FeatureState.on(1));
@@ -331,15 +331,15 @@ class HengstCoreTest {
         });
         core.activeProfile().module("x").setEnabled(true);
         core.activeProfile().module("rec").setEnabled(true);
-        core.registerForTest(new Flipper("x", 47, armed, policyThrows, true));
-        core.registerForTest(new RecordingFeature("rec", 48));
-        assertTrue(FeatureState.on(47));
-        assertTrue(FeatureState.on(48));
+        core.registerForTest(new Flipper("x", 91, armed, policyThrows, true));
+        core.registerForTest(new RecordingFeature("rec", 58));
+        assertTrue(FeatureState.on(91));
+        assertTrue(FeatureState.on(58));
         core.activeProfile().module("rec").setEnabled(false);   // a successful rewrite would turn rec off
         armed[0] = true;
         core.applyConfigForTest();
-        assertFalse(FeatureState.on(47));                // its fields are half updated: off
-        assertTrue(FeatureState.on(48));                 // the previous value stays
+        assertFalse(FeatureState.on(91));                // its fields are half updated: off
+        assertTrue(FeatureState.on(58));                 // the previous value stays
         assertTrue(FeatureState.on(1));
     }
 
@@ -723,7 +723,9 @@ class HengstCoreTest {
     @Test void an_exception_in_a_screen_input_does_not_escape_and_is_logged_once() {
         core = start(); platform.inWorld = true;
         final boolean[] armed = {false};
-        core.registerForTest(new TestFeature("bad", 99, EnumSet.allOf(GameVersion.class)) {
+        // In the last group, so its row is the list's last one (the list is grouped HUD, visual, comfort).
+        core.registerForTest(new TestFeature("bad", 99, io.github.clemensjl.hengst.mod.common.feature.FeatureGroup.COMFORT,
+                EnumSet.allOf(GameVersion.class)) {
             @Override public List<OptionSpec> options() {
                 if (armed[0]) throw new IllegalStateException("boom");
                 return super.options();

@@ -127,6 +127,18 @@ public final class StopwatchModule extends TextHudModule {
         }
     }
 
+    /**
+     * Spec 7.3, defined in M4: whatever stops the module (a switch-off, a lock) stops a running stopwatch like a
+     * switch-off; it never runs on unseen.
+     */
+    @Override
+    public void onGateChanged(boolean active) {
+        if (!active && running) {
+            baseNanos += Math.max(0L, lastTickNanos - startNanos);
+            running = false;
+        }
+    }
+
     @Override
     public void tick(HudContext ctx, ModuleConfig cfg) {
         long now = ctx.time().nanoTime();

@@ -3,5 +3,16 @@
   "key.hengst.hud_editor": "Hengst-HUD-Editor",
   "key.hengst.stopwatch.toggle": "Stoppuhr Start/Stopp",
   "key.hengst.stopwatch.reset": "Stoppuhr zurücksetzen",
-  "key.category.hengst.main": "Hengst"
+  "key.hengst.toggle_sprint.sprint": "Sprinten umschalten",
+  "key.hengst.toggle_sprint.sneak": "Schleichen umschalten",
+  "key.hengst.zoom.hold": "Zoom (halten)",
+  "key.hengst.freelook.hold": "Freelook (halten)",
+  "key.hengst.chunk_borders.toggle": "Chunk-Grenzen",
+  "key.category.hengst.main": "Hengst",
+  "key.hengst.auto_text.1": "Text-Taste 1",
+  "key.hengst.auto_text.2": "Text-Taste 2",
+  "key.hengst.auto_text.3": "Text-Taste 3",
+  "key.hengst.screenshots.open": "Screenshots öffnen",
+  "key.hengst.waypoints.add": "Waypoint setzen",
+  "key.hengst.waypoints.list": "Waypoint-Liste"
 }

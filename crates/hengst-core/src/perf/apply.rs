@@ -176,7 +176,7 @@ pub async fn resolve<M: ContentProvider, C: ContentProvider>(
                 Provider::Modrinth => modrinth_installed.push(e.project_id.clone()),
                 Provider::CurseForge => curseforge_installed.push(e.project_id.clone()),
                 // `in_book` matches Modrinth and CurseForge entries only.
-                Provider::Pack => {}
+                Provider::Pack | Provider::Companion => {}
             }
             continue;
         }

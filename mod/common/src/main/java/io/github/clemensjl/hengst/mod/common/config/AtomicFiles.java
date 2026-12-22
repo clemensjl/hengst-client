@@ -52,13 +52,17 @@ public final class AtomicFiles {
 
     private AtomicFiles() {}
 
-    /** Writes to {@code <target>.tmp} in the same directory, then moves it over the target. */
+    /**
+     * Writes to {@code <target>.tmp} in the same directory, then moves it over the target. A leftover {@code .tmp} (a
+     * file, an empty folder, a link) is deleted first, never followed or written through, and the new one is created
+     * fresh ({@code CREATE_NEW}).
+     */
     public static void writeUtf8(Path target, String content) throws IOException {
         Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
         try {
             ByteBuffer buf = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
-            try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING)) {
+            Files.deleteIfExists(tmp); // removes a link itself, not what it points to
+            try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 while (buf.hasRemaining()) {
                     ch.write(buf);
                 }

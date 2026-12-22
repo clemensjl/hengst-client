@@ -13,6 +13,7 @@
 //! use the reserved `.invalid` top-level domain.
 
 pub mod auth;
+pub mod companion;
 pub mod curseforge;
 pub mod modrinth;
 pub mod mojang;
@@ -174,9 +175,23 @@ impl Services {
 
     /// `start` whose Mojang and Fabric answers each wait `mojang_delay` (`mount_mojang_delayed`).
     pub async fn start_with(scenario: AuthScenario, mojang_delay: std::time::Duration) -> Services {
+        Self::start_full(scenario, mojang_delay, false).await
+    }
+
+    /// `start_with`; with `companion` the version list also has [`companion::GAME`] (with
+    /// Fabric) and the Hengst mod's jar and API mod are served ([`companion::mount_companion`]).
+    pub async fn start_full(
+        scenario: AuthScenario,
+        mojang_delay: std::time::Duration,
+        companion: bool,
+    ) -> Services {
         let server = MockServer::builder().start().await;
-        mojang::mount_mojang_delayed(&server, mojang_delay).await;
+        let extra: &[&str] = if companion { &[companion::GAME] } else { &[] };
+        mojang::mount_mojang_versions(&server, mojang_delay, extra).await;
         modrinth::mount_modrinth(&server).await;
+        if companion {
+            companion::mount_companion(&server).await;
+        }
         curseforge::mount_curseforge(&server).await;
         let auth = mount_auth(&server, scenario, &[PLAYER_A, PLAYER_B]).await;
         Services { server, auth }

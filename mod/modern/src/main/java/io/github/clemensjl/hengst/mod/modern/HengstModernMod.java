@@ -5,6 +5,7 @@ import io.github.clemensjl.hengst.mod.common.FeatureCatalog;
 import io.github.clemensjl.hengst.mod.common.HengstCore;
 import io.github.clemensjl.hengst.mod.common.bench.BenchRun;
 import io.github.clemensjl.hengst.mod.common.feature.DefaultKey;
+import io.github.clemensjl.hengst.mod.common.feature.FeatureState;
 import io.github.clemensjl.hengst.mod.common.feature.KeySpec;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.TimeSource;
@@ -51,8 +52,12 @@ public final class HengstModernMod implements ClientModInitializer {
     static final int SITE_STOP = 2;
     static final int SITE_FRAME = 3;
     static final int SITE_MOUSE = 4;
+    static final int SITE_EFFECTS = 5;
+    static final int SITE_TWEAKS = 6;
     static final AdapterGuard GUARD = new AdapterGuard(
-            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button"}, new AdapterGuard.Log() {
+            new String[] {"HUD", "client tick", "client stop", "frame", "mouse button", "vanilla effects",
+                "vanilla tweaks"},
+            new AdapterGuard.Log() {
                 @Override
                 public void info(String message) {
                     LOGGER.info(message);
@@ -84,7 +89,34 @@ public final class HengstModernMod implements ClientModInitializer {
         // chat's render condition (not under F1), which the core applies anyway.
         boolean hooked = registerHooks(() -> {
             HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, HUD_ID, HengstModernMod::onHud);
+            // The game's effect icons at the top right (1.21.11 Gui.renderEffects, 26.3 Hud.extractEffects): skipped
+            // while the potion effects module runs with hide_vanilla, otherwise drawn as before.
+            //? if >=26.1 {
+            HudElementRegistry.replaceElement(VanillaHudElements.MOB_EFFECTS, vanilla -> (graphics, delta) -> {
+                if (drawVanillaEffects(core)) {
+                    vanilla.extractRenderState(graphics, delta);
+                }
+            });
+            //?} else {
+            /*HudElementRegistry.replaceElement(VanillaHudElements.STATUS_EFFECTS, vanilla -> (graphics, delta) -> {
+                if (drawVanillaEffects(core)) {
+                    vanilla.render(graphics, delta);
+                }
+            });
+            *///?}
+            // M2: scoreboard and boss bar wrapped in a transform, the saturation after the food bar (ModernTweaks).
+            ModernTweaks.register();
+            // M3: attacks for the combo counter, the forced sprint and sneak keys, the hit colour (ModernCombat).
+            ModernCombat.register();
             ClientTickEvents.END_CLIENT_TICK.register(HengstModernMod::onEndTick);
+            // M4: the perspective freelook borrows, after the core's tick (ModernCamera); the rest are mixins.
+            ModernCamera.register();
+            // M5: the chunk border key, after the core's tick (ModernWorld); the rest are mixins.
+            ModernWorld.register();
+            // M6: system lines for AutoGG, the chat search bar (ModernChat); the rest are mixins.
+            ModernChat.register();
+            // M7: the GUI scale resize, after the core's tick (ModernRender); the rest are mixins.
+            ModernRender.register();
             ClientLifecycleEvents.CLIENT_STOPPING.register(HengstModernMod::onStopping);
         });
         if (!hooked) {
@@ -150,6 +182,23 @@ public final class HengstModernMod implements ClientModInitializer {
         }
     }
 
+    /**
+     * Whether the game draws its own effect icons this frame: false only while the mod runs and the core says the
+     * potion effects module hides them (feature 5 on and its option set). A failure counts as a hook failure and the
+     * icons are drawn. Allocation free.
+     */
+    static boolean drawVanillaEffects(HengstCore core) {
+        if (!ENABLED || !FeatureState.on(5) || core == null) {
+            return true;
+        }
+        try {
+            return !core.hideVanillaEffects();
+        } catch (RuntimeException | LinkageError e) {
+            onHookFailure(SITE_EFFECTS, e);
+            return true;
+        }
+    }
+
     private static void onEndTick(Minecraft client) {
         if (!ENABLED) {
             return;
@@ -157,6 +206,7 @@ public final class HengstModernMod implements ClientModInitializer {
         try {
             ModernKeys.dispatch(client);
             core.onClientTick();
+            ModernChat.onTick(core, client);
         } catch (RuntimeException | LinkageError e) {
             onHookFailure(SITE_TICK, e);
         }

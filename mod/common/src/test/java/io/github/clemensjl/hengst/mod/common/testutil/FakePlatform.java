@@ -4,6 +4,7 @@ import io.github.clemensjl.hengst.mod.common.platform.GameKey;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.InputView;
+import io.github.clemensjl.hengst.mod.common.platform.ItemView;
 import io.github.clemensjl.hengst.mod.common.platform.Platform;
 import io.github.clemensjl.hengst.mod.common.platform.UiScreen;
 import java.nio.file.Path;
@@ -25,12 +26,20 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public double playerZ;
     public float playerYaw;
     public String serverAddress;
+    /** The host actually connected to (a transfer target), see {@link GameView#serverTarget()}. */
+    public String serverTarget;
     public int pingMillis = -1;
     public Object worldIdentity;
     public boolean reducedDebugInfo;
     public long memoryUsed;
     public long memoryMax;
     public String languageCode = "en_us";
+    public float saturation;
+    /** -1: the game draws no hunger bar (the GameView default). */
+    public int foodLevel = -1;
+    public boolean vehicleHealthShown;
+    /** If set, {@link #foodLevel()} throws it. */
+    public RuntimeException foodLevelFailure;
     public Set<GameKey> down = EnumSet.noneOf(GameKey.class);
     public Map<GameKey, String> labels = new EnumMap<GameKey, String>(GameKey.class);
     public List<String> warnings = new ArrayList<String>();
@@ -44,6 +53,14 @@ public final class FakePlatform implements Platform, GameView, InputView {
     public RuntimeException languageCodeFailure;
     /** If set, {@link #serverAddress()} throws it. */
     public RuntimeException serverAddressFailure;
+    public ItemView items = ItemView.NONE;
+    public long packGeneration;
+    public List<String> packs = new ArrayList<String>();
+    /** How often {@link #resourcePackNames()} was asked. */
+    public int packNameCalls;
+    /** M6: the chat messages the core sent through {@link #sendChat}, and a failure to throw instead. */
+    public List<String> sentChat = new ArrayList<String>();
+    public RuntimeException sendChatFailure;
 
     public FakePlatform(Path configDir) {
         this.configDir = configDir;
@@ -65,8 +82,33 @@ public final class FakePlatform implements Platform, GameView, InputView {
     }
 
     @Override
+    public ItemView items() {
+        return items;
+    }
+
+    @Override
+    public long resourcePackGeneration() {
+        return packGeneration;
+    }
+
+    @Override
+    public List<String> resourcePackNames() {
+        packNameCalls++;
+        return packs;
+    }
+
+    @Override
     public Path configDir() {
         return configDir;
+    }
+
+    @Override
+    public boolean sendChat(String message) {
+        if (sendChatFailure != null) {
+            throw sendChatFailure;
+        }
+        sentChat.add(message);
+        return true;
     }
 
     @Override
@@ -136,6 +178,13 @@ public final class FakePlatform implements Platform, GameView, InputView {
         return playerYaw;
     }
 
+    public float playerPitch;
+
+    @Override
+    public float playerPitch() {
+        return playerPitch;
+    }
+
     @Override
     public boolean hudHidden() {
         return hudHidden;
@@ -160,6 +209,11 @@ public final class FakePlatform implements Platform, GameView, InputView {
             throw serverAddressFailure;
         }
         return serverAddress;
+    }
+
+    @Override
+    public String serverTarget() {
+        return serverTarget;
     }
 
     @Override
@@ -188,6 +242,31 @@ public final class FakePlatform implements Platform, GameView, InputView {
     }
 
     @Override
+    public float saturation() {
+        return saturation;
+    }
+
+    @Override
+    public int foodLevel() {
+        if (foodLevelFailure != null) {
+            throw foodLevelFailure;
+        }
+        return foodLevel;
+    }
+
+    @Override
+    public boolean vehicleHealthShown() {
+        return vehicleHealthShown;
+    }
+
+    public int playerHurtTime;
+
+    @Override
+    public int playerHurtTime() {
+        return playerHurtTime;
+    }
+
+    @Override
     public boolean isDown(GameKey key) {
         return down.contains(key);
     }
@@ -195,5 +274,53 @@ public final class FakePlatform implements Platform, GameView, InputView {
     @Override
     public String keyLabel(GameKey key) {
         return labels.containsKey(key) ? labels.get(key) : key.name();
+    }
+
+    // ---- M8: map, images, screenshots, dimension, world, camera ----
+
+    public io.github.clemensjl.hengst.mod.common.platform.MapView map =
+            io.github.clemensjl.hengst.mod.common.platform.MapView.NONE;
+    public List<FakeImage> images = new ArrayList<FakeImage>();
+    public Path screenshotsDir;
+    public String dimensionId = "minecraft:overworld";
+    public String singleplayerWorld;
+    public boolean cameraDetached;
+    public float fovDegrees = 70f;
+
+    @Override
+    public io.github.clemensjl.hengst.mod.common.platform.MapView map() {
+        return map;
+    }
+
+    @Override
+    public io.github.clemensjl.hengst.mod.common.platform.DynamicImage createImage(int width, int height) {
+        FakeImage img = new FakeImage(width, height);
+        images.add(img);
+        return img;
+    }
+
+    @Override
+    public Path screenshotsDir() {
+        return screenshotsDir;
+    }
+
+    @Override
+    public String dimensionId() {
+        return dimensionId;
+    }
+
+    @Override
+    public String singleplayerWorld() {
+        return singleplayerWorld;
+    }
+
+    @Override
+    public boolean cameraDetached() {
+        return cameraDetached;
+    }
+
+    @Override
+    public float fovDegrees() {
+        return fovDegrees;
     }
 }

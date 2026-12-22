@@ -55,6 +55,9 @@ class ModulesTest {
         assertIdentity(new FpsModule(), "fps", 1);
         assertIdentity(new CpsModule(), "cps", 2);
         assertIdentity(new KeystrokesModule(), "keystrokes", 3);
+        assertIdentity(new ArmorModule(), "armor", 4);
+        assertIdentity(new PotionEffectsModule(), "potion_effects", 5);
+        assertIdentity(new ResourcePackModule(), "resource_pack", 16);
         assertIdentity(new CoordinatesModule(), "coordinates", 6);
         assertIdentity(new DirectionModule(), "direction", 7);
         assertIdentity(new SpeedModule(), "speed", 15);
@@ -63,6 +66,11 @@ class ModulesTest {
         assertIdentity(new ServerAddressModule(), "server_address", 10);
         assertIdentity(new MemoryModule(), "memory", 11);
         assertIdentity(new StopwatchModule(), "stopwatch", 21);
+        assertIdentity(new ComboModule(), "combo", 12);
+        assertIdentity(new ItemCounterModule(), "item_counter", 14);
+        assertIdentity(new ToggleSprintModule(), "toggle_sprint", 41);
+        assertIdentity(new ReachModule(), "reach", 13);
+        // cooldowns (22) is modern only: CooldownsModuleTest
     }
 
     private static void assertIdentity(io.github.clemensjl.hengst.mod.common.feature.Feature f, String id, int nr) {
@@ -619,13 +627,39 @@ class ModulesTest {
     }
 
     @Test
-    void default_places_of_the_eleven_modules_do_not_overlap_at_320_by_240() {
+    void default_places_of_all_modules_do_not_overlap() {
         assertDefaultPlacesApart("en_us");
         assertDefaultPlacesApart("de_de");
     }
 
-    /** Worst-case texts: direction "NW 337°" (the longest course text), speed "100.00 m/s", coordinates with 2 decimals. */
+    /**
+     * Worst-case texts at 320 x 240: direction "NW 337°" (the longest course text), speed "100.00 m/s", coordinates with
+     * 2 decimals, armor with all four slots and the held item as "1561/1561".
+     */
     private void assertDefaultPlacesApart(String language) {
+        io.github.clemensjl.hengst.mod.common.testutil.FakeItems items =
+                new io.github.clemensjl.hengst.mod.common.testutil.FakeItems();
+        for (int s = 0; s < 4; s++) {
+            items.armor[s] = new io.github.clemensjl.hengst.mod.common.testutil.FakeItems.Stack("netherite_" + s, 1561);
+        }
+        items.mainHand = new io.github.clemensjl.hengst.mod.common.testutil.FakeItems.Stack("netherite_sword", 1561);
+        for (int k = 0; k < 3; k++) { // "Hero of the Village III 1:23:45": the longest English name, a level, h:mm:ss
+            items.effects.add(new io.github.clemensjl.hengst.mod.common.testutil.FakeItems.Effect(
+                    "Hero of the Village", (5025 + k) * 20, 2));
+        }
+        items.inventory[io.github.clemensjl.hengst.mod.common.platform.ItemView.ARROWS] = 2304; // 36 slots of 64
+        items.inventory[io.github.clemensjl.hengst.mod.common.platform.ItemView.POTIONS] = 36;
+        items.inventory[io.github.clemensjl.hengst.mod.common.platform.ItemView.TOTEMS] = 36;
+        for (int k = 0; k < 4; k++) { // four cooldown groups at once with two-digit seconds: more is not seen in play
+            items.cooldownStacks.add(new io.github.clemensjl.hengst.mod.common.testutil.FakeItems.Stack("item" + k, 0));
+            items.cooldownTicks.add(200);
+        }
+        platform.version = GameVersion.V26_3;
+        platform.items = items;
+        platform.packs.add("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"); // 60 chars, cut to 40
+        platform.packs.add("Second");
+        platform.packs.add("Third");
+        platform.packGeneration++;
         platform.inWorld = true;
         platform.worldIdentity = new Object();
         platform.playerYaw = 157f; // course 337: "NW 337°"
@@ -644,7 +678,9 @@ class ModulesTest {
         wallCtx.setI18n(io.github.clemensjl.hengst.mod.common.I18n.load(language));
         io.github.clemensjl.hengst.mod.common.hud.HudModule[] all = {new FpsModule(), new CpsModule(),
             new CoordinatesModule(), new DirectionModule(), new SpeedModule(), new KeystrokesModule(),
-            new ClockModule(), new MemoryModule(), new PingModule(), new ServerAddressModule(), new StopwatchModule()};
+            new ClockModule(), new MemoryModule(), new PingModule(), new ServerAddressModule(), new StopwatchModule(),
+            new ArmorModule(), new PotionEffectsModule(), new ResourcePackModule(), new ComboModule(),
+            new ItemCounterModule(), new CooldownsModule(), new ToggleSprintModule(), new ReachModule()};
         FakeCanvas canvas = new FakeCanvas();
         io.github.clemensjl.hengst.mod.common.layout.MutableRect[] rects =
                 new io.github.clemensjl.hengst.mod.common.layout.MutableRect[all.length];
@@ -657,9 +693,23 @@ class ModulesTest {
             c.setOption("seconds", true);
             c.setOption("format", "12h");
             c.setOption("show_port", true);
+            c.setOption("durability", "remaining_max");
+            c.setOption("held_item", true);
             if (all[i] instanceof StopwatchModule) { // the longest text a stopwatch shows in practice: 123 hours
                 ((StopwatchModule) all[i]).onKey(0, true, time.now);
                 time.advanceMillis(123 * 3_600_000L + 45 * 60_000L + 6_700L);
+            }
+            if (all[i] instanceof ComboModule) { // "Combo: 999"
+                for (int h = 0; h < 999; h++) {
+                    ((ComboModule) all[i]).onAttack(1, time.now);
+                }
+            }
+            if (all[i] instanceof ReachModule) { // the longest value the core lets through: "Reach: 64.00"
+                ((ReachModule) all[i]).onReach(64.0, time.now);
+            }
+            if (all[i] instanceof ToggleSprintModule) { // the longest line of both languages: always sprint
+                c.setOption("always_sprint", true);
+                all[i].onConfigChanged(c);
             }
             all[i].tick(wallCtx, c);
             if (all[i] instanceof StopwatchModule) {
@@ -679,6 +729,27 @@ class ModulesTest {
             if (all[i] instanceof DirectionModule) {
                 assertEquals("NW 337°", ((DirectionModule) all[i]).text());
             }
+            if (all[i] instanceof ArmorModule) {
+                assertEquals(5, ((ArmorModule) all[i]).rowCount());
+                assertEquals("1561/1561", ((ArmorModule) all[i]).rowText(4));
+            }
+            if (all[i] instanceof PotionEffectsModule) {
+                assertEquals(3, ((PotionEffectsModule) all[i]).rowCount());
+                assertEquals("Hero of the Village III", ((PotionEffectsModule) all[i]).rowName(0));
+                assertEquals("1:23:45", ((PotionEffectsModule) all[i]).rowTime(0));
+            }
+            if (all[i] instanceof ResourcePackModule) {
+                assertEquals("Pack: ".length() + 40 + " (+2)".length(), ((ResourcePackModule) all[i]).text().length());
+            }
+            if (all[i] instanceof ComboModule) {
+                assertEquals("Combo: 999", ((ComboModule) all[i]).text());
+            }
+            if (all[i] instanceof CooldownsModule) {
+                assertEquals(4, ((CooldownsModule) all[i]).entryCount());
+            }
+            if (all[i] instanceof ItemCounterModule) {
+                assertTrue(((ItemCounterModule) all[i]).text().contains("2304"));
+            }
             rects[i] = new io.github.clemensjl.hengst.mod.common.layout.MutableRect();
             io.github.clemensjl.hengst.mod.common.layout.LayoutMath.resolve(c, all[i].width(canvas, c),
                     all[i].height(canvas, c), canvas.width(), canvas.height(), rects[i]);
@@ -693,6 +764,21 @@ class ModulesTest {
                 io.github.clemensjl.hengst.mod.common.layout.MutableRect a = rects[i];
                 io.github.clemensjl.hengst.mod.common.layout.MutableRect b = rects[j];
                 boolean apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+                if (all[i] instanceof PotionEffectsModule && all[j] instanceof ResourcePackModule) {
+                    // Known exception at 320 x 240: a 40-char pack line (310 px) spans the screen at y 108 and no
+                    // place for three widest effect rows (58 px tall, 208 px wide) stays free of it and of every
+                    // other module; both modules are off by default and the editor moves either. Checked: they do
+                    // collide here, so the exception is real and not hiding a regression elsewhere.
+                    assertTrue(!apart, "the known overlap is gone: drop this exception");
+                    continue;
+                }
+                if (all[i] instanceof PotionEffectsModule && all[j] instanceof ItemCounterModule) {
+                    // Known exception of the same kind: the item counter line (up to 226 px) at the right edge below
+                    // the combo reaches into the middle band the widest effect rows fill. Both off by default; the
+                    // editor moves either. Checked to collide, so the exception is real.
+                    assertTrue(!apart, "the known overlap is gone: drop this exception");
+                    continue;
+                }
                 assertTrue(apart, all[i].id() + " overlaps " + all[j].id());
             }
         }

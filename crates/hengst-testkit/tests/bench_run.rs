@@ -8,12 +8,16 @@ use hengst_core::auth::store::{AccountStore, MemorySecretStore};
 use hengst_core::auth::{unix_now, Profile};
 use hengst_core::launch::{prepare, LaunchOptions, Prepared};
 use hengst_core::paths::Paths;
-use hengst_core::perf::bench::{bench_property, run_once, BENCH_DIR, CONFIG_FILE, RESULT_FILE};
+use hengst_core::perf::bench::{
+    bench_property, run_once, Hud, BENCH_DIR, CONFIG_FILE, NOT_FOREGROUND, RESULT_FILE,
+};
+use hengst_core::perf::foreground::ForegroundProbe;
 use hengst_core::perf::jvm::{GcMode, Priority};
 use hengst_core::perf::memory::Memory;
 use hengst_core::secret::Secret;
 use hengst_core::Error;
 use hengst_testkit::{endpoints, mount_mojang, PLAYER_A};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use wiremock::MockServer;
 
@@ -81,13 +85,50 @@ fn recorded(problems: &[&str]) -> String {
     .to_string()
 }
 
+/// A probe that always answers `front` and counts how often it was asked.
+struct Probe {
+    front: Option<u32>,
+    asked: AtomicUsize,
+}
+
+impl Probe {
+    fn new(front: Option<u32>) -> Self {
+        Self {
+            front,
+            asked: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl ForegroundProbe for Probe {
+    fn owner_pid(&self) -> Option<u32> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.front
+    }
+}
+
+/// `recorded` with the fields of a jar after B1: HUD echo and measure window.
+fn recorded_with(hud: &str, window: (u64, u64)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&recorded(&[])).unwrap();
+    v["hud"] = hud.into();
+    v["measureStartMillis"] = window.0.into();
+    v["measureEndMillis"] = window.1.into();
+    v.to_string()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_result_the_game_writes_is_read() {
     let (_dir, p) = prepared("bench recorded.json\nexit 0\n").await;
     std::fs::write(p.game_dir.join("recorded.json"), recorded(&[])).unwrap();
-    let r = run_once(&p, "hengst-bench/result.json", Duration::from_secs(60))
-        .await
-        .unwrap();
+    let r = run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Off,
+        &Probe::new(None),
+    )
+    .await
+    .unwrap();
     assert!(r.counted());
     assert_eq!(r.avg_fps, 100.0);
 }
@@ -96,17 +137,95 @@ async fn the_result_the_game_writes_is_read() {
 async fn an_invalid_run_comes_back_with_its_problems() {
     let (_dir, p) = prepared("bench recorded.json\nexit 0\n").await;
     std::fs::write(p.game_dir.join("recorded.json"), recorded(&["unfocused"])).unwrap();
-    let r = run_once(&p, "hengst-bench/result.json", Duration::from_secs(60))
-        .await
-        .unwrap();
+    let r = run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Off,
+        &Probe::new(None),
+    )
+    .await
+    .unwrap();
     assert!(!r.counted());
     assert_eq!(r.problems, ["unfocused"]);
+}
+
+/// The game is asked about while it runs; a moment without it in front inside the measure window
+/// keeps the run from counting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_not_in_front_while_measuring_does_not_count() {
+    let (_dir, p) = prepared("sleep 1500\nbench recorded.json\nexit 0\n").await;
+    std::fs::write(
+        p.game_dir.join("recorded.json"),
+        recorded_with("default", (0, u64::MAX)),
+    )
+    .unwrap();
+    let probe = Probe::new(None);
+    let r = run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Default,
+        &probe,
+    )
+    .await
+    .unwrap();
+    assert!(
+        probe.asked.load(Ordering::Relaxed) >= 2,
+        "asked while running"
+    );
+    assert_eq!(r.local_problems, [NOT_FOREGROUND]);
+    assert!(r.valid && !r.counted());
+    // A window before the run: the same gaps lie outside it.
+    let (_dir, p) = prepared("sleep 600\nbench recorded.json\nexit 0\n").await;
+    std::fs::write(
+        p.game_dir.join("recorded.json"),
+        recorded_with("default", (1, 2)),
+    )
+    .unwrap();
+    let r = run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Default,
+        &Probe::new(None),
+    )
+    .await
+    .unwrap();
+    assert!(r.counted());
+}
+
+/// A jar that does not echo the HUD case asked for fails the run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_for_another_hud_case_fails_the_run() {
+    let (_dir, p) = prepared("bench recorded.json\nexit 0\n").await;
+    std::fs::write(p.game_dir.join("recorded.json"), recorded(&[])).unwrap();
+    match run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Default,
+        &Probe::new(None),
+    )
+    .await
+    {
+        Err(Error::BenchInvalid(why)) => assert!(why.contains("build a newer one"), "{why}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_game_without_a_result_fails_the_run() {
     let (_dir, p) = prepared("exit 3\n").await;
-    match run_once(&p, "hengst-bench/result.json", Duration::from_secs(60)).await {
+    match run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Off,
+        &Probe::new(None),
+    )
+    .await
+    {
         Err(Error::BenchInvalid(why)) => assert!(why.contains("exit code 3"), "{why}"),
         other => panic!("{other:?}"),
     }
@@ -116,7 +235,15 @@ async fn a_game_without_a_result_fails_the_run() {
 async fn the_time_limit_kills_only_this_game() {
     let (_dir, p) = prepared("wait never-there\n").await;
     let start = Instant::now();
-    match run_once(&p, "hengst-bench/result.json", Duration::from_secs(2)).await {
+    match run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(2),
+        Hud::Off,
+        &Probe::new(None),
+    )
+    .await
+    {
         Err(Error::BenchInvalid(why)) => assert!(why.contains("stopped"), "{why}"),
         other => panic!("{other:?}"),
     }
@@ -128,7 +255,13 @@ async fn the_time_limit_kills_only_this_game() {
     )
     .unwrap();
     std::fs::write(p.game_dir.join("recorded.json"), recorded(&[])).unwrap();
-    run_once(&p, "hengst-bench/result.json", Duration::from_secs(60))
-        .await
-        .unwrap();
+    run_once(
+        &p,
+        "hengst-bench/result.json",
+        Duration::from_secs(60),
+        Hud::Off,
+        &Probe::new(None),
+    )
+    .await
+    .unwrap();
 }

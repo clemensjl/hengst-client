@@ -3,6 +3,7 @@ package io.github.clemensjl.hengst.mod.common.bench;
 import io.github.clemensjl.hengst.mod.common.platform.GameVersion;
 import io.github.clemensjl.hengst.mod.common.platform.GameView;
 import io.github.clemensjl.hengst.mod.common.platform.TimeSource;
+import io.github.clemensjl.hengst.mod.common.platform.WallClock;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +13,11 @@ import java.util.function.Consumer;
  * One measuring run, driven by the client tick: wait for the title screen, open or create the world, fix the scene
  * with the version's commands, turn the view a fixed angle per tick (a turntable at the spawn), warm up, record the
  * frame times, write the result, close the game. A run that starts while a world is already open uses that world.
+ *
+ * <p>The warm-up counts only while the window has the focus: it starts with the first focused tick in the world and
+ * starts again at the next focus if the focus is lost before the measurement. A run that waits longer than
+ * {@link BenchConfig#focusWaitSeconds()} for the focus ends at once with {@code unfocused}. The wall clock is read
+ * only when the measurement begins and ends ({@code measureStartMillis}, {@code measureEndMillis} in the result).
  *
  * <p>Exists only with {@code -Dhengst.bench} (see {@link #ACTIVE}) or in the in-game tests. Client thread only.
  * {@link #onFrame} and {@link #tick} allocate nothing while warming up and measuring; the start of the measurement
@@ -33,6 +39,7 @@ public final class BenchRun {
     private final GameView game;
     private final GameVersion version;
     private final TimeSource time;
+    private final WallClock wallClock;
     private final Consumer<String> log;
     private final FrameRecorder recorder = new FrameRecorder();
     private final double degreesPerTick;
@@ -43,14 +50,21 @@ public final class BenchRun {
     private long phaseNanos;
     private long turnTicks;
     private boolean screenOpened;
+    // Warm-up: the window is without focus since unfocusedNanos; the warm-up starts again at the next focus.
+    private boolean waitingForFocus;
+    private long unfocusedNanos;
+    // Wall clock at the begin and end of the measurement; 0 if it never began.
+    private long measureStartMillis;
+    private long measureEndMillis;
 
     public BenchRun(BenchConfig config, BenchControl control, GameView game, GameVersion version, TimeSource time,
-            Consumer<String> log) {
+            WallClock wallClock, Consumer<String> log) {
         this.config = config;
         this.control = control;
         this.game = game;
         this.version = version;
         this.time = time;
+        this.wallClock = wallClock;
         this.log = log;
         degreesPerTick = config.degreesPerSecond() / TICKS_PER_SECOND;
     }
@@ -98,9 +112,25 @@ public final class BenchRun {
                     return;
                 }
                 turn();
+                if (!control.windowFocused()) {
+                    if (!waitingForFocus) {
+                        waitingForFocus = true;
+                        unfocusedNanos = now;
+                        log.accept("Hengst bench: waiting for the window focus before warming up");
+                    }
+                    if (now - unfocusedNanos >= config.focusWaitSeconds() * 1_000_000_000L) {
+                        finish("unfocused");
+                    }
+                    break;
+                }
+                if (waitingForFocus) {
+                    waitingForFocus = false;
+                    phaseNanos = now;
+                }
                 if (now - phaseNanos >= config.warmupSeconds() * 1_000_000_000L) {
                     phaseNanos = now;
-                    recorder.begin(now, control.windowFocused());
+                    measureStartMillis = wallClock.currentTimeMillis();
+                    recorder.begin(now, true);
                     phase = Phase.MEASURE;
                 }
                 break;
@@ -156,6 +186,9 @@ public final class BenchRun {
 
     /** Ends the run: statistics, result file, stop. {@code abort} is a problem that ended the run early, or null. */
     private void finish(String abort) {
+        if (phase == Phase.MEASURE) {
+            measureEndMillis = wallClock.currentTimeMillis();
+        }
         recorder.end();
         phase = Phase.DONE;
         BenchStats stats = recorder.frames() == null
@@ -179,7 +212,7 @@ public final class BenchRun {
         }
         try {
             BenchResult.write(config.resultFile(), BenchResult.toJson(config, stats, problems,
-                    BenchResult.Environment.capture(version.id(), control)));
+                    BenchResult.Environment.capture(version.id(), control), measureStartMillis, measureEndMillis));
             log.accept("Hengst bench: result written to " + config.resultFile() + " (" + stats.frames + " frames, "
                     + (problems.isEmpty() ? "valid" : "invalid: " + problems) + ")");
         } catch (IOException | RuntimeException e) {

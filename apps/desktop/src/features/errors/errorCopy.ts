@@ -75,6 +75,8 @@ export const errorKeys: Record<ErrorCode, { title: string; body: string }> = {
   packUnsupportedLoader: keys("packUnsupportedLoader"),
   profileNeedsLoader: keys("profileNeedsLoader"),
   profileNoRange: keys("profileNoRange"),
+  companionManualCopy: keys("companionManualCopy"),
+  companionUnsupported: keys("companionUnsupported"),
   gpuPreference: keys("gpuPreference"),
 };
 

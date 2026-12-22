@@ -33,6 +33,7 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    testLogging { exceptionFormat = 'full' }   // CI logs show the measured value
     // The game's log4j config on the test classpath writes logs/ into the working directory: keep that in build/.
     def testRunDir = layout.buildDirectory.dir('test-run').get().asFile
     workingDir = testRunDir
@@ -138,6 +139,13 @@ tasks.register('gameTests') {
     group = 'verification'
     description = 'Runs the in-game test twice: fresh run directory, then a restart with the saved layout.'
     dependsOn 'runGameTest', 'runGameTestRestart'
+}
+
+// Reproducible archives (same inputs, same bytes), remapJar included: Gradle 9's default, stated because the
+// launcher pins the released jar's SHA-512.
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }
 
 // The GPL-3.0 text travels with the jar, under a name that cannot collide with other mods' license files.
