@@ -453,7 +453,9 @@ class HengstLegacyModTest {
             long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
             for (int i = 0; i < 20_000; i++) worldQueries(core, i);
             long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            // The JIT adds a one-off of a few KB (see tweak_hooks_allocate_nothing); one allocation per call
+            // would be over 300 KB.
+            assertTrue(allocated < 16_384, "allocated " + allocated + " bytes");
         } finally {
             for (String id : WORLD) setEnabled(core, id, false);
             LegacyWorld.chunkBorders(core, false);
@@ -559,7 +561,9 @@ class HengstLegacyModTest {
             long before = mx.getThreadAllocatedBytes(Thread.currentThread().getId());
             for (int i = 0; i < 20_000; i++) renderQueries(core, i, resize);
             long allocated = mx.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
-            assertTrue(allocated < 2048, "allocated " + allocated + " bytes");
+            // The JIT adds a one-off of a few KB (see tweak_hooks_allocate_nothing); one allocation per call
+            // would be over 300 KB.
+            assertTrue(allocated < 16_384, "allocated " + allocated + " bytes");
         } finally {
             for (String id : RENDER) setEnabled(core, id, false);
         }
